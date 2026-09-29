@@ -1,0 +1,261 @@
+# ACL Advising System - Agent Instructions
+
+## No Git commands
+
+**Do not use Git commands at all.** This includes read-only commands and commands that change files, history, branches, or remotes. Do not invoke Git indirectly through scripts, aliases, wrappers, or other tools.
+
+If a task requires a Git command, alert the current developer, explain the required action, and leave that action for them to perform. Continue any independent work that does not require Git.
+
+## Purpose and source of truth
+
+These instructions apply to AI assistants helping the Advanced Computer Lab (ACL) university advising-system team. Respect the human owners below, identify dependencies early, and make blockers visible to the developer who needs to coordinate the work.
+
+Source: `ACL Requirements - Functional Requirements.csv`, supplied on 2026-09-29. The CSV defines requirement IDs, assignments, sprints, declared dependencies, and mandatory advising rules. Explicit team updates or user instructions may change this snapshot; record confirmed changes and keep both `agents.md` and `claude.md` synchronized. Do not invent assignments, architecture, credentials, repository paths, or completion status. Do not change the file structure that is predefined such that no complications occur.
+
+The CSV contains 128 requirements: 46 assigned Sprint 1 requirements and 82 unassigned Sprint 2 requirements. Current work is limited to the assigned Sprint 1 requirements. These instruction files do not record which requirements are done or not done. Determine readiness from the available implementation and relevant checks before each task; do not treat the original CSV's completion columns as current evidence.
+
+Team members below are human feature owners. Application roles such as Advisor, Coordinator, and Administrator describe product permissions, not development-team ownership. The CSV does not specify separate frontend, backend, database. A feature owner is the coordination contact for that feature; do not assume they hold every credential it needs.
+
+## Human ownership
+
+| Owner | Requirement IDs | Responsibility |
+| --- | --- | --- |
+| Karam | 1-10 | Login, password reset, logout, role-specific profiles, in-app notifications, the global student directory, search/filter/details, and account activation/deactivation. |
+| Menna | 11-15, 50-53 | Advisor membership, membership emails, advisor/student assignment and reassignment, assigned-advisor details, and the advising-student list, search/filter/details. |
+| Belal | 16-21, 128 | Academic terms and deadlines, course-catalogue creation/view/update/delete, and validated course CSV import. |
+| Mazen | 22-23, 25-30 | Course offerings, lecture/tutorial/lab slots, offering publication, normal-student standard schedule templates, and student group assignment/reassignment. |
+| Mariam | 31-34, 49, 89 | Weekly schedules, registered-course and slot details, eligible swap destination groups, processed-schedule download/print, and wallet balance/history. |
+| Habiba | 54-58, 61 | Academic history, transcripts and transcript PDF download, student scheduling preferences, staff preference viewing, and failed/unattended mandatory-course candidates. |
+
+## Sprint scope and deferred requirements
+
+All other IDs are **UNASSIGNED and deferred to Sprint 2**: 24; 35-48; 59-60; 62-88; 90-127. Ignore these requirements during Sprint 1: do not implement them, assign owners, request ownership, or count their absence as incomplete Sprint 1 work. Do not let their unassigned status alone block an active Sprint 1 task. Their register entries are retained only as future reference.
+
+When Sprint 2 begins, the team will update the project AGENTS.md to reflect all changes.
+
+## Before implementing a task
+
+1. Identify the requirement ID, its human owner, the requested scope, and any applicable repository instructions. Confirm that the requirement is in the active Sprint 1 scope; ignore deferred Sprint 2 items unless the team has activated them through the updated README or an explicit user instruction. If the request is outside the CSV, report that ownership is unspecified instead of inventing a requirement ID.
+2. Inspect existing code and current work. Preserve other developers' changes. Do not claim a component is missing or complete without checking.
+3. Look up each declared prerequisite relevant to the active task in the requirement register below. Resolve active prerequisites to their owners and verify their actual readiness. Follow prerequisites transitively only when they genuinely block the part you need. Ignore deferred Sprint 2 work; if verified Sprint 1 behavior truly requires a deferred capability, report a scope conflict for clarification instead of implementing Sprint 2 or requesting an owner for it.
+4. Check additional dependencies revealed by the code and mandatory advising rules: authentication/roles, data models, migrations, API contracts, publication state, schedule visibility, deadlines, integrations, and service access. Label these as discovered dependencies rather than rewriting the CSV silently.
+5. Establish what exact deliverable is needed: an endpoint and response shape, a migration or data field, a seed dataset, a shared interface, a merged branch/commit, an environment variable, or access to a service. An owner name alone does not prove readiness.
+
+If the current developer's identity is unknown, report the recorded requirement owner. Do not assume the assistant or the person making the request owns the entire project.
+
+## Verify readiness from the project
+
+Before each new task and when resuming a blocked task, inspect the current available code, relevant interfaces, configuration and migrations, and run the relevant existing checks when possible. Check frontend and backend separately where applicable. Verify the specific functionality consumed by the task; a file, endpoint name, placeholder, mock, or teammate's completion claim alone does not prove that it works.
+
+Describe each required component as **Verified ready**, **Partial**, **Missing from the available project**, or **Unverified**, and state the evidence or limitation. These are findings from the current inspection, not fixed requirement statuses stored in these instruction files. Recheck dependencies when their owner reports delivery or the available project changes.
+
+If missing access or setup prevents verification, report that limitation and the required action. If a teammate's implementation is unavailable locally, ask the owner about its delivery before starting a competing implementation; local absence does not prove the teammate has not done the work. Verify readiness without using Git commands.
+
+## Dependency, access, and waiting rules
+
+**Alert as soon as a blocker is identified.** Tell the current developer which task is blocked, whose work or access is needed, exactly what is missing, and what action will unblock it. Identify both the blocked developer and the upstream owner. Include a ready-to-send message addressed to the upstream owner or confirmed access holder.
+
+Do not silently implement or overwrite another person's feature to bypass a dependency. Coordinate changes with that owner, or follow an explicit user instruction authorizing the particular cross-owner work. Keep the existing long-term assignment unless the team explicitly changes it.
+
+- **Missing implementation:** Mark the affected work `BLOCKED - dependency`. Request the required upstream deliverable and its readiness or expected handoff. Wait for the consumed part to be delivered and verified; the whole upstream feature need not be finished if an agreed, stable interface is sufficient.
+- **Missing service/repository access:** Mark it `BLOCKED - access`. Identify the service/environment and minimum permission needed. Ask the confirmed access holder to grant access or perform the required action. If the access holder is unknown, ask the current developer to identify them. Do not infer that the feature owner owns the service account.
+- **Deferred Sprint 2 prerequisite:** Ignore it during Sprint 1 and do not raise an ownership blocker merely because it is unassigned. If inspection shows that required Sprint 1 behavior genuinely cannot work without a deferred capability, alert the current developer about that scope conflict and request clarification of the active task. Keep the Sprint 2 requirement deferred while continuing unaffected Sprint 1 work.
+- **Unclear dependency or rule:** Mark it `BLOCKED - clarification` for the affected integration, state the ambiguity, and ask the current developer to confirm the intended relationship with the relevant owners.
+- **Work already in progress:** Avoid competing implementations and conflicting edits. Ask for the owner's branch/commit, interface, or handoff and wait on the overlapping part.
+
+Pause only work that actually depends on the missing item. Continue independent work within the authorized scope. An agreed interface may support explicitly labelled temporary mocks or fixtures; never report integration as complete while it still depends on a mock, unavailable service, or unfinished prerequisite. Do not invent API shapes or database fields and present them as agreed contracts.
+
+Waiting means an actual prerequisite remains pending. Do not assume completion because time has passed or because an owner has not replied. A handoff is ready when there is inspectable delivery evidence and the consumed interface or access works in the relevant environment. If owners are waiting on each other, flag the cycle and ask the current developer to coordinate a common contract or agreed order.
+
+Alerts should appear in the current conversation/task update so the developer can act on them. Contact teammates through email, chat, issue mentions, or other tools only when the user has explicitly authorized that communication. Never say a teammate was notified unless the message was actually delivered. Without communication access, provide the message for the developer to send and leave the blocker visible.
+
+### Blocker alert template
+
+```text
+BLOCKED: [dependency | access | clarification]
+Task: #[ID] - [task], owned by [blocked developer]
+Needs: #[prerequisite ID] / [service or shared component]
+Upstream owner or confirmed access holder: [name, or unknown]
+Missing: [specific deliverable, permission, or decision]
+Impact: [the exact work that cannot proceed]
+Action needed: [who should do what]
+Safe work continuing: [independent work, or none]
+Resume when: [inspectable handoff or verified access condition]
+Message to send: "Hi [owner], [developer]'s #[ID] needs [item]
+from your #[upstream ID / service]. Please [action] and share
+[branch/commit, contract, or access confirmation] when ready."
+Notification status: [draft only | actually delivered through authorized channel]
+```
+
+### Examples from this team's assignments
+
+- **Mazen, #22:** Depends on Belal's #16 academic terms and #18 catalogue courses. If term/course models or APIs are not available, alert Mazen, provide a message for Belal requesting the exact contract or handoff, and pause the integration that needs them.
+- **Mariam, #32-34 and #49:** Depend on Mazen's #30 group assignments. If assigned schedules are unavailable, alert Mariam and request the required schedule data/interface from Mazen. Independent display or export scaffolding may continue with clearly labelled agreed fixtures.
+- **Habiba, #55 and #61:** Depend on Menna's #53 advising-student details. Alert Habiba if student selection/details are unavailable and request the needed handoff from Menna.
+- **Menna, #11-12 and #50; Belal, #16 and #18-19; Mazen, #23; Mariam, #31 and #89; Habiba, #54:** Have declared dependencies on Karam's #1 login. Coordinate authentication and role access with Karam before claiming those integrations work.
+- **Mariam, #89:** Wallet balance/history is active Sprint 1 work. Extra-hours payment integration (#91) is deferred Sprint 2 work; do not implement it or raise a missing-owner alert for it while working on #89.
+
+## Declared dependencies that need care
+
+The register preserves the CSV's `Depends on` values. A declared link is not proof that it is correct, complete, or already delivered. The following active Sprint 1 links may need confirmation when they affect the task. Ignore dependency inconsistencies belonging only to deferred Sprint 2 work until that sprint is activated.
+
+| Requirement(s) | CSV link | Why clarification may be needed |
+| --- | --- | --- |
+| 1 | `?` | Login's upstream dependency is unspecified. Check existing account data and infrastructure; do not interpret `?` as no prerequisites. |
+| 51-52; 53 | `49`; `49, 50, 51` | Advising-student search/filter/details point to processed-schedule download/print (#49). Confirm the intended relationships with Menna and Mariam. |
+| 58 | `52, 56` | Staff preference viewing points to advising filtering and transcript download, while student preferences are #57. Confirm the required data/interface with Habiba and Menna. |
+
+These are potential mismatches, not approved corrections. Preserve the recorded IDs, surface the issue, and avoid integrating against an assumed correction. Continue unaffected work while awaiting the relevant decision.
+
+## Shared interfaces and handoffs
+
+Before another owner consumes a feature, agree on the relevant contract: request/response fields, identifiers, roles and authorization, validation and errors, state transitions, database/migration needs, and environment setup. Record the agreement in an existing issue, PR, or project documentation. Do not choose a new framework, database, service provider, or folder ownership scheme merely because this file does not specify one.
+
+When delivering a prerequisite, report its requirement ID and owner, changed files or branch/commit, usable interface, required migration/setup, verification performed, and remaining limitations. Identify downstream owners who can now proceed. Draft their handoff message unless direct communication is authorized.
+
+When changing a shared interface, name the affected owners before the change and coordinate compatibility. Do not overwrite another developer's uncommitted work or treat access to their files as permission to redesign their feature.
+
+## Reporting and completion
+
+Report observed readiness and actual progress based on the current inspection and verification. Keep frontend and backend findings separate where applicable. Do not maintain a fixed done/not-done list in these instruction files or copy the original CSV's completion values into reports as current facts. Change the CSV or task board only when that write is part of the authorized task. Exclude deferred Sprint 2 requirements from Sprint 1 completion claims and missing-work reports.
+
+Implementation must follow all applicable CSV advising rules, including role/student visibility, deadlines, capacity and timetable validation, schedule publication and processing rules, financial settlement/reversal behavior, and audit/history preservation. The register below is an ownership/dependency index; it does not replace the CSV's detailed mandatory rules. If a required rule or referenced curriculum sheet is unavailable, report exactly what is missing.
+
+Verify the behavior relevant to the change with the project's existing checks and inspect the integration actually used. Do not invent successful test results or add tests that simply mirror a trivial implementation. Report a task as complete only when its active requested scope works, required integration is verified, and remaining blockers are clearly excluded from any completion claim.
+
+Every progress/final update should state the requirement and owner, completed work, relevant verification, outstanding blockers and who can resolve them, and the next handoff when one is needed. Do not hide an access request or dependency inside a generic "needs work" note.
+
+## Complete requirement and dependency register
+
+This table preserves all 128 requirement assignments, sprints, action descriptions, and declared direct dependencies from the supplied CSV. Resolve active dependency IDs to owners using this same table. Sprint 1 rows are the current scope. Every `UNASSIGNED` Sprint 2 row is ignored until the team activates Sprint 2 through the updated README or an explicit user instruction. Retained Sprint 2 rows are future reference only. The table intentionally contains no completion statuses; inspect the current project to verify readiness.
+
+| ID | Sprint | Owner | Required action | Declared dependencies |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | Karam | log in using my GUC email and password | — |
+| 2 | 1 | Karam | reset my password using a one-time password sent to my GUC email | 1 |
+| 3 | 1 | Karam | log out from the system | 1 |
+| 4 | 1 | Karam | view my profile information applicable to my role | 1 |
+| 5 | 1 | Karam | view my in-app notifications and mark them as read | 1 |
+| 6 | 1 | Karam | view a list of all GUC students and their current scheduling workflow status | 1 |
+| 7 | 1 | Karam | search for a GUC student using the student ID, full name or GUC email | 6 |
+| 8 | 1 | Karam | filter GUC students by student type, assigned Advisor, major, current semester, academic standing, workflow status, blocking step and account status | 6 |
+| 9 | 1 | Karam | view and select a GUC student from the displayed search or filter results to open the student's details | 6,7 |
+| 10 | 1 | Karam | activate or deactivate a user account | 9 |
+| 11 | 1 | Menna | add an advisor using the advisor's GUC email | 1 |
+| 12 | 1 | Menna | remove an advisor from the advising system using the advisor's GUC email | 1 |
+| 13 | 1 | Menna | receive an email when I am added to or removed from the advising system | 11, 12 |
+| 14 | 1 | Menna | assign or reassign an advisor to an advising student | 11 |
+| 15 | 1 | Menna | view the name and GUC email of my assigned advisor | 14 |
+| 16 | 1 | Belal | create an academic term and define its registration and advising-season dates | 1 |
+| 17 | 1 | Belal | update an academic term and its registration and advising-season dates | 16 |
+| 18 | 1 | Belal | create a course in the course catalogue | 1 |
+| 19 | 1 | Belal | view the course catalogue and the details of each course | 1 |
+| 20 | 1 | Belal | update a course in the course catalogue | 19 |
+| 21 | 1 | Belal | delete a course from the course catalogue | 19 |
+| 22 | 1 | Mazen | create a course offering and its lecture, tutorial and lab slots | 16, 18 |
+| 23 | 1 | Mazen | view course offerings for an academic term and select an offering to view all of its details and slots | 1 |
+| 24 | 2 | UNASSIGNED | duplicate course offerings from a selected previous Winter, Spring or Summer term into a target academic term | 16, 23 |
+| 25 | 1 | Mazen | update a course offering or one of its lecture, tutorial or lab slots | 23 |
+| 26 | 1 | Mazen | delete a course offering or one of its lecture, tutorial or lab slots | 23 |
+| 27 | 1 | Mazen | publish or unpublish course offerings for a term | 16,26 |
+| 28 | 1 | Mazen | create a standard schedule template for normal students by major, semester and study group | 26 |
+| 29 | 1 | Mazen | update a standard schedule template for normal students by major, semester and study group | 27 |
+| 30 | 1 | Mazen | assign or reassign normal students to a standard schedule group | 27 |
+| 31 | 1 | Mariam | view a student's current weekly schedule including course code, course name, lecture, tutorial and lab times and locations | 1 |
+| 32 | 1 | Mariam | view my registered courses, the credit hours of each course and my total registered credit hours | 30 |
+| 33 | 1 | Mariam | select a registered course and view its assigned lecture, tutorial and lab details | 30 |
+| 34 | 1 | Mariam | view eligible destination group numbers and their complete weekly schedules for a whole-schedule swap | 30, 31 |
+| 35 | 2 | UNASSIGNED | submit a whole-schedule swap request by selecting one or more desired group numbers before the deadline | 31,34 |
+| 36 | 2 | UNASSIGNED | view open whole-schedule swap requests that I am eligible to complete | 30, 31 |
+| 37 | 2 | UNASSIGNED | complete an eligible open whole-schedule swap request and move into the requester's current group | 35 |
+| 38 | 2 | UNASSIGNED | view my submitted or completed whole-schedule swap requests, their group details and statuses | 34 |
+| 39 | 2 | UNASSIGNED | withdraw my own open whole-schedule swap request | 16, 32, 79 |
+| 40 | 2 | UNASSIGNED | request a change to one assigned lecture, tutorial or lab slot in my completed schedule before it is processed and include an optional preference note | 30, 32 |
+| 41 | 2 | UNASSIGNED | view my slot-change requests, their statuses and the Advisor or Coordinator response | 39 |
+| 42 | 2 | UNASSIGNED | withdraw my pending slot-change request | 39 |
+| 43 | 2 | UNASSIGNED | view a list of advising-student slot-change requests | 39 |
+| 44 | 2 | UNASSIGNED | search advising-student slot-change requests using a student ID, student name or course code | 42 |
+| 45 | 2 | UNASSIGNED | filter advising-student slot-change requests by request status, Advisor, course and submission date | 42 |
+| 46 | 2 | UNASSIGNED | view and select an advising-student slot-change request from the displayed search or filter results to open its details | 42, 43, 44 |
+| 47 | 2 | UNASSIGNED | compare the student's current slot with available alternatives, remaining seats and timetable clashes | 45 |
+| 48 | 2 | UNASSIGNED | approve or reject an advising-student slot-change request and provide an optional response note | 46 |
+| 49 | 1 | Mariam | download or print my processed schedule | 30 |
+| 50 | 1 | Menna | view a list of advising students | 1 |
+| 51 | 1 | Menna | search for an advising student using the student ID, full name or GUC email | 49 |
+| 52 | 1 | Menna | filter advising students by Advisor, major, advising reason, schedule status and pending-request type | 49 |
+| 53 | 1 | Menna | view and select an advising student from the displayed search or filter results to open the student's advising details | 49, 50, 51 |
+| 54 | 1 | Habiba | view a student's academic history organized into completed courses with grades, current courses and remaining courses | 1 |
+| 55 | 1 | Habiba | select an attended academic year and view the corresponding transcript | 53 |
+| 56 | 1 | Habiba | download the displayed transcript as a PDF | 54 |
+| 57 | 1 | Habiba | submit or update my scheduling preferences before the advising deadline | 31 |
+| 58 | 1 | Habiba | view an advising student's submitted scheduling preferences while creating or updating the draft schedule | 52, 56 |
+| 59 | 2 | UNASSIGNED | view an advising student's advising reason, system-calculated credit-hour allowance, schedule status and bachelor-project eligibility | 58,61 |
+| 60 | 2 | UNASSIGNED | add the bachelor project to an eligible student's schedule and select whether it will be taken in Winter or Spring | 58 |
+| 61 | 1 | Habiba | view an advising student's failed and unattended courses as mandatory-course candidates | 53 |
+| 62 | 2 | UNASSIGNED | create an open draft schedule for an advising student | 52, 58 |
+| 63 | 2 | UNASSIGNED | select the mandatory courses to include in an advising student's schedule | 60, 61 |
+| 64 | 2 | UNASSIGNED | request the removal of a mandatory course and provide the reason | 60 |
+| 65 | 2 | UNASSIGNED | view a list of mandatory-course removal requests | 63 |
+| 66 | 2 | UNASSIGNED | search mandatory-course removal requests using a student ID, course code or Advisor's name or GUC email | 64 |
+| 67 | 2 | UNASSIGNED | filter mandatory-course removal requests by Advisor, request status and submission date | 64 |
+| 68 | 2 | UNASSIGNED | view and select a mandatory-course removal request from the displayed search or filter results to open its details | 64, 65, 66 |
+| 69 | 2 | UNASSIGNED | approve or reject a mandatory-course removal request and provide a response note | 70 |
+| 70 | 2 | UNASSIGNED | view the other courses an advising student is eligible to take in the selected term | 61, 62 |
+| 71 | 2 | UNASSIGNED | add an eligible non-mandatory course to an advising student's draft schedule | 69 |
+| 72 | 2 | UNASSIGNED | remove a non-mandatory course from an advising student's draft schedule | 61 |
+| 73 | 2 | UNASSIGNED | view the selected, allowed, extra and remaining credit hours while building an advising student's schedule | 62, 70 |
+| 74 | 2 | UNASSIGNED | save an advising student's incomplete schedule as a draft and continue editing it later | 26,61 |
+| 75 | 2 | UNASSIGNED | select a chosen course and view its available lecture, tutorial and lab slots with remaining capacities | 70 |
+| 76 | 2 | UNASSIGNED | assign a student's lecture, tutorial and lab slots for a selected course | 75 |
+| 77 | 2 | UNASSIGNED | change a student's assigned lecture, tutorial or lab slot | 75 |
+| 78 | 2 | UNASSIGNED | remove a student's assigned lecture, tutorial or lab slot | 61 |
+| 79 | 2 | UNASSIGNED | view all validation issues in a draft schedule before processing it | 62, 70, 75 |
+| 80 | 2 | UNASSIGNED | mark a completed and valid advising schedule as Ready for Student Review | 78 |
+| 81 | 2 | UNASSIGNED | process a valid advising schedule | 79 |
+| 82 | 2 | UNASSIGNED | reopen a processed advising schedule and provide a reason | 80 |
+| 83 | 2 | UNASSIGNED | request extra credit hours for an advising student and specify the courses and requested hours | 72 |
+| 84 | 2 | UNASSIGNED | view all extra-hours requests and their details | 82 |
+| 85 | 2 | UNASSIGNED | search extra-hours requests using a student ID | 83 |
+| 86 | 2 | UNASSIGNED | filter extra-hours requests by requesting Advisor, Coordinator decision, settlement option and settlement status | 83 |
+| 87 | 2 | UNASSIGNED | approve or reject an extra-hours request and provide a response note | 83 |
+| 88 | 2 | UNASSIGNED | view a Coordinator-approved extra-hours request with its courses, credit hours, price per hour, subtotals and total cost | 86 |
+| 89 | 1 | Mariam | view my wallet balance and wallet transaction history | 1 |
+| 90 | 2 | UNASSIGNED | choose to pay an approved extra-hours request now or add its amount to my next university installment | 87 |
+| 91 | 2 | UNASSIGNED | choose my wallet or a third-party payment gateway and pay the approved extra-hours amount now | 88, 89 |
+| 92 | 2 | UNASSIGNED | confirm that the approved extra-hours amount will be added to my next university installment | 89 |
+| 93 | 2 | UNASSIGNED | retry a failed or cancelled third-party gateway payment | 90 |
+| 94 | 2 | UNASSIGNED | view and download a payment receipt or deferred-payment confirmation | 90, 91 |
+| 95 | 2 | UNASSIGNED | view the status and decision history of an extra-hours request | 82 |
+| 96 | 2 | UNASSIGNED | withdraw an extra-hours request before Coordinator approval | 90 |
+| 97 | 2 | UNASSIGNED | view my extra-hours payment and deferred-charge history including each record's settlement option and status | 90 |
+| 98 | 2 | UNASSIGNED | view a list of extra-hours financial records | 90, 91 |
+| 99 | 2 | UNASSIGNED | search extra-hours financial records using a student ID, request ID, transaction reference or deferred-charge reference | 97 |
+| 100 | 2 | UNASSIGNED | filter extra-hours financial records by date, settlement option and status | 97 |
+| 101 | 2 | UNASSIGNED | view and select an extra-hours financial record from the displayed search or filter results to open its details | 100 |
+| 102 | 2 | UNASSIGNED | refund a paid extra-hours charge or cancel an unpaid deferred charge for an eligible cancelled request | 100 |
+| 103 | 2 | UNASSIGNED | create a graduation plan and assign every remaining course to the next Winter, Spring or Summer term | 53 |
+| 104 | 2 | UNASSIGNED | update a graduation plan that I created while it is still a draft | 102 |
+| 105 | 2 | UNASSIGNED | delete a graduation plan that I created while it is still a draft | 102 |
+| 106 | 2 | UNASSIGNED | save an unfinished graduation plan as a private draft | 102 |
+| 107 | 2 | UNASSIGNED | submit a finalized graduation plan | 102 |
+| 108 | 2 | UNASSIGNED | request an exit exam for an advising student who has exactly one remaining failed course that cannot be repeated before graduation | 53 |
+| 109 | 2 | UNASSIGNED | approve or reject an exit-exam request and provide a response note | 107 |
+| 110 | 2 | UNASSIGNED | view submitted graduation plans and their statuses | 106 |
+| 111 | 2 | UNASSIGNED | filter submitted graduation plans by status, Advisor and submission date | 109 |
+| 112 | 2 | UNASSIGNED | search submitted graduation plans using a student ID or Advisor's name or GUC email | 109 |
+| 113 | 2 | UNASSIGNED | accept or reject a submitted graduation plan and provide a response note | 109 |
+| 114 | 2 | UNASSIGNED | view my accepted graduation plan | 112 |
+| 115 | 2 | UNASSIGNED | view the status and Coordinator response for an exit-exam request submitted for me | 30 |
+| 116 | 2 | UNASSIGNED | connect my account to a supported third-party calendar using OAuth and synchronize my processed schedule | 1 |
+| 117 | 2 | UNASSIGNED | receive notifications about open or completed group-based schedule swaps, advising schedule review and slot-change decisions, schedule processing or reopening, extra-hours decisions, payments, deferred charges, refunds, graduation-plan decisions and exit-exam decisions | 5 |
+| 118 | 2 | UNASSIGNED | receive a warning email after remaining on probation for two consecutive semesters | 53 |
+| 119 | 2 | UNASSIGNED | receive notifications when I am assigned an advising student or when an assigned student submits or withdraws a slot-change request | 5 |
+| 120 | 2 | UNASSIGNED | receive notifications when a graduation plan is submitted or when an exit-exam, mandatory-course removal, extra-hours or financial-reversal request requires action | 5 |
+| 121 | 2 | UNASSIGNED | receive reminders before the advising deadline for assigned schedules that remain open | 6 |
+| 122 | 2 | UNASSIGNED | view a pending-work dashboard showing every student's workflow status, blocking step and requests awaiting action, grouped by student type, request type and Advisor | 1 |
+| 123 | 2 | UNASSIGNED | view the automatically recorded history of schedule processing and reopening actions | 1 |
+| 124 | 2 | UNASSIGNED | filter the schedule activity history by action type and date range | 122 |
+| 125 | 2 | UNASSIGNED | search the schedule activity history using a student ID or staff member's name or GUC email | 122 |
+| 126 | 2 | UNASSIGNED | export the displayed schedule activity history | 122 |
+| 127 | 2 | UNASSIGNED | export filtered extra-hours financial records | 99 |
+| 128 | 1 | Belal | import multiple course records into the course catalogue from a CSV file | 18 |
