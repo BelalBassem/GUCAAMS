@@ -3,6 +3,7 @@ dotenv.config();
 import express from 'express';
 import cors from 'cors';
 import { connectDB } from './config/db.js';
+import exampleRoutes from './routes/exampleRoutes.js';
 
 //Initialize app
 const app = express();
@@ -11,7 +12,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 //Routes
-
+app.use('/api/example', exampleRoutes);
 
 //Error handling
 app.use((req, res) => {
