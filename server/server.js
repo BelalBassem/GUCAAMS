@@ -4,6 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import { connectDB } from './config/db.js';
 import exampleRoutes from './routes/exampleRoutes.js';
+import authRoutes from './routes/authRoutes.js';
 
 //Initialize app
 const app = express();
@@ -13,6 +14,7 @@ app.use(express.urlencoded({ extended: true }));
 
 //Routes
 app.use('/api/example', exampleRoutes);
+app.use('/api/auth', authRoutes);
 
 //Error handling
 app.use((req, res) => {
