@@ -73,6 +73,11 @@ export async function login(req, res) {
   });
 }
 
+// #3 - Log out: the client discards its token, so it must log in again to get a new one
+export function logout(req, res) {
+  res.json({ message: 'Logged out successfully' });
+}
+
 // #2 - Request a password-reset OTP sent to the GUC email
 export async function forgotPassword(req, res) {
   const { error, value } = forgotPasswordSchema.validate(req.body);
