@@ -1,0 +1,321 @@
+# ACL Advising System - Frontend Agent Instructions
+
+## Role of agent
+
+The role of this agent is **FRONTEND ONLY**. Work inside `client/`.
+
+- **Never create, edit, move or delete anything in `server/`.** It belongs to the backend team. Read it only to learn an API's real shape.
+- If a task needs a backend change, stop that part, tell the current developer what is needed and from which backend owner, and draft the message for them to send.
+
+## No Git commands
+
+**Do not run Git commands at all**, including read-only ones, and do not invoke Git through scripts or other tools. The course rules forbid letting AI run Git on the team repository.
+
+This covers GitHub too: do not use the `gh` CLI, the GitHub API or any GitHub tool. When Git is needed, tell the developer exactly what to run and why, and let them run it.
+
+### One page, one branch
+
+Each page in `PAGE_ASSIGNMENTS.txt` is built separately, on its own branch, and merged by its own Pull Request. The branch name for each page is listed in that file (`page/<page-name>`). Never mix two pages in one branch, and never commit straight to `main`.
+
+When a developer starts, saves or finishes a page, give them these steps to run themselves, with their own branch name and file path filled in:
+
+1. **Start the page.** `git checkout main`, `git pull origin main`, then `git checkout -b page/<page-name>`.
+2. **Save work, often.** `git add <the page's file>`, `git commit -m "<Page>: <what changed>"`, `git push -u origin page/<page-name>`. Add only the files that belong to the page; do not use `git add .`.
+3. **Before merging.** In `client/`, run `npm run lint` and `npm run build`. Then bring the branch up to date: `git checkout main`, `git pull origin main`, `git checkout page/<page-name>`, `git merge main`, `git push`.
+4. **Merge.** Open a Pull Request on GitHub from the page branch into `main`. Merge only when GitHub reports no conflicts and lint and build passed. If there is a conflict or an error, do not merge: fix it when it is in the developer's own file, and send them to Omar when it is in a file they do not own.
+5. **After the merge.** `git checkout main`, `git pull origin main`, then start the next page from step 1.
+
+Other team Git practice:
+
+- Commit often. Merge several days before a deadline.
+- Never force push. Do not rebase.
+- Every team member needs at least 3 meaningful commits per sprint.
+
+## Project facts
+
+University Schedule Management System for the GUC (course CSEN 704 / DMET 706). MERN stack is mandatory; extra libraries are allowed.
+
+| Item | Date |
+| --- | --- |
+| Sprint 1 deadline | 10 Oct 2026, 23:59 |
+| Sprint 2 deadline (includes UI/UX grading and README) | 21 Nov 2026, 23:59 |
+| Sprint 3 (five extra features) | 10 Dec 2026, 23:59 |
+
+- **Grading is all-or-nothing per requirement.** A requirement counts only when it works on the frontend, the backend and the database. A page running on mock data earns nothing.
+- At most 5 requirements may be pushed from Sprint 1 to Sprint 2.
+- Evaluation happens on one laptop, from the main branch, with no code or database edits allowed.
+- AI chat logs must be submitted. Remind the developer to keep and export them.
+
+## Team and ownership
+
+Frontend developers and what each owns. Backend contact is the person who owns the same requirement in `server/CLAUDE.md`.
+
+| Owner | Area | Sprint 1 requirement IDs | Backend contacts |
+| --- | --- | --- | --- |
+| Omar | Foundation and scheduling core | 22, 23, 25-34, 49, 57, 58 | Mazen, Mariam, Habiba |
+| Loay | Accounts and admin data | 1-5, 10, 15-21, 89, 128 | Karam, Belal, Menna (15), Mariam (89) |
+| Alaa | Student records and advising | 6-9, 11, 12, 14, 50-56, 61 | Karam, Menna, Habiba |
+
+Requirement 13 is an email sent by the backend and has no screen.
+
+`PAGE_ASSIGNMENTS.txt` (next to this file) lists every page per owner with its route, file, branch, design artboard and requirement IDs. It is the source of truth for who may edit which file. The page files already exist, empty, under `src/pages/`.
+
+### Edit boundaries (hard rule)
+
+At the start of a session, find out which developer you are working with. If it is not clear, ask before editing anything.
+
+- **Loay and Alaa may edit only the page files listed under their own name in `PAGE_ASSIGNMENTS.txt`.** Nothing else in `client/` may be created, edited, moved or deleted for them: not another developer's pages, and not routing, layouts, context, services, mocks, hooks, utils, `components/`, styles, config files, `package.json`, this file or `PAGE_ASSIGNMENTS.txt`.
+- **Loay and Alaa may not change any file in `server/`**, like everyone on the frontend.
+- If a request from Loay or Alaa needs a change outside their own page files, refuse that part, explain why, and draft a short message for them to send: to Omar for anything in `client/`, to the backend owner for anything in `server/`.
+- **Omar owns everything shared**: routing, layouts, auth context, `apiClient`, services, mocks, the Tailwind theme, `components/ui`, and shared composites. If a shared piece is missing or needs a change, raise it with Omar. Do not build a private copy inside a page file.
+- Omar may edit any file in `client/`, but should tell the owner before changing a page that belongs to Loay or Alaa.
+- Work on one page at a time. Finish, merge and pull a page before starting the next (see "One page, one branch").
+- Identify the requirement ID and its owner before starting. Do not overwrite another developer's uncommitted work.
+
+## Stack and structure
+
+React 19, Vite, JavaScript (JSX), axios, React Router (`react-router-dom`), TanStack Query (`@tanstack/react-query`), Tailwind CSS. Lint with `npm run lint` (oxlint). Do not add another UI library, state library or CSS framework without Omar's agreement.
+
+The foundation is built (3 Oct 2026). Structure:
+
+```
+client/src/
+  App.jsx            providers (query client, auth, toasts) + router
+  routes/            routeConfig.js (every route), router.jsx, ProtectedRoute.jsx,
+                     PublicOnlyRoute.jsx, studentTabs.js (detail-hub tabs), lazyPage.jsx
+  layouts/           AppShell.jsx (sidebar + top bar), Sidebar.jsx, TopBar.jsx, AuthLayout.jsx
+  context/           AuthProvider.jsx, authContext.js, toastContext.js
+  hooks/             useAuth.js, useToast.js
+  services/          apiClient.js, authService.js + one <feature>Service.js per feature
+  mocks/             users.js, timetable.js + fixtures per feature
+  utils/             roles.js, statuses.js, formatters.js, timetable.js, cn.js
+  components/ui/     primitives
+  components/        shared composites
+  pages/<area>/      one folder per feature area; page files exist, most still empty
+  pages/dev/         ComponentGalleryPage.jsx (mocks only)
+  styles/            main.css (Tailwind import and the theme tokens)
+```
+
+### Running it
+
+- `npm install`, then `npm run dev`. Copy `.env.example` to `.env.local` first.
+- `VITE_USE_MOCKS=true` in `.env.local` turns mocks on. With mocks on, `/login` offers a mock sign-in for each role (until the real Login page exists) and `/dev/components` shows every shared component with working examples. Both disappear when mocks are off.
+- A page file that is still empty renders a "not built yet" placeholder naming its owner and requirements. The placeholder goes away as soon as the file has a default export.
+- The default Tailwind palette is switched off in `styles/main.css`: only theme colours exist as utilities (`bg-canvas`, `text-ink-muted`, `border-line`, `bg-ember-600` ...). `bg-blue-500` and the like produce nothing.
+
+Page areas: `auth`, `account`, `students`, `advisors`, `terms`, `catalogue`, `offerings`, `templates`, `schedule`, `academics`, `preferences`, `wallet`.
+
+## Conventions
+
+- **Routes**: `routes/routeConfig.js` is the single source for path, page file, allowed roles, sidebar label and group, and an `enabled` flag. Every Sprint 1 page already has its entry. The sidebar and route guards are generated from it. Add a page by adding an entry, never by hardcoding a link.
+- **API calls**: pages never import axios. They call functions in `services/<feature>Service.js`, wrapped in TanStack Query hooks. Service files and fixtures are shared code: Loay and Alaa ask Omar for the function they need, giving the method, path, request and response agreed with the backend owner. After a successful mutation, invalidate the affected queries so lists refresh.
+- **Contracts**: each service function has a comment with its method, path, request and response, and a status of `proposed` or `agreed with <backend owner>`. Do not present a proposed shape as agreed.
+- **Mocks**: `VITE_USE_MOCKS=true` makes services return fixtures from `mocks/`. Fixtures must match the contract. A requirement is not done while it still depends on a mock.
+- **Styling**: design tokens live once in the Tailwind theme in `styles/main.css`. Pages compose `components/ui` primitives. Do not restyle buttons, inputs or tables locally, and do not use one-off colour or spacing values.
+- **Forms**: shared `Field` components, validation on blur and on submit, errors shown inline next to the field, submit disabled while saving.
+- **Roles and statuses**: use the constants in `utils/roles.js` and `utils/statuses.js`. Never type a role or status string inline.
+- **Naming**: components and pages in `PascalCase.jsx`, one component per file, default export. Hooks `useThing.js`. Services `thingService.js`.
+
+## Roles and navigation
+
+Roles: `NORMAL_STUDENT`, `ADVISING_STUDENT`, `ADVISOR`, `COORDINATOR`, `ADMINISTRATOR`. There is no sign-up.
+
+Every signed-in page uses `AppShell`: sidebar by role, top bar with the notification bell and a user menu (Profile, Log out).
+
+| Role | Sidebar (Sprint 1) | Landing page |
+| --- | --- | --- |
+| Normal Student | My Schedule, My Courses, Schedule Swap | `/schedule` |
+| Advising Student | My Schedule, My Courses, Academic History, Transcript, Preferences, Wallet | `/schedule` |
+| Advisor | Advising Students | `/advising-students` |
+| Coordinator | Students, Advisors, Schedule Templates, Group Assignments | `/students` |
+| Administrator | Students, User Accounts, Academic Terms, Course Catalogue, Course Offerings | `/students` |
+
+A user who opens a route their role cannot access is redirected to their landing page. A signed-out user is redirected to `/login`.
+
+## Page map (Sprint 1)
+
+| Route | Page | Roles | Req IDs | Owner |
+| --- | --- | --- | --- | --- |
+| `/login` | Login | public | 1 | Loay |
+| `/forgot-password` | Reset password: email, one-time code, new password | public | 2 | Loay |
+| top bar | User menu with Log out; notification bell | all | 3, 5 | Loay |
+| `/profile` | Profile by role, with "My advisor" card for advising students | all | 4, 15 | Loay |
+| `/notifications` | Notification list, mark as read | all | 5 | Loay |
+| `/schedule` | My weekly schedule, download and print | students | 31, 49 | Omar |
+| `/courses` | Registered courses, total hours, course slot details | students | 32, 33 | Omar |
+| `/swap` | Schedule Swap, "Eligible groups" tab | Normal Student | 34 | Omar |
+| `/preferences` | Ranked scheduling preferences | Advising Student | 57 | Omar |
+| `/academic-history` | Completed / Current / Remaining | Advising Student | 54 | Alaa |
+| `/transcript` | Year selector, transcript, PDF download | Advising Student | 55, 56 | Alaa |
+| `/wallet` | Balance and transaction history | Advising Student | 89 | Loay |
+| `/students` | All students: list, search, filters | Coordinator, Administrator | 6, 7, 8 | Alaa |
+| `/advising-students` | Advising students: list, search, filters | Advisor | 50, 51, 52 | Alaa |
+| `/students/:studentId/:tab` | Student detail hub (see below) | staff | 9, 53 | Alaa |
+| `/advisors` | Advisor list, add by email, remove | Coordinator | 11, 12 | Alaa |
+| `/schedule-templates`, `/schedule-templates/new`, `/schedule-templates/:id` | Template list and editor | Coordinator | 28, 29 | Omar |
+| `/group-assignments` | Assign normal students to groups | Coordinator | 30 | Omar |
+| `/terms` | Academic terms: list, create, edit | Administrator | 16, 17 | Loay |
+| `/catalogue`, `/catalogue/new`, `/catalogue/:id`, `/catalogue/import` | Course catalogue and CSV import | Administrator | 18-21, 128 | Loay |
+| `/offerings`, `/offerings/new`, `/offerings/:id` | Course offerings, slots, publish | Administrator | 22, 23, 25-27 | Omar |
+| `/users` | Staff account activation (see open points) | Administrator | 10 | Loay |
+
+### Student detail hub
+
+One page for all staff. Tabs come from a config array filtered by the viewer's role and the student's type. Each tab is a component in its owner's folder. The Back link returns to the list the user came from (`/students` or `/advising-students`).
+
+| Tab | Content | Viewers | Student type | Req IDs | Owner |
+| --- | --- | --- | --- | --- | --- |
+| Overview | Identity, type, major, semester, standing, advisor, workflow status, blocking step, account status. Actions: Assign/Reassign advisor (Coordinator), Activate/Deactivate (Administrator) | all staff | both | 9, 53, 14, 10 | Alaa (10: Loay) |
+| Schedule | Weekly timetable | all staff, Administrator read-only | both | 31 | Omar |
+| Academic History | Same view as `/academic-history` | Advisor, Coordinator | advising | 54 | Alaa |
+| Transcript | Same view as `/transcript` | Advisor, Coordinator | advising | 55, 56 | Alaa |
+| Preferences | Latest preferences, priority order, last update | Advisor, Coordinator | advising | 58 | Omar |
+| Mandatory Courses | Failed and unattended courses | Advisor, Coordinator | advising | 61 | Alaa |
+
+## Requirement rules the UI must follow (Sprint 1)
+
+| ID | Rule |
+| --- | --- |
+| 1 | GUC email and password. Staff emails end in `@guc.edu.eg`, student emails in `@student.guc.edu.eg`. No sign-up link. Inactive accounts cannot log in; show a clear message. |
+| 2 | Three steps: email, one-time code sent to that email, new password. Each step can go back; a link returns to Login. |
+| 3 | Log out clears auth state and cached data, then goes to `/login`. |
+| 4 | Everyone sees full name, GUC email and role. Students also see student ID, student type, major, current semester, academic standing, assigned Advisor when applicable, and schedule status. Own profile only. |
+| 5 | List notifications with read and unread states; mark as read. The bell shows the unread count. |
+| 6 | Columns: full name, GUC email, student ID, student type, major, current semester, assigned Advisor when applicable, workflow status, blocking step, last update time. Workflow status is calculated by the system and is never editable. |
+| 7 | One search box matching student ID, full name or GUC email. |
+| 8 | Filters: student type, assigned Advisor, major, current semester, academic standing, workflow status, blocking step, account status. Combinable, with clear all. |
+| 9 | Clicking a result opens the student detail hub. |
+| 10 | Administrator only. Confirm first. Deactivation blocks login and keeps all history; say so in the dialog. |
+| 11 | Coordinator enters the advisor's GUC email; when valid, show the advisor's full name before confirming. |
+| 12 | Remove by GUC email, with confirmation. The advisor's past actions stay in history. |
+| 14 | Coordinator, advising students only. Show the current advisor when reassigning. Reassignment keeps the student's schedule, requests, plans and advisor history. |
+| 15 | Advising Student sees the assigned advisor's name and GUC email. |
+| 16, 17 | Fields: academic year and season, term start and end, teaching start and end, advising deadline, normal-student whole-schedule-swap deadline. Validate date order. |
+| 18-20 | Fields: code, name, credit hours, course type (core, elective, huma), faculty/major, recommended semester, offering season, prerequisites. Electives use the same catalogue. |
+| 21 | Delete with confirmation; show the server's reason if deletion is refused. |
+| 128 | Upload a CSV with the catalogue columns. Show row-level errors. If any row is invalid, nothing is imported. On success, report created and updated counts; existing codes are updated, never duplicated. |
+| 22, 23 | An offering is a catalogue course in one term: academic year and term, instructor(s), eligible major/semester groups, publication status, and its lecture, tutorial and lab groups. Each group shows type, group number, day, start and end time, room, maximum capacity, assigned-student count and remaining capacity. Remaining capacity is system-calculated and read-only. |
+| 25 | An update must not create a timetable conflict or set capacity below the assigned-student count. Show the server's rejection next to the field. |
+| 26 | An offering or slot with assigned students cannot be deleted. Show the reason. |
+| 27 | Publish or unpublish offerings for a term. Unpublishing is refused when it would invalidate an active or processed schedule; show the reason. |
+| 28, 29 | Template identified by major, semester and study group, built from published offerings' slots on the weekly timetable. Highlight clashes. |
+| 30 | Assign or reassign normal students to a standard schedule group. The student's processed schedule comes from that group's published template. |
+| 31 | Weekly calendar showing course code, course name, lecture, tutorial and lab times and locations, with days off visible. A Normal Student sees only their own processed schedule. An Advising Student sees their own schedule once it is Ready for Student Review or processed; incomplete drafts stay hidden, so show a "not available yet" state. Advisors and Coordinators see an advising student's draft, review-ready or processed schedule. Administrators are read-only. |
+| 32 | Registered courses, credit hours per course, total registered credit hours. |
+| 33 | Selecting a course shows its assigned lecture, tutorial and lab details. |
+| 34 | Normal Student only. Show destination groups in the same term whose course-code set exactly matches the student's. For each, show the group number and its complete weekly schedule. No submit action in Sprint 1. |
+| 49 | Download or print the student's own processed schedule. Not offered until the schedule is processed. |
+| 50 | Advisors see all advising students, including other advisors'. Show assigned Advisor, workflow status, blocking step and last update time. |
+| 51 | Search by student ID, full name or GUC email across all advising students. |
+| 52 | Filters: Advisor, major, advising reason, schedule status, pending-request type. Combinable and clearable. Choosing oneself in the Advisor filter gives "My assigned students". |
+| 53 | Any Advisor can open any advising student from the results. |
+| 54 | Header: Advisor, major, GPA, completed hours, current semester. Sections: completed courses with grades, current courses, remaining courses. Each remaining course shows credit hours, prerequisites and offering season. An Advising Student sees only their own. |
+| 55 | Choose an attended academic year. Show Winter, Spring, Summer, first-makeup and second-makeup results where applicable. |
+| 56 | Download the displayed transcript as a PDF. |
+| 57 | Preferred or avoided days, preferred or avoided time ranges, preferred groups, desired days off, optional note, ranked by priority. Editable until the advising deadline, then read-only with the reason shown. State that preferences are not guaranteed. |
+| 58 | Show the latest submitted preferences, their priority order and last update time. Show an empty state when none were submitted. |
+| 61 | List failed and unattended courses as mandatory-course candidates. Read-only in Sprint 1. |
+| 89 | Wallet balance, and a history of refund credits and payment debits with amount, date, related request or payment, and resulting balance. |
+
+Reference values:
+
+- **Normal-student workflow statuses**: Schedule Assigned, Swap Request Open, Swap Completed, Swap Withdrawn, Swap Expired.
+- **Advising-student workflow statuses**: Not Started, Draft, Ready for Student Review, Change Request Pending, Pending Approval, Awaiting Payment Choice, Deferred to Next Installment, Ready to Process, Processed, Reopened.
+- **Advising reasons**: probation; more than two failed courses in a season; unattended courses; undeclared CS or DMET major; transfer from another major or university.
+- **Majors**: CS, DMET (faculty MET). **Course types**: core, elective, huma. **Seasons**: Winter, Spring, Summer.
+- When an action is past its deadline, keep the control visible but disabled, with the reason.
+
+## Visual theme: "Graphite & Ember" (mandatory)
+
+Every page, by every developer, follows the theme on the design canvas: https://claude.ai/artifact/KBDELadDbeKJJfrxxmLbdq. Before building or changing a page, check its artboard (named per page in `PAGE_ASSIGNMENTS.txt`) and match its layout, components and wording style. If the artboard and a requirement disagree, the requirement wins; tell Omar so the design is corrected.
+
+- **Look**: graphite sidebar, warm stone page background, white cards, and one accent, ember orange, used only for the primary action, focus ring, active menu item and active tab. No blue, no purple, no gradients, no emoji.
+- **Colours**: `canvas` #F4F3EF, `surface` #FFFFFF, `surface-sunken` #F8F7F4, `surface-muted` #EEECE6, `line` #E4E1D9, `line-control` #8F8A7F, `ink-strong` #191917, `ink` #3A3935, `ink-muted` #67645C, `graphite-900` #18191B, `ember-600` #C2410C, `ember-700` #9C3409, `ember-50` #FDF3EC, `moss-600` #2D7A4C (success), `ochre-600` #A87400 (warning), `crimson-600` #B42318 (error, destructive, clash). Timetable: lecture ember tint, tutorial sage tint, lab sand tint.
+- **Type**: Geist; Geist Mono for IDs, course codes, times, rooms and money. Title 24px semibold, card title 15px semibold, body 14px. Sentence case for buttons and labels.
+- **Shape**: 4px spacing grid, card padding 20px, controls 36px (30px small), radius 6px controls, 10px cards, 14px modals.
+- **Buttons**: one primary per page or dialog; order Cancel, secondary, primary; destructive actions use the red button through `ConfirmDialog`; a disabled button shows its reason.
+- **Status**: always `StatusBadge` with its word, never colour alone.
+- **Formats**: `64-12345`, `CSEN 501`, `Thu 15 Oct 2026`, `08:15-09:45`, `EGP 4,800.00`, `Winter 2026`.
+- **Motion**: under 300ms, ease-out, transform and opacity only; nothing on typing, sorting or pagination.
+
+Refuse to write page code that breaks the theme: a hex value or one-off spacing in a page, a locally restyled button, input or table, a blue or purple colour, a gradient, or a second UI library. Only Omar changes the theme itself, in `styles/main.css`.
+
+## Shared components
+
+Use these instead of building new ones. All are owned by Omar and all exist. Each file starts with a comment listing its props; read it before use, and see them working at `/dev/components` (mocks on).
+
+| Component | File | Use for |
+| --- | --- | --- |
+| `PageHeader` | `components/PageHeader.jsx` | Every page: `breadcrumbs` or `back`, `title`, `badge`, `meta`, `actions` |
+| `DataTable` | `components/DataTable.jsx` | Every list: `columns`, `rows`, `loading`, `error`/`onRetry`, `empty`, `sort`, pagination, `onRowClick` |
+| `FilterBar` | `components/FilterBar.jsx` | `search` plus `filters`, `values`, `onChange`, `onClear`, above a `DataTable` |
+| `WeeklyTimetable` | `components/WeeklyTimetable.jsx` | Every schedule view. `mode`: `read`, `compare`, `edit`; `density`; `print`; clash and day-off marking built in |
+| `StatusBadge` | `components/StatusBadge.jsx` | Any status: `<StatusBadge status={...} />`, driven by `utils/statuses.js` |
+| `EmptyState`, `ErrorState` | `components/` | No data; failed load with Try again |
+| `StudentTabPanel` | `components/StudentTabPanel.jsx` | Renders one tab of the student detail hub from `routes/studentTabs.js` |
+| `Button` | `components/ui/Button.jsx` | `variant`: primary, dark, secondary, ghost, danger, danger-quiet; `size`; `icon`; `loading`; `disabledReason`; `to` for links |
+| `Field` + `Input`, `Select`, `Textarea`, `Checkbox` | `components/ui/` | Forms: `<Field label error help>{(props) => <Input {...props} />}</Field>` |
+| `Modal`, `ConfirmDialog` | `components/ui/` | Create/edit dialogs; confirmation before delete, remove, deactivate, unpublish |
+| `Alert` | `components/ui/Alert.jsx` | Inline message: info, success, warning, danger, locked (deadline passed) |
+| `Card`, `Tabs`, `Badge`, `Avatar`, `Icon`, `Spinner`, `Skeleton` | `components/ui/` | Layout, navigation and small pieces |
+| toasts | `hooks/useToast.js` | `const toast = useToast()`; `toast.success('Term saved')`, `toast.error(title, { description })` |
+| auth | `hooks/useAuth.js` | `const { user, login, logout } = useAuth()` |
+
+Helpers: `utils/formatters.js` (`formatDate`, `formatDateTime`, `formatMoney`, `formatRelative`, `initials`, `plural`), `utils/roles.js` (`ROLES`, `ROLE_LABELS`, email checks), `utils/statuses.js` (status constants, `statusOptions` for filters, `MAJORS`, `COURSE_TYPES`, `SEASONS`, `ADVISING_REASONS`), `utils/timetable.js` (`DAYS`, `SLOTS`, `SESSION_TYPES`, `findClashes`).
+
+Integration points for page owners:
+
+- **Top bar**: `layouts/TopBar.jsx` loads `pages/account/UserMenu.jsx` and `pages/account/NotificationBell.jsx`. A plain fallback is used until those files export a component.
+- **Student detail hub**: `pages/students/StudentDetailPage.jsx` gets its tab list from `studentTabsFor(role, studentType, studentId)` and renders the active one with `<StudentTabPanel tab={tab} student={student} />`. Every tab component receives the `student` prop.
+- **Auth**: Login calls `login({ email, password })` from `useAuth()`, then navigates to `landingPathFor(user.role)`. The reset-password steps are in `services/authService.js`.
+
+## UX rules (graded, 100 marks)
+
+- **Reversible navigation.** Every page has an in-app way back: breadcrumbs and a Back link in `PageHeader`; every form and dialog has Cancel. Never depend on the browser back button. One mark is lost per page that does.
+- **Information architecture.** Fill the page purposefully: no large empty areas, no buttons without a function, no menu item that leads nowhere. Do not show navigation for pages that are not built.
+- **Feedback.** Every request shows a loading state; every action ends in a visible success or error message.
+- **Design for errors.** Validate inline, explain what is wrong and how to fix it, confirm destructive actions, and show the server's reason when it refuses an action.
+- **Consistency.** Same table, button, spacing and form layout on every page, using the shared components.
+- **Visibility.** Show a user only the actions their role may perform.
+
+## Sprint 2 (designed for, not built yet)
+
+Do not build Sprint 2 requirements during Sprint 1. Their routes may be listed in `routeConfig.js` with `enabled: false` so they stay out of the sidebar. The full Sprint 2 rule text is in the requirements sheet, not in this file; ask for it when Sprint 2 starts.
+
+| Area | Where it goes | Req IDs |
+| --- | --- | --- |
+| Duplicate offerings | Action on `/offerings` | 24 |
+| Whole-schedule swap requests | More tabs on `/swap` | 35-39 |
+| Slot-change requests (student) | From `/schedule`, list at `/requests` | 40-42 |
+| Slot-change queue (staff) | `/slot-change-requests` | 43-48 |
+| Advising summary, bachelor project, schedule builder | Overview and Schedule tabs of the detail hub, `WeeklyTimetable` editable mode | 59, 60, 62, 63, 70-82 |
+| Mandatory-course removal | Mandatory Courses tab; `/mandatory-removal-requests` | 64-69 |
+| Extra hours | Detail hub; `/extra-hours-requests`; student `/extra-hours` | 83-88, 90-97 |
+| Financial records | `/financial-records` | 98-102, 127 |
+| Graduation plans and exit exams | Detail hub tab; `/graduation-plans`; student `/graduation-plan` | 103-115 |
+| Calendar sync | `/profile` and `/schedule` | 116 |
+| Notifications and reminders | Existing notification centre | 117, 119-121 |
+| Pending-work dashboard | `/dashboard`, Coordinator landing page | 122 |
+| Schedule activity history | `/activity-history` and a detail hub tab | 123-126 |
+
+The six Sprint 2 list pages reuse `DataTable` + `FilterBar` + a detail page. The five approve/reject actions share one decision dialog with a response note.
+
+## Working with the backend
+
+- Before building a page, agree the endpoint contract with the backend owner and record it in the service file.
+- If an endpoint is not delivered, build against a fixture that matches the agreed contract, and tell the developer the requirement is blocked on integration. State whose work is needed and what exactly is missing.
+- **Definition of done**: the requirement works with `VITE_USE_MOCKS` off against the running server, data persists after a refresh, the page passes the UX rules above, and `npm run lint` and `npm run build` pass.
+- Do not report a requirement as complete while it depends on a mock.
+
+## Open points
+
+Unconfirmed. Do not assume an answer; ask the developer.
+
+| Topic | Question | Ask |
+| --- | --- | --- |
+| Requirement 10 | Does "a user account" cover students only (toggle in the detail hub) or all users (needs a list endpoint for `/users`)? | Karam, Product Manager |
+| Student ID format | The sheet says `XX-XXXX` but its example is `64-12345`. | Karam, Menna |
+| Requirements 49, 56 | Is the PDF generated by the backend, or by the browser? | Mariam, Habiba |
+| Auth | Is the token sent in a header or a cookie? | Karam |
+| Timetable grid | Which days and time range does the teaching week cover? | Mazen |
+| UI/UX grading | Course document says Sprint 2, the requirements sheet says Sprint 3. | Product Manager |
