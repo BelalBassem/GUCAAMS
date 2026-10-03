@@ -9,6 +9,7 @@ import termRoutes from './routes/termRoutes.js';
 import courseRoutes from './routes/courseRoutes.js';
 import facultyRoutes from './routes/facultyRoutes.js';
 import majorRoutes from './routes/majorRoutes.js';
+import userRoutes from './routes/userRoutes.js';
 
 //Initialize app
 const app = express();
@@ -22,6 +23,7 @@ app.use('/api/terms', authenticate, requireAdmin, termRoutes);
 app.use('/api/courses', authenticate, requireAdmin, courseRoutes);
 app.use('/api/faculties', authenticate, requireAdmin, facultyRoutes);
 app.use('/api/majors', authenticate, requireAdmin, majorRoutes);
+app.use('/api/users', userRoutes);
 
 //Error handling
 app.use((req, res) => {

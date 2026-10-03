@@ -40,7 +40,7 @@ const resetPasswordSchema = Joi.object({
 function signToken(user) {
   const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error('JWT_SECRET is not set');
-  return jwt.sign({ sub: user._id.toString(), role: user.role }, secret, {
+  return jwt.sign({ sub: user._id.toString(), role: user.role, ver: user.tokenVersion }, secret, {
     expiresIn: process.env.JWT_EXPIRES_IN || '1d',
   });
 }
@@ -52,7 +52,7 @@ export async function login(req, res) {
     return res.status(400).json({ error: error.details[0].message });
   }
 
-  const user = await User.findOne({ email: value.email }).select('+password');
+  const user = await User.findOne({ email: value.email }).select('+password +tokenVersion');
   // Same message for unknown email and wrong password to avoid revealing which accounts exist
   if (!user || !(await user.comparePassword(value.password))) {
     return res.status(401).json({ error: 'Invalid email or password' });
@@ -73,8 +73,9 @@ export async function login(req, res) {
   });
 }
 
-// #3 - Log out: the client discards its token, so it must log in again to get a new one
-export function logout(req, res) {
+// #3 - Log out: bumping tokenVersion invalidates every token issued before now, on all devices
+export async function logout(req, res) {
+  await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
   res.json({ message: 'Logged out successfully' });
 }
 
@@ -132,7 +133,7 @@ export async function resetPassword(req, res) {
   const invalid = { error: 'Invalid or expired reset code' };
 
   const user = await User.findOne({ email: value.email }).select(
-    '+password +resetOtpHash +resetOtpExpiresAt +resetOtpAttempts +resetOtpRequestedAt'
+    '+password +resetOtpHash +resetOtpExpiresAt +resetOtpAttempts +resetOtpRequestedAt +tokenVersion'
   );
   if (!user || !user.isActive || !user.resetOtpHash) {
     return res.status(400).json(invalid);
@@ -155,6 +156,8 @@ export async function resetPassword(req, res) {
 
   user.password = value.newPassword;
   user.clearResetOtp();
+  // Sign out all existing sessions
+  user.tokenVersion += 1;
   await user.save();
 
   res.json({ message: 'Password has been reset successfully' });

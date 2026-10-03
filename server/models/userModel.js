@@ -28,6 +28,22 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false },
     role: { type: String, enum: ROLES, required: true },
     isActive: { type: Boolean, default: true },
+    // Student-only fields (#4); student type comes from the role
+    studentId: {
+      type: String,
+      trim: true,
+      unique: true,
+      sparse: true,
+      match: [/^\d{2}-\d{4,5}$/, 'Student ID must look like 61-2436 or 64-12345'],
+    },
+    major: { type: String, trim: true },
+    currentSemester: { type: Number, min: 1 },
+    academicStanding: { type: String, trim: true },
+    // Set by advisor assignment (#14, Menna); only applies to advising students
+    assignedAdvisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    scheduleStatus: { type: String, trim: true },
+    // Bumped on logout and password reset; tokens carrying an older version are rejected
+    tokenVersion: { type: Number, default: 0, select: false },
     // Password-reset OTP (#2): stored hashed, hidden from queries by default
     resetOtpHash: { type: String, select: false },
     resetOtpExpiresAt: { type: Date, select: false },
