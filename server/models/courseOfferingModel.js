@@ -31,7 +31,10 @@ const groupSchema = new mongoose.Schema({
   meetings: {
     type: [meetingSchema],
     required: true,
-    validate: { validator: (meetings) => meetings.length > 0, message: 'A group needs at least one meeting' },
+    validate: {
+      validator: function (meetings) { return this.ownerDocument().publicationStatus === 'draft' || meetings.length > 0; },
+      message: 'A published group needs at least one meeting',
+    },
   },
 });
 
@@ -75,7 +78,10 @@ const offeringSchema = new mongoose.Schema({
   groups: {
     type: [groupSchema],
     required: true,
-    validate: { validator: (groups) => groups.length > 0, message: 'At least one component group is required' },
+    validate: {
+      validator: function (groups) { return this.publicationStatus === 'draft' || groups.length > 0; },
+      message: 'A published offering needs at least one component group',
+    },
   },
 }, { timestamps: true, optimisticConcurrency: true });
 
