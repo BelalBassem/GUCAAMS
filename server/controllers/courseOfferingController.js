@@ -73,22 +73,78 @@ export function offeringWarnings(course) {
 export function serializeOffering(offering, course, term, majors) {
   const result = offering.toObject();
   const majorById = new Map(majors.map((major) => [String(major._id), major]));
-  result.course = {
+  result.course = course ? {
     _id: course._id, code: course.code, name: course.name,
     lectureHours: course.lectureHours, tutorialHours: course.tutorialHours, labHours: course.labHours,
-  };
-  result.term = { _id: term._id, name: term.name };
-  Object.assign(result, deriveTermDetails(term.name));
+  } : null;
+  result.term = term ? { _id: term._id, name: term.name } : null;
+  Object.assign(result, deriveTermDetails(term?.name) ?? { season: null, academicYear: null });
   result.timezone = 'Africa/Cairo';
   result.eligibleGroups = result.eligibleGroups.map((entry) => ({
     ...entry,
-    major: { _id: entry.major, name: majorById.get(String(entry.major)).name },
+    major: { _id: entry.major, name: majorById.get(String(entry.major))?.name ?? null },
   }));
   result.groups = result.groups.map((group) => ({
     ...group, remainingCapacity: group.maximumCapacity - group.assignedStudentCount,
   }));
   delete result.__v;
   return result;
+}
+
+// Load references in batches, including archived records for existing offerings.
+async function readOfferingDetails(offerings) {
+  if (!offerings.length) return [];
+  const uniqueIds = (ids) => [...new Set(ids.map(String))];
+  const [courses, terms, majors] = await Promise.all([
+    Course.find({ _id: { $in: uniqueIds(offerings.map((item) => item.course)) } }),
+    AcademicTerm.find({ _id: { $in: uniqueIds(offerings.map((item) => item.term)) } }),
+    Major.find({ _id: { $in: uniqueIds(offerings.flatMap((item) => item.eligibleGroups.map((entry) => entry.major))) } }).select('_id name'),
+  ]);
+  const courseById = new Map(courses.map((item) => [String(item._id), item]));
+  const termById = new Map(terms.map((item) => [String(item._id), item]));
+  const majorIds = new Set(majors.map((item) => String(item._id)));
+  return offerings.map((item) => {
+    const course = courseById.get(String(item.course));
+    const term = termById.get(String(item.term));
+    const warnings = course
+      ? offeringWarnings(course).map((warning) => warning.replace(' This offering remains a draft.', ''))
+      : ['Referenced catalogue course is missing.'];
+    if (!term) warnings.push('Referenced academic term is missing.');
+    else if (!deriveTermDetails(term.name)) warnings.push('Term name does not follow the agreed season/year convention.');
+    if (item.eligibleGroups.some((entry) => !majorIds.has(String(entry.major)))) {
+      warnings.push('One or more referenced majors are missing.');
+    }
+    return { offering: serializeOffering(item, course, term, majors), warnings };
+  });
+}
+
+export async function listCourseOfferings(req, res, next) {
+  const { error, value } = Joi.object({ termId: objectId.required() }).required().validate(req.query);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+  try {
+    const term = await AcademicTerm.findById(value.termId);
+    if (!term) return res.status(404).json({ error: 'Term not found' });
+    const offerings = await CourseOffering.find({ term: term._id });
+    const details = await readOfferingDetails(offerings);
+    const results = details.map(({ offering, warnings }) => ({ ...offering, warnings }));
+    results.sort((a, b) => (a.course?.code ?? '').localeCompare(b.course?.code ?? '') || String(a._id).localeCompare(String(b._id)));
+    return res.json({ offerings: results });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function getCourseOffering(req, res, next) {
+  const { error } = objectId.required().validate(req.params.id);
+  if (error) return res.status(400).json({ error: 'Invalid offering ID' });
+  try {
+    const offering = await CourseOffering.findById(req.params.id);
+    if (!offering) return res.status(404).json({ error: 'Offering not found' });
+    const [details] = await readOfferingDetails([offering]);
+    return res.json(details);
+  } catch (error) {
+    return next(error);
+  }
 }
 
 // #22: create all groups and meetings together as an unpublished offering.
