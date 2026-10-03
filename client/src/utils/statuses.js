@@ -1,0 +1,141 @@
+// Every status the UI shows, and the tone StatusBadge draws it in.
+// Never type a status string inline; import the constant from here.
+
+// Tones map to the badge styles in components/StatusBadge.jsx.
+export const TONES = {
+  NEUTRAL: 'neutral',
+  WARNING: 'warning',
+  REVIEW: 'review',
+  READY: 'ready',
+  DONE: 'done',
+  SUCCESS: 'success',
+  DANGER: 'danger',
+  OUTLINE: 'outline',
+}
+
+// Advising-student workflow (calculated by the system, never editable).
+export const ADVISING_STATUS = {
+  NOT_STARTED: 'NOT_STARTED',
+  DRAFT: 'DRAFT',
+  READY_FOR_STUDENT_REVIEW: 'READY_FOR_STUDENT_REVIEW',
+  CHANGE_REQUEST_PENDING: 'CHANGE_REQUEST_PENDING',
+  PENDING_APPROVAL: 'PENDING_APPROVAL',
+  AWAITING_PAYMENT_CHOICE: 'AWAITING_PAYMENT_CHOICE',
+  DEFERRED_TO_NEXT_INSTALLMENT: 'DEFERRED_TO_NEXT_INSTALLMENT',
+  READY_TO_PROCESS: 'READY_TO_PROCESS',
+  PROCESSED: 'PROCESSED',
+  REOPENED: 'REOPENED',
+}
+
+// Normal-student workflow.
+export const NORMAL_STATUS = {
+  SCHEDULE_ASSIGNED: 'SCHEDULE_ASSIGNED',
+  SWAP_REQUEST_OPEN: 'SWAP_REQUEST_OPEN',
+  SWAP_COMPLETED: 'SWAP_COMPLETED',
+  SWAP_WITHDRAWN: 'SWAP_WITHDRAWN',
+  SWAP_EXPIRED: 'SWAP_EXPIRED',
+}
+
+export const ACCOUNT_STATUS = {
+  ACTIVE: 'ACTIVE',
+  INACTIVE: 'INACTIVE',
+}
+
+export const PUBLICATION_STATUS = {
+  PUBLISHED: 'PUBLISHED',
+  UNPUBLISHED: 'UNPUBLISHED',
+}
+
+// Sprint 2 request decisions; listed now so the dictionary stays in one place.
+export const REQUEST_STATUS = {
+  PENDING: 'PENDING',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+}
+
+export const TERM_STATUS = {
+  UPCOMING: 'UPCOMING',
+  ACTIVE_TERM: 'ACTIVE_TERM',
+  CLOSED: 'CLOSED',
+}
+
+export const ACADEMIC_STANDING = {
+  GOOD_STANDING: 'GOOD_STANDING',
+  PROBATION: 'PROBATION',
+}
+
+const S = (label, tone) => ({ label, tone })
+
+export const STATUS_META = {
+  [ADVISING_STATUS.NOT_STARTED]: S('Not Started', TONES.NEUTRAL),
+  [ADVISING_STATUS.DRAFT]: S('Draft', TONES.WARNING),
+  [ADVISING_STATUS.READY_FOR_STUDENT_REVIEW]: S('Ready for Student Review', TONES.REVIEW),
+  [ADVISING_STATUS.CHANGE_REQUEST_PENDING]: S('Change Request Pending', TONES.WARNING),
+  [ADVISING_STATUS.PENDING_APPROVAL]: S('Pending Approval', TONES.WARNING),
+  [ADVISING_STATUS.AWAITING_PAYMENT_CHOICE]: S('Awaiting Payment Choice', TONES.WARNING),
+  [ADVISING_STATUS.DEFERRED_TO_NEXT_INSTALLMENT]: S('Deferred to Next Installment', TONES.OUTLINE),
+  [ADVISING_STATUS.READY_TO_PROCESS]: S('Ready to Process', TONES.READY),
+  [ADVISING_STATUS.PROCESSED]: S('Processed', TONES.DONE),
+  [ADVISING_STATUS.REOPENED]: S('Reopened', TONES.OUTLINE),
+
+  [NORMAL_STATUS.SCHEDULE_ASSIGNED]: S('Schedule Assigned', TONES.SUCCESS),
+  [NORMAL_STATUS.SWAP_REQUEST_OPEN]: S('Swap Request Open', TONES.WARNING),
+  [NORMAL_STATUS.SWAP_COMPLETED]: S('Swap Completed', TONES.SUCCESS),
+  [NORMAL_STATUS.SWAP_WITHDRAWN]: S('Swap Withdrawn', TONES.NEUTRAL),
+  [NORMAL_STATUS.SWAP_EXPIRED]: S('Swap Expired', TONES.NEUTRAL),
+
+  [ACCOUNT_STATUS.ACTIVE]: S('Active', TONES.SUCCESS),
+  [ACCOUNT_STATUS.INACTIVE]: S('Inactive', TONES.NEUTRAL),
+
+  [PUBLICATION_STATUS.PUBLISHED]: S('Published', TONES.SUCCESS),
+  [PUBLICATION_STATUS.UNPUBLISHED]: S('Unpublished', TONES.NEUTRAL),
+
+  [REQUEST_STATUS.PENDING]: S('Pending', TONES.WARNING),
+  [REQUEST_STATUS.APPROVED]: S('Approved', TONES.SUCCESS),
+  [REQUEST_STATUS.REJECTED]: S('Rejected', TONES.DANGER),
+
+  [TERM_STATUS.UPCOMING]: S('Upcoming', TONES.NEUTRAL),
+  [TERM_STATUS.ACTIVE_TERM]: S('Active', TONES.SUCCESS),
+  [TERM_STATUS.CLOSED]: S('Closed', TONES.OUTLINE),
+
+  [ACADEMIC_STANDING.GOOD_STANDING]: S('Good standing', TONES.SUCCESS),
+  [ACADEMIC_STANDING.PROBATION]: S('Probation', TONES.WARNING),
+}
+
+export function statusMeta(status) {
+  return STATUS_META[status] ?? S(status ? String(status) : 'Unknown', TONES.NEUTRAL)
+}
+
+export function statusLabel(status) {
+  return statusMeta(status).label
+}
+
+// Options for a FilterBar filter built from one of the dictionaries above.
+export function statusOptions(dictionary) {
+  return Object.values(dictionary).map((value) => ({ value, label: statusLabel(value) }))
+}
+
+export const ADVISING_REASONS = [
+  { value: 'PROBATION', label: 'Probation' },
+  { value: 'FAILED_COURSES', label: 'More than two failed courses in a season' },
+  { value: 'UNATTENDED_COURSES', label: 'Unattended courses' },
+  { value: 'UNDECLARED_MAJOR', label: 'Undeclared CS or DMET major' },
+  { value: 'TRANSFER', label: 'Transfer from another major or university' },
+]
+
+export const MAJORS = [
+  { value: 'CS', label: 'CS' },
+  { value: 'DMET', label: 'DMET' },
+]
+
+export const COURSE_TYPES = [
+  { value: 'CORE', label: 'Core' },
+  { value: 'ELECTIVE', label: 'Elective' },
+  { value: 'HUMA', label: 'Huma' },
+]
+
+export const SEASONS = [
+  { value: 'WINTER', label: 'Winter' },
+  { value: 'SPRING', label: 'Spring' },
+  { value: 'SUMMER', label: 'Summer' },
+]
