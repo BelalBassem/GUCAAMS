@@ -1,0 +1,163 @@
+import Joi from 'joi';
+import mongoose from 'mongoose';
+import Course, { OFFERING_SEASONS } from '../models/courseModel.js';
+import Major from '../models/majorModel.js';
+
+const objectId = Joi.string().hex().length(24);
+const courseFields = {
+  code: Joi.string().trim().uppercase().min(1),
+  name: Joi.string().trim().min(1),
+  creditHours: Joi.number().greater(0),
+  courseType: Joi.string().trim().min(1),
+  recommendedSemester: Joi.number().integer().min(1),
+  offeringSeasons: Joi.array().items(Joi.string().valid(...OFFERING_SEASONS)).unique().min(1),
+  majors: Joi.array().items(objectId).unique().min(1),
+  prerequisites: Joi.array().items(objectId).unique(),
+};
+
+const createCourseSchema = Joi.object(
+  Object.fromEntries(
+    Object.entries(courseFields).map(([key, schema]) => [
+      key,
+      key === 'prerequisites' ? schema.default([]) : schema.required(),
+    ])
+  )
+);
+const updateCourseSchema = Joi.object(courseFields).min(1);
+
+function validateId(id, res) {
+  if (mongoose.isValidObjectId(id)) return true;
+  res.status(400).json({ error: 'Invalid course ID' });
+  return false;
+}
+
+function handleError(error, res, next) {
+  if (error?.code === 11000) {
+    return res.status(409).json({ error: 'A course with this code already exists' });
+  }
+  if (error?.name === 'ValidationError' || error?.name === 'CastError') {
+    return res.status(400).json({ error: error.message });
+  }
+  return next(error);
+}
+
+async function validateReferences({ majorIds, prerequisiteIds, courseId }) {
+  const majors = await Major.find({ _id: { $in: majorIds } }).select('_id');
+  if (majors.length !== majorIds.length) {
+    return 'One or more major IDs are invalid';
+  }
+
+  if (courseId && prerequisiteIds.some((id) => String(id) === String(courseId))) {
+    return 'A course cannot be its own prerequisite';
+  }
+
+  if (prerequisiteIds.length > 0) {
+    const prerequisites = await Course.find({ _id: { $in: prerequisiteIds } }).select('_id');
+    if (prerequisites.length !== prerequisiteIds.length) {
+      return 'One or more prerequisite course IDs are invalid';
+    }
+  }
+
+  return null;
+}
+
+function withCourseDetails(query) {
+  return query
+    .populate({
+      path: 'majors',
+      select: 'name faculty',
+      populate: { path: 'faculty', select: 'name' },
+    })
+    .populate({ path: 'prerequisites', select: 'code name isArchived' });
+}
+
+function serializeCourse(course) {
+  const result = course.toObject();
+  const faculties = new Map();
+
+  for (const major of result.majors ?? []) {
+    if (major.faculty) faculties.set(String(major.faculty._id), major.faculty);
+  }
+
+  result.faculties = [...faculties.values()];
+  return result;
+}
+
+export async function listCourses(req, res, next) {
+  try {
+    const courses = await withCourseDetails(Course.find({ isArchived: false }).sort({ code: 1 }));
+    return res.json({ courses: courses.map(serializeCourse) });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function getCourse(req, res, next) {
+  if (!validateId(req.params.id, res)) return;
+  try {
+    const course = await withCourseDetails(Course.findOne({ _id: req.params.id, isArchived: false }));
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+    return res.json({ course: serializeCourse(course) });
+  } catch (error) {
+    return handleError(error, res, next);
+  }
+}
+
+export async function createCourse(req, res, next) {
+  const { error, value } = createCourseSchema.validate(req.body);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+
+  try {
+    const invalidReference = await validateReferences({
+      majorIds: value.majors,
+      prerequisiteIds: value.prerequisites,
+    });
+    if (invalidReference) return res.status(400).json({ error: invalidReference });
+
+    const course = await Course.create(value);
+    const detailedCourse = await withCourseDetails(Course.findById(course._id));
+    return res.status(201).json({ course: serializeCourse(detailedCourse) });
+  } catch (createError) {
+    return handleError(createError, res, next);
+  }
+}
+
+export async function updateCourse(req, res, next) {
+  if (!validateId(req.params.id, res)) return;
+  const { error, value } = updateCourseSchema.validate(req.body);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+
+  try {
+    const course = await Course.findOne({ _id: req.params.id, isArchived: false });
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+
+    const majorIds = value.majors ?? course.majors.map(String);
+    const prerequisiteIds = value.prerequisites ?? (course.prerequisites ?? []).map(String);
+    const invalidReference = await validateReferences({
+      majorIds,
+      prerequisiteIds,
+      courseId: course._id,
+    });
+    if (invalidReference) return res.status(400).json({ error: invalidReference });
+
+    course.set(value);
+    await course.save();
+    const detailedCourse = await withCourseDetails(Course.findById(course._id));
+    return res.json({ course: serializeCourse(detailedCourse) });
+  } catch (updateError) {
+    return handleError(updateError, res, next);
+  }
+}
+
+export async function archiveCourse(req, res, next) {
+  if (!validateId(req.params.id, res)) return;
+  try {
+    const course = await Course.findOne({ _id: req.params.id, isArchived: false });
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+    course.isArchived = true;
+    await course.save();
+    return res.status(204).end();
+  } catch (error) {
+    return handleError(error, res, next);
+  }
+}
