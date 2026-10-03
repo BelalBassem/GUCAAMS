@@ -77,7 +77,7 @@ const offeringSchema = new mongoose.Schema({
     required: true,
     validate: { validator: (groups) => groups.length > 0, message: 'At least one component group is required' },
   },
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
 
 offeringSchema.index({ course: 1, term: 1 }, { unique: true });
 offeringSchema.pre('validate', function () {

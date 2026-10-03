@@ -29,6 +29,137 @@ const createOfferingSchema = Joi.object({
   })).unique((a, b) => a.type === b.type && a.groupNumber === b.groupNumber).min(1).required(),
 }).required();
 
+const updateOfferingSchema = Joi.object({
+  instructors: createOfferingSchema.extract('instructors').optional(),
+  eligibleGroups: createOfferingSchema.extract('eligibleGroups').optional(),
+}).min(1).required();
+const updateGroupSchema = Joi.object({
+  groupNumber: Joi.number().integer().min(1),
+  maximumCapacity: Joi.number().integer().min(1),
+}).min(1).required();
+const updateMeetingSchema = Joi.object({
+  day: Joi.string().valid(...DAYS),
+  startTime: Joi.string().pattern(TIME_PATTERN),
+  endTime: Joi.string().pattern(TIME_PATTERN),
+  room: Joi.string().trim().min(1),
+}).min(1).required();
+
+function normalized(value) {
+  return value?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '';
+}
+
+function sameInstructor(a, b) {
+  // Names are the fallback when either record lacks an email.
+  return a.email && b.email
+    ? normalized(a.email) === normalized(b.email)
+    : normalized(a.name) === normalized(b.name);
+}
+
+export function timetableConflict(offering, others) {
+  const meetings = (item) => item.groups.flatMap((group) => group.meetings);
+  const overlap = (a, b) => a.day === b.day && a.startTime < b.endTime && b.startTime < a.endTime;
+  const current = meetings(offering);
+  // The current data model assigns every offering instructor to all its groups.
+  for (let i = 0; i < current.length; i += 1) {
+    for (let j = i + 1; j < current.length; j += 1) {
+      if (!overlap(current[i], current[j])) continue;
+      if (normalized(current[i].room) === normalized(current[j].room)) return 'Room is double booked within this offering';
+      if (offering.instructors.length) return 'Instructor is double booked within this offering';
+    }
+    for (const other of others) {
+      const sharedInstructor = offering.instructors.some((a) => other.instructors.some((b) => sameInstructor(a, b)));
+      for (const meeting of meetings(other)) {
+        if (!overlap(current[i], meeting)) continue;
+        if (normalized(current[i].room) === normalized(meeting.room)) return 'Room is double booked in this term';
+        if (sharedInstructor) return 'Instructor is double booked in this term';
+      }
+    }
+  }
+  return null;
+}
+
+export function teachingIssues(groups, course) {
+  const issues = [];
+  for (const type of COMPONENT_TYPES) {
+    const hours = course[`${type}Hours`];
+    const componentGroups = groups.filter((group) => group.type === type);
+    if (hours > 0 && !componentGroups.length) issues.push(`At least one ${type} group is required`);
+    for (const group of componentGroups) {
+      const duration = group.meetings.reduce((sum, meeting) => sum + timeInMinutes(meeting.endTime) - timeInMinutes(meeting.startTime), 0);
+      if (duration !== hours * 60) issues.push(`${type} group ${group.groupNumber} provides ${duration / 60} of ${hours} required weekly hours`);
+    }
+  }
+  return issues;
+}
+
+async function updateOfferingPart(req, res, next, part) {
+  const ids = [req.params.id, ...(part !== 'offering' ? [req.params.groupId] : []), ...(part === 'meeting' ? [req.params.meetingId] : [])];
+  if (ids.some((id) => objectId.required().validate(id).error)) return res.status(400).json({ error: 'Invalid offering, group or meeting ID' });
+  const schema = part === 'offering' ? updateOfferingSchema : part === 'group' ? updateGroupSchema : updateMeetingSchema;
+  const { error, value } = schema.validate(req.body);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+  try {
+    const offering = await CourseOffering.findById(req.params.id);
+    if (!offering) return res.status(404).json({ error: 'Offering not found' });
+    if (offering.publicationStatus !== 'draft') return res.status(409).json({ error: 'Only draft offerings can be edited' });
+    if (offering.groups.some((group) => group.assignedStudentCount > 0)) {
+      return res.status(409).json({ error: 'Offerings with assigned students cannot be edited until schedule integration is available' });
+    }
+    let target = offering;
+    if (part !== 'offering') {
+      target = offering.groups.id(req.params.groupId);
+      if (!target) return res.status(404).json({ error: 'Group not found in this offering' });
+      if (part === 'meeting') {
+        target = target.meetings.id(req.params.meetingId);
+        if (!target) return res.status(404).json({ error: 'Meeting not found in this group' });
+      }
+    }
+    const [course, term] = await Promise.all([
+      Course.findOne({ _id: offering.course, isArchived: false }),
+      AcademicTerm.findOne({ _id: offering.term, isArchived: false }),
+    ]);
+    if (!course || !term) return res.status(409).json({ error: 'Offering course or term is missing or archived' });
+    const termDetails = deriveTermDetails(term.name);
+    if (!termDetails) return res.status(409).json({ error: 'Term name does not follow the agreed season/year convention' });
+    if (course.offeringSeasons?.length && !course.offeringSeasons.includes(termDetails.season)) {
+      return res.status(400).json({ error: 'This course is not offered in the selected term season' });
+    }
+    target.set(value);
+    const eligibleIds = [...new Set(offering.eligibleGroups.map((entry) => String(entry.major)))];
+    const courseMajorIds = new Set(course.majors.map(String));
+    if (eligibleIds.some((id) => !courseMajorIds.has(id))) return res.status(400).json({ error: 'Eligible majors must belong to the selected course' });
+    const majors = await Major.find({ _id: { $in: eligibleIds } }).select('_id name');
+    if (majors.length !== eligibleIds.length) return res.status(400).json({ error: 'One or more eligible majors no longer exist' });
+    for (const type of COMPONENT_TYPES) {
+      const hours = course[`${type}Hours`];
+      if (!Number.isInteger(hours) || hours < 0) return res.status(409).json({ error: 'Catalogue component hours are invalid' });
+      if (hours === 0 && offering.groups.some((group) => group.type === type)) return res.status(400).json({ error: `This course has no ${type} hours` });
+    }
+    await offering.validate();
+    const others = await CourseOffering.find({ term: offering.term, _id: { $ne: offering._id } });
+    const conflict = timetableConflict(offering, others);
+    if (conflict) return res.status(409).json({ error: conflict });
+    const issues = teachingIssues(offering.groups, course);
+    // Reject stale edits and an assignment/publication that happens after the read.
+    offering.$where = { publicationStatus: 'draft', groups: { $not: { $elemMatch: { assignedStudentCount: { $gt: 0 } } } } };
+    await offering.save();
+    return res.json({
+      offering: serializeOffering(offering, course, term, majors),
+      warnings: offeringWarnings(course), teachingIssues: issues,
+    });
+  } catch (error) {
+    if (error?.name === 'VersionError' || error?.name === 'DocumentNotFoundError') {
+      return res.status(409).json({ error: 'Offering changed during this edit; reload and try again' });
+    }
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') return res.status(400).json({ error: error.message });
+    return next(error);
+  }
+}
+
+export const updateCourseOffering = (req, res, next) => updateOfferingPart(req, res, next, 'offering');
+export const updateOfferingGroup = (req, res, next) => updateOfferingPart(req, res, next, 'group');
+export const updateOfferingMeeting = (req, res, next) => updateOfferingPart(req, res, next, 'meeting');
+
 export function deriveTermDetails(name) {
   const match = /^(Winter|Spring|Summer) (\d{4})$/.exec(name ?? '');
   if (!match) return null;
@@ -114,7 +245,10 @@ async function readOfferingDetails(offerings) {
     if (item.eligibleGroups.some((entry) => !majorIds.has(String(entry.major)))) {
       warnings.push('One or more referenced majors are missing.');
     }
-    return { offering: serializeOffering(item, course, term, majors), warnings };
+    return {
+      offering: serializeOffering(item, course, term, majors), warnings,
+      teachingIssues: course ? teachingIssues(item.groups, course) : [],
+    };
   });
 }
 
@@ -126,7 +260,7 @@ export async function listCourseOfferings(req, res, next) {
     if (!term) return res.status(404).json({ error: 'Term not found' });
     const offerings = await CourseOffering.find({ term: term._id });
     const details = await readOfferingDetails(offerings);
-    const results = details.map(({ offering, warnings }) => ({ ...offering, warnings }));
+    const results = details.map(({ offering, warnings, teachingIssues }) => ({ ...offering, warnings, teachingIssues }));
     results.sort((a, b) => (a.course?.code ?? '').localeCompare(b.course?.code ?? '') || String(a._id).localeCompare(String(b._id)));
     return res.json({ offerings: results });
   } catch (error) {
