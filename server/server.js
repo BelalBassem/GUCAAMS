@@ -3,8 +3,12 @@ dotenv.config();
 import express from 'express';
 import cors from 'cors';
 import { connectDB } from './config/db.js';
-import exampleRoutes from './routes/exampleRoutes.js';
+import { authenticate, requireAdmin } from './config/authMiddleware.js';
 import authRoutes from './routes/authRoutes.js';
+import termRoutes from './routes/termRoutes.js';
+import courseRoutes from './routes/courseRoutes.js';
+import facultyRoutes from './routes/facultyRoutes.js';
+import majorRoutes from './routes/majorRoutes.js';
 
 //Initialize app
 const app = express();
@@ -13,8 +17,11 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 //Routes
-app.use('/api/example', exampleRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/terms', authenticate, requireAdmin, termRoutes);
+app.use('/api/courses', authenticate, requireAdmin, courseRoutes);
+app.use('/api/faculties', authenticate, requireAdmin, facultyRoutes);
+app.use('/api/majors', authenticate, requireAdmin, majorRoutes);
 
 //Error handling
 app.use((req, res) => {
