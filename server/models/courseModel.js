@@ -2,18 +2,24 @@ import mongoose from 'mongoose';
 
 export const OFFERING_SEASONS = ['Winter', 'Spring', 'Summer'];
 
+function hoursField(label) {
+  return {
+    type: Number,
+    required: true,
+    validate: {
+      validator: (value) => Number.isInteger(value) && value >= 0,
+      message: `${label} must be a nonnegative integer`,
+    },
+  };
+}
+
 const courseSchema = new mongoose.Schema(
   {
     code: { type: String, required: true, trim: true, uppercase: true, unique: true },
     name: { type: String, required: true, trim: true },
-    creditHours: {
-      type: Number,
-      required: true,
-      validate: {
-        validator: (value) => Number.isFinite(value) && value > 0,
-        message: 'Credit hours must be a positive number',
-      },
-    },
+    lectureHours: hoursField('Lecture hours'),
+    tutorialHours: hoursField('Tutorial hours'),
+    labHours: hoursField('Lab hours'),
     courseType: { type: String, required: true, trim: true },
     recommendedSemester: {
       type: Number,
@@ -53,5 +59,15 @@ const courseSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+courseSchema.pre('validate', function () {
+  if (
+    this.lectureHours === 0 &&
+    this.tutorialHours === 0 &&
+    this.labHours === 0
+  ) {
+    this.invalidate('lectureHours', 'At least one course hour must be greater than zero');
+  }
+});
 
 export default mongoose.model('Course', courseSchema);

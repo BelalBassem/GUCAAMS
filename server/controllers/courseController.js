@@ -7,7 +7,9 @@ const objectId = Joi.string().hex().length(24);
 const courseFields = {
   code: Joi.string().trim().uppercase().min(1),
   name: Joi.string().trim().min(1),
-  creditHours: Joi.number().greater(0),
+  lectureHours: Joi.number().integer().min(0),
+  tutorialHours: Joi.number().integer().min(0),
+  labHours: Joi.number().integer().min(0),
   courseType: Joi.string().trim().min(1),
   recommendedSemester: Joi.number().integer().min(1),
   offeringSeasons: Joi.array().items(Joi.string().valid(...OFFERING_SEASONS)).unique().min(1),
