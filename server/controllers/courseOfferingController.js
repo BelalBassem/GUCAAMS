@@ -160,6 +160,53 @@ export const updateCourseOffering = (req, res, next) => updateOfferingPart(req, 
 export const updateOfferingGroup = (req, res, next) => updateOfferingPart(req, res, next, 'group');
 export const updateOfferingMeeting = (req, res, next) => updateOfferingPart(req, res, next, 'meeting');
 
+async function deleteOfferingPart(req, res, next, part) {
+  const ids = [req.params.id, ...(part !== 'offering' ? [req.params.groupId] : []), ...(part === 'meeting' ? [req.params.meetingId] : [])];
+  if (ids.some((id) => objectId.required().validate(id).error)) {
+    return res.status(400).json({ error: 'Invalid offering, group or meeting ID' });
+  }
+  try {
+    const offering = await CourseOffering.findById(req.params.id);
+    if (!offering) return res.status(404).json({ error: 'Offering not found' });
+    if (offering.publicationStatus !== 'draft') return res.status(409).json({ error: 'Only draft offerings can be deleted or have slots removed' });
+    if (offering.groups.some((group) => group.assignedStudentCount > 0)) {
+      return res.status(409).json({ error: 'Move or remove all student assignments before deleting this offering or its slots' });
+    }
+    // Keep the eligibility check atomic with the write, including concurrent edits.
+    const guard = {
+      publicationStatus: 'draft',
+      groups: { $not: { $elemMatch: { assignedStudentCount: { $gt: 0 } } } },
+    };
+    if (part === 'offering') {
+      const result = await CourseOffering.deleteOne({ _id: offering._id, __v: offering.__v, ...guard });
+      if (!result.deletedCount) return res.status(409).json({ error: 'Offering changed during deletion; reload and try again' });
+      return res.status(204).end();
+    }
+    const group = offering.groups.id(req.params.groupId);
+    if (!group) return res.status(404).json({ error: 'Group not found in this offering' });
+    if (part === 'group') group.deleteOne();
+    else {
+      const meeting = group.meetings.id(req.params.meetingId);
+      if (!meeting) return res.status(404).json({ error: 'Meeting not found in this group' });
+      meeting.deleteOne();
+    }
+    offering.$where = guard;
+    await offering.save();
+    const [details] = await readOfferingDetails([offering]);
+    return res.json(details);
+  } catch (error) {
+    if (error?.name === 'VersionError' || error?.name === 'DocumentNotFoundError') {
+      return res.status(409).json({ error: 'Offering changed during deletion; reload and try again' });
+    }
+    if (error?.name === 'ValidationError' || error?.name === 'CastError') return res.status(400).json({ error: error.message });
+    return next(error);
+  }
+}
+
+export const deleteCourseOffering = (req, res, next) => deleteOfferingPart(req, res, next, 'offering');
+export const deleteOfferingGroup = (req, res, next) => deleteOfferingPart(req, res, next, 'group');
+export const deleteOfferingMeeting = (req, res, next) => deleteOfferingPart(req, res, next, 'meeting');
+
 export function deriveTermDetails(name) {
   const match = /^(Winter|Spring|Summer) (\d{4})$/.exec(name ?? '');
   if (!match) return null;
