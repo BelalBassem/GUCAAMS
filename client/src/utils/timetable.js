@@ -30,6 +30,13 @@ export const SESSION_TYPE_LABELS = {
   [SESSION_TYPES.LAB]: 'Lab',
 }
 
+// Tint of a session block: lecture ember, tutorial sage, lab sand.
+export const SESSION_TYPE_CLASSES = {
+  [SESSION_TYPES.LECTURE]: 'border-lec-line bg-lec-bg text-lec-ink',
+  [SESSION_TYPES.TUTORIAL]: 'border-tut-line bg-tut-bg text-tut-ink',
+  [SESSION_TYPES.LAB]: 'border-lab-line bg-lab-bg text-lab-ink',
+}
+
 export function dayLabel(key) {
   return DAYS.find((d) => d.key === key)?.label ?? key
 }
@@ -75,4 +82,44 @@ export function cellSignature(sessions = []) {
     .map((s) => `${s.code}|${s.type}|${s.group}`)
     .sort()
     .join(';')
+}
+
+const minutes = (time) => {
+  const [h, m] = time.split(':').map(Number)
+  return h * 60 + m
+}
+
+// Figures for a "This week" card:
+// { sessions, contactHours, daysOff: [labels], earliestStart, latestFinish }
+export function weekSummary(sessions = []) {
+  const slots = sessions.map((s) => slotTimes(s.slot)).filter(Boolean)
+  const contact = slots.reduce((total, slot) => total + minutes(slot.end) - minutes(slot.start), 0)
+  return {
+    sessions: sessions.length,
+    contactHours: contact / 60,
+    daysOff: daysOff(sessions).map(dayLabel),
+    earliestStart: slots.map((slot) => slot.start).sort()[0] ?? null,
+    latestFinish: slots.map((slot) => slot.end).sort().at(-1) ?? null,
+  }
+}
+
+// Date.getDay() numbers for the teaching week.
+const JS_DAY = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, SAT: 6 }
+
+// The session in progress or the next one to start, looking up to a week ahead:
+// { session, date, inProgress, following } where `following` is the session
+// after it on the same day. Null when there are no sessions.
+export function nextSession(sessions = [], now = new Date()) {
+  const nowMinutes = now.getHours() * 60 + now.getMinutes()
+  for (let offset = 0; offset <= 7; offset += 1) {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
+    const today = sessions.filter((s) => JS_DAY[s.day] === date.getDay()).sort((a, b) => a.slot - b.slot)
+    const index = offset === 0 ? today.findIndex((s) => minutes(slotTimes(s.slot).end) > nowMinutes) : 0
+    const session = today[index]
+    if (session) {
+      const inProgress = offset === 0 && minutes(slotTimes(session.slot).start) <= nowMinutes
+      return { session, date, inProgress, following: today[index + 1] ?? null }
+    }
+  }
+  return null
 }

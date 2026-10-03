@@ -1,12 +1,6 @@
 import { cn } from '../utils/cn.js'
-import { DAYS, SESSION_TYPES, SESSION_TYPE_LABELS, SLOTS, cellSignature, groupByCell } from '../utils/timetable.js'
+import { DAYS, SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, SLOTS, cellSignature, groupByCell } from '../utils/timetable.js'
 import Icon from './ui/Icon.jsx'
-
-const TYPE_STYLES = {
-  [SESSION_TYPES.LECTURE]: 'border-lec-line bg-lec-bg text-lec-ink',
-  [SESSION_TYPES.TUTORIAL]: 'border-tut-line bg-tut-bg text-tut-ink',
-  [SESSION_TYPES.LAB]: 'border-lab-line bg-lab-bg text-lab-ink',
-}
 
 // In print the type is told apart by border style, not colour.
 const PRINT_STYLES = {
@@ -34,9 +28,9 @@ function CapacityPill({ remaining }) {
 
 function SessionBlock({ session, time, compact, print, clash, different, editable, onClick }) {
   const classes = cn(
-    'flex min-w-0 flex-1 flex-col gap-0.5 rounded-md border text-left',
+    '@container flex min-w-0 flex-1 flex-col gap-0.5 rounded-md border text-left',
     compact ? 'px-1.5 py-1.5' : 'px-2.5 py-1.5',
-    print ? PRINT_STYLES[session.type] : TYPE_STYLES[session.type],
+    print ? PRINT_STYLES[session.type] : SESSION_TYPE_CLASSES[session.type],
     clash && !print && 'border-[1.5px] border-crimson-600',
     different && !print && 'ring-[1.5px] ring-ember-600',
     !print && 'animate-fade',
@@ -59,17 +53,24 @@ function SessionBlock({ session, time, compact, print, clash, different, editabl
       <span className="truncate font-mono text-[11px] leading-3.5">{session.room}</span>
     </>
   ) : (
+    // A narrow block keeps the course code and the room whole: the type is
+    // abbreviated and the time, already in the row header, is dropped.
     <>
       <span className="flex items-center justify-between gap-1.5">
-        <span className="truncate font-mono text-caption font-semibold">{session.code}</span>
-        <span className="shrink-0 whitespace-nowrap text-[10px] leading-3.5 font-semibold tracking-wider uppercase">{SESSION_TYPE_LABELS[session.type]}</span>
+        <span className="whitespace-nowrap font-mono text-caption font-semibold">{session.code}</span>
+        <span className="shrink-0 whitespace-nowrap text-[10px] leading-3.5 font-semibold tracking-wider uppercase">
+          <span className="hidden @[150px]:inline">{SESSION_TYPE_LABELS[session.type]}</span>
+          <abbr title={SESSION_TYPE_LABELS[session.type]} className="no-underline @[150px]:hidden">
+            {SHORT_LABELS[session.type]}
+          </abbr>
+        </span>
       </span>
-      <span className="truncate text-caption font-medium text-ink-strong">{session.name}</span>
+      <span className="line-clamp-2 text-caption font-medium text-ink-strong">{session.name}</span>
       <span className="mt-auto flex items-center justify-between gap-1.5 whitespace-nowrap font-mono text-[11.5px] leading-3.5">
         <span className="truncate">
           {session.group} · {session.room}
         </span>
-        {capacity ?? <span>{time}</span>}
+        {capacity ?? <span className="hidden @[190px]:inline">{time}</span>}
       </span>
     </>
   )
@@ -165,13 +166,14 @@ export default function WeeklyTimetable({
             <div
               key={day.key}
               role="columnheader"
-              className={cn('flex h-10 items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap border-l px-2.5 text-small font-semibold', rule, off.has(day.key) ? 'text-ink-muted' : 'text-ink-strong')}
+              className={cn('@container flex h-10 items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap border-l px-2.5 text-small font-semibold', rule, off.has(day.key) ? 'text-ink-muted' : 'text-ink-strong')}
             >
               <span>{compact ? day.short : day.label}</span>
               {off.has(day.key) ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-surface-muted px-1.5 py-0.5 text-overline font-medium text-ink-muted">
                   <Icon name="sun" size={12} />
-                  {compact ? 'Off' : 'Day off'}
+                  {/* In a narrow column the pill is the icon alone; the hatched cells and the legend still say "Day off". */}
+                  <span className={cn('sr-only', compact ? '@[90px]:not-sr-only' : '@[168px]:not-sr-only')}>{compact ? 'Off' : 'Day off'}</span>
                 </span>
               ) : null}
             </div>
