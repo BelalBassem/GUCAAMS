@@ -7,6 +7,32 @@ export const STUDENT_ROLES = ['normal_student', 'advising_student'];
 export const STAFF_EMAIL_DOMAIN = '@guc.edu.eg';
 export const STUDENT_EMAIL_DOMAIN = '@student.guc.edu.eg';
 
+export const ADVISOR_END_REASONS = ['reassigned', 'advisor_removed'];
+
+// Advisor participation in the advising system (#11, #12). Separate from isActive, which is the
+// whole account (#10): a removed advisor can still log in but is no longer an advising-system member.
+const advisingMembershipSchema = new mongoose.Schema(
+  {
+    isMember: { type: Boolean, required: true },
+    addedAt: { type: Date },
+    removedAt: { type: Date },
+  },
+  { _id: false }
+);
+
+// One entry per advisor an advising student has had (#14); endedAt is null for the current one
+const advisorHistoryEntrySchema = new mongoose.Schema(
+  {
+    advisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    assignedAt: { type: Date, required: true },
+    assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    endedAt: { type: Date, default: null },
+    endedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    endReason: { type: String, enum: ADVISOR_END_REASONS },
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     fullName: { type: String, required: true, trim: true },
@@ -39,8 +65,11 @@ const userSchema = new mongoose.Schema(
     major: { type: String, trim: true },
     currentSemester: { type: Number, min: 1 },
     academicStanding: { type: String, trim: true },
-    // Set by advisor assignment (#14, Menna); only applies to advising students
+    // Only applies to advisors; missing means not an advising-system member
+    advisingMembership: { type: advisingMembershipSchema, default: undefined },
+    // Current advisor, set by advisor assignment (#14); only applies to advising students
     assignedAdvisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    advisorHistory: { type: [advisorHistoryEntrySchema], default: undefined },
     scheduleStatus: { type: String, trim: true },
     // Bumped on logout and password reset; tokens carrying an older version are rejected
     tokenVersion: { type: Number, default: 0, select: false },
@@ -52,6 +81,41 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// Used when an advisor is removed and when filtering students by advisor
+userSchema.index({ assignedAdvisor: 1 });
+
+// Advising fields only belong to their roles. Checked only when they change, so saves elsewhere
+// (e.g. password reset) never fail because of existing data.
+userSchema.pre('validate', function () {
+  if (this.isModified('advisingMembership') && this.advisingMembership && this.role !== 'advisor') {
+    this.invalidate('advisingMembership', 'Only advisors can be advising-system members');
+  }
+  const advisingChanged =
+    (this.isModified('assignedAdvisor') && this.assignedAdvisor) ||
+    (this.isModified('advisorHistory') && this.advisorHistory?.length);
+  if (advisingChanged && this.role !== 'advising_student') {
+    this.invalidate('assignedAdvisor', 'Only advising students can be assigned an advisor');
+  }
+});
+
+// Update-pipeline expression for advisorHistory with the current (open) entry closed. Used with
+// User.collection updates so the history and assignedAdvisor change in one atomic write.
+export function closedAdvisorHistory(endedAt, endedBy, endReason) {
+  return {
+    $map: {
+      input: { $ifNull: ['$advisorHistory', []] },
+      as: 'entry',
+      in: {
+        $cond: [
+          { $not: ['$$entry.endedAt'] },
+          { $mergeObjects: ['$$entry', { endedAt, endedBy, endReason }] },
+          '$$entry',
+        ],
+      },
+    },
+  };
+}
 
 // Hash the password whenever it is set or changed
 userSchema.pre('save', async function () {

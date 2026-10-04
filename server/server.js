@@ -19,6 +19,8 @@ import StandardScheduleTemplate from './models/standardScheduleTemplateModel.js'
 import { registerOfferingReferenceModels } from './config/offeringReferences.js';
 
 registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
+import advisorRoutes from './routes/advisorRoutes.js';
+import advisingStudentRoutes from './routes/advisingStudentRoutes.js';
 
 //Initialize app
 const app = express();
@@ -37,6 +39,8 @@ app.use('/api/wallet', walletRoutes);
 app.use('/api/offerings', courseOfferingRoutes);
 app.use('/api/schedule-templates', standardScheduleTemplateRoutes);
 app.use('/api/schedule-assignments', standardScheduleAssignmentRoutes);
+app.use('/api/advisors', advisorRoutes);
+app.use('/api/advising-students', advisingStudentRoutes);
 
 //Error handling
 app.use((req, res) => {
