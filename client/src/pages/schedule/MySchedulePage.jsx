@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
@@ -9,8 +8,8 @@ import Card from '../../components/ui/Card.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
+import { useMySchedule } from '../../hooks/useMySchedule.js'
 import { useToast } from '../../hooks/useToast.js'
-import { getMySchedule } from '../../services/scheduleService.js'
 import { cn } from '../../utils/cn.js'
 import { formatDate, formatDateTime, formatTerm, formatTimeRange, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
@@ -109,7 +108,7 @@ function Loading() {
 export default function MySchedulePage() {
   const { user } = useAuth()
   const toast = useToast()
-  const { data: schedule, isPending, error, refetch } = useQuery({ queryKey: ['schedule', 'me'], queryFn: getMySchedule })
+  const { data: schedule, isPending, error, refetch } = useMySchedule()
 
   const isAdvising = user.role === ROLES.ADVISING_STUDENT
   const term = schedule ? formatTerm(schedule.term.season, schedule.term.year) : ''
