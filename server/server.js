@@ -11,6 +11,7 @@ import facultyRoutes from './routes/facultyRoutes.js';
 import majorRoutes from './routes/majorRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import courseOfferingRoutes from './routes/courseOfferingRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
 
 //Initialize app
 const app = express();
@@ -26,6 +27,7 @@ app.use('/api/faculties', authenticate, requireAdmin, facultyRoutes);
 app.use('/api/majors', authenticate, requireAdmin, majorRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/offerings', courseOfferingRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 //Error handling
 app.use((req, res) => {
