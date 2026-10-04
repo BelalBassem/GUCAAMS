@@ -21,6 +21,8 @@ Team members below are human feature owners. Application roles such as Advisor, 
 
 ## Human ownership
 
+Confirmed team clarification (2026-10-04, Mazen after discussion with Belal): course offering season is chosen through the offering's academic term. The supplied MET/DMET curriculum has no explicit course-season data. Do not reject offering creation, updates or publication based on catalogue `offeringSeasons`, or warn that missing catalogue seasons make an offering invalid. Keep the catalogue field unchanged and derive actual offering season/year from the agreed term name. This is a team clarification of the requirement text, not a documented TA confirmation.
+
 | Owner | Requirement IDs | Responsibility |
 | --- | --- | --- |
 | Karam | 1-10 | Login, password reset, logout, role-specific profiles, in-app notifications, the global student directory, search/filter/details, and account activation/deactivation. |
