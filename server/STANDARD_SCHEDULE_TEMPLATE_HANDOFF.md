@@ -32,7 +32,7 @@ Duplicate term/major/semester/study-group-number combinations return 409, includ
 
 #27 queries this real template model. #30 now supplies the real normal-student Schedule and registers both models at server startup. Direct Schedule references protect template/offering unpublication. See `STANDARD_SCHEDULE_ASSIGNMENT_HANDOFF.md` for Mariam's consumption contract; her read/download endpoints remain separate work.
 
-Azar needs a Coordinator form with term/major/semester/study-group selection, published-offering and component-group selectors, and display of incomplete-draft issues. The existing demo Administrator account cannot create templates; use a Coordinator account. User.major and Belal's models remain unchanged. #30 implements the agreed explicit major aliases and full-name matching.
+Azar needs a Coordinator form with term/major/semester/study-group selection, published-offering and component-group selectors, and display of incomplete-draft issues. The existing demo Administrator account cannot create templates; use a Coordinator account. `User.major` is an optional ObjectId reference to `Major`; normal-student assignment validates and compares that reference directly. Course offering season is derived from the academic term; the Course catalogue has no `offeringSeasons` field.
 
 ## #29: read, edit and publish templates
 

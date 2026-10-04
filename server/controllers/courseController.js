@@ -1,6 +1,6 @@
 import Joi from 'joi';
 import mongoose from 'mongoose';
-import Course, { OFFERING_SEASONS } from '../models/courseModel.js';
+import Course from '../models/courseModel.js';
 import Major from '../models/majorModel.js';
 
 const objectId = Joi.string().hex().length(24);
@@ -15,7 +15,6 @@ const courseFields = {
     .items(Joi.object({ major: objectId.required(), semester: Joi.number().integer().min(1).required() }))
     .unique('major')
     .min(1),
-  offeringSeasons: Joi.array().items(Joi.string().valid(...OFFERING_SEASONS)).unique().min(1),
   majors: Joi.array().items(objectId).unique().min(1),
   prerequisites: Joi.array().items(objectId).unique(),
 };
@@ -24,7 +23,7 @@ const createCourseSchema = Joi.object(
   Object.fromEntries(
     Object.entries(courseFields).map(([key, schema]) => [
       key,
-      key === 'prerequisites' ? schema.default([]) : key === 'offeringSeasons' ? schema : schema.required(),
+      key === 'prerequisites' ? schema.default([]) : schema.required(),
     ])
   )
 );
