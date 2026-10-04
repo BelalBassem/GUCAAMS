@@ -121,9 +121,6 @@ async function updateOfferingPart(req, res, next, part) {
     if (!course || !term) return res.status(409).json({ error: 'Offering course or term is missing or archived' });
     const termDetails = deriveTermDetails(term.name);
     if (!termDetails) return res.status(409).json({ error: 'Term name does not follow the agreed season/year convention' });
-    if (course.offeringSeasons?.length && !course.offeringSeasons.includes(termDetails.season)) {
-      return res.status(400).json({ error: 'This course is not offered in the selected term season' });
-    }
     target.set(value);
     const eligibleIds = [...new Set(offering.eligibleGroups.map((entry) => String(entry.major)))];
     const courseMajorIds = new Set(course.majors.map(String));
@@ -145,7 +142,7 @@ async function updateOfferingPart(req, res, next, part) {
     await offering.save();
     return res.json({
       offering: serializeOffering(offering, course, term, majors),
-      warnings: offeringWarnings(course), teachingIssues: issues,
+      warnings: [], teachingIssues: issues,
     });
   } catch (error) {
     if (error?.name === 'VersionError' || error?.name === 'DocumentNotFoundError') {
@@ -241,12 +238,6 @@ function validateCurriculum(groups, course) {
   return null;
 }
 
-export function offeringWarnings(course) {
-  return !course.offeringSeasons?.length
-    ? ['Course offering seasons are missing; season eligibility is unverified. This offering remains a draft.']
-    : [];
-}
-
 // Shared response shape for creation and the later #23 read endpoints.
 export function serializeOffering(offering, course, term, majors) {
   const result = offering.toObject();
@@ -284,9 +275,7 @@ async function readOfferingDetails(offerings) {
   return offerings.map((item) => {
     const course = courseById.get(String(item.course));
     const term = termById.get(String(item.term));
-    const warnings = course
-      ? offeringWarnings(course).map((warning) => warning.replace(' This offering remains a draft.', ''))
-      : ['Referenced catalogue course is missing.'];
+    const warnings = course ? [] : ['Referenced catalogue course is missing.'];
     if (!term) warnings.push('Referenced academic term is missing.');
     else if (!deriveTermDetails(term.name)) warnings.push('Term name does not follow the agreed season/year convention.');
     if (item.eligibleGroups.some((entry) => !majorIds.has(String(entry.major)))) {
@@ -352,9 +341,6 @@ export async function createCourseOffering(req, res, next) {
     if (majors.length !== majorIds.length) {
       return res.status(400).json({ error: 'One or more eligible majors no longer exist' });
     }
-    if (course.offeringSeasons?.length && !course.offeringSeasons.includes(termDetails.season)) {
-      return res.status(400).json({ error: 'This course is not offered in the selected term season' });
-    }
     const curriculumError = validateCurriculum(value.groups, course);
     if (curriculumError) return res.status(400).json({ error: curriculumError });
     const offering = new CourseOffering({
@@ -366,7 +352,7 @@ export async function createCourseOffering(req, res, next) {
     await CourseOffering.init();
     await offering.save();
     return res.status(201).json({
-      offering: serializeOffering(offering, course, term, majors), warnings: offeringWarnings(course),
+      offering: serializeOffering(offering, course, term, majors), warnings: [],
     });
   } catch (createError) {
     if (createError?.code === 11000) {
