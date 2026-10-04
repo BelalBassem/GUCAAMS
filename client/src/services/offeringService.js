@@ -1,3 +1,4 @@
+import { MOCK_COURSES } from '../mocks/courses.js'
 import { MOCK_OFFERINGS, MOCK_TERMS } from '../mocks/offerings.js'
 import { PUBLICATION_STATUS } from '../utils/statuses.js'
 import apiClient, { USE_MOCKS, mockError, mockResponse } from './apiClient.js'
@@ -51,5 +52,36 @@ export async function setOfferingPublication(id, status) {
     return mockResponse(offering)
   }
   const { data } = await apiClient.patch(`/offerings/${id}/publication`, { status })
+  return data
+}
+
+// POST /offerings
+// Creates an offering of a catalogue course in a term (req 22). It starts
+// unpublished and without slots; they are added on the offering's page.
+// Request:  { termId, courseCode, instructors: [fullName], eligibleGroups: [{ major, semester }] }
+// Response: the offering
+// Errors:   409 the course is already offered in that term (fieldErrors.courseCode);
+//           400 with fieldErrors
+export async function createOffering({ termId, courseCode, instructors, eligibleGroups }) {
+  if (USE_MOCKS) {
+    if (mockStore.some((offering) => offering.termId === termId && offering.course.code === courseCode)) {
+      const message = `${courseCode} is already offered in this term. Open that offering to change it.`
+      return mockError(message, 409, { courseCode: message })
+    }
+    const { code, name, creditHours } = MOCK_COURSES.find((course) => course.code === courseCode)
+    const offering = {
+      id: `off-${courseCode.replace(' ', '').toLowerCase()}-${termId}`,
+      termId,
+      course: { code, name, creditHours },
+      eligibleGroups,
+      instructors,
+      status: PUBLICATION_STATUS.UNPUBLISHED,
+      publishBlockedReason: 'it has no lecture, tutorial or lab groups yet',
+      slots: [],
+    }
+    mockStore.push(offering)
+    return mockResponse(offering)
+  }
+  const { data } = await apiClient.post('/offerings', { termId, courseCode, instructors, eligibleGroups })
   return data
 }
