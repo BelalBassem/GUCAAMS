@@ -18,6 +18,8 @@ No reference registry is used. Schedule and template models are still consumer w
 
 These are schedule/template lifecycle statuses, not the student's account/workflow status. Active/processed schedules and all draft/published templates block unpublishing. Archived records do not. Draft student schedules do not block it and must be revalidated before activation/processing. Maintain `offeringIds` in the same document and transaction as the actual course/group references, never through asynchronous backfilling. Keep each record's term immutable; moving across terms requires a separately designed operation that coordinates both terms.
 
+#29 extends the Schedule contract with `template: ObjectId ref StandardScheduleTemplate`: required for normal-student assignments created from templates, null/absent for unrelated advising schedules. Active/processed schedules with this reference also block template unpublication. #30 uses `withPublishedTemplateReferences` for these writes; see `STANDARD_SCHEDULE_TEMPLATE_HANDOFF.md`. Until the actual Schedule model and template field are registered, template unpublication remains unavailable.
+
 After implementing both consumer models and coordinated writes, import those real models at server startup and call:
 
 ```js

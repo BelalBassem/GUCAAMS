@@ -9,10 +9,10 @@ const courseSelectionSchema = new mongoose.Schema({
 }, { _id: false });
 
 const templateSchema = new mongoose.Schema({
-  term: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicTerm', required: true },
-  major: { type: mongoose.Schema.Types.ObjectId, ref: 'Major', required: true },
-  semester: { type: Number, min: 1, required: true, validate: Number.isInteger },
-  studyGroupNumber: { type: Number, min: 1, required: true, validate: Number.isInteger },
+  term: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicTerm', required: true, immutable: true },
+  major: { type: mongoose.Schema.Types.ObjectId, ref: 'Major', required: true, immutable: true },
+  semester: { type: Number, min: 1, required: true, validate: Number.isInteger, immutable: true },
+  studyGroupNumber: { type: Number, min: 1, required: true, validate: Number.isInteger, immutable: true },
   status: { type: String, enum: ['draft', 'published', 'archived'], default: 'draft' },
   courses: { type: [courseSelectionSchema], default: [] },
   // Derived from courses during validation; never provided by the client.

@@ -33,6 +33,34 @@ export async function offeringReferenceBlocker(offering, session) {
   return null;
 }
 
+export async function templateReferenceBlocker(template, session, { requireIntegration = true } = {}) {
+  if (referenceModels.scheduleModel?.schema.path('template')?.instance !== 'ObjectId') {
+    // Drafts cannot be assigned through the agreed #30 contract. Existing
+    // published templates stay locked until actual Schedule checks are connected.
+    if (!requireIntegration) return null;
+    throw referenceError(503, 'Schedule template-reference checks are not connected; unpublishing is unavailable');
+  }
+  const reference = await referenceModels.scheduleModel.exists({
+    term: template.term, template: template._id, status: { $in: ['active', 'processed'] },
+  }).session(session);
+  return reference ? 'An assigned, active or processed student schedule depends on this template' : null;
+}
+
+// #30's assignment writer must check the published template under the same lock
+// as unpublishing. Save the real Schedule, including its template ID, in work.
+export async function withPublishedTemplateReferences(templateId, work) {
+  if (!/^[0-9a-f]{24}$/i.test(String(templateId))) throw referenceError(400, 'Invalid template ID');
+  const initial = await StandardScheduleTemplate.findById(templateId).select('term');
+  if (!initial) throw referenceError(404, 'Template not found');
+  return withOfferingTermTransaction(initial.term, async (session) => {
+    const template = await StandardScheduleTemplate.findById(templateId).session(session);
+    if (!template || template.status !== 'published') throw referenceError(409, 'Assignments require a published template');
+    const count = await CourseOffering.countDocuments({ _id: { $in: template.offeringIds }, term: template.term, publicationStatus: 'published' }).session(session);
+    if (count !== template.offeringIds.length) throw referenceError(409, 'Template offerings are no longer published');
+    return work(session, template);
+  });
+}
+
 // Consumer controllers use this for creating, changing or activating references.
 // Save their own model in work(session); the reference fields remain source of truth.
 export async function withPublishedOfferingReferences(termId, offeringIds, work) {
