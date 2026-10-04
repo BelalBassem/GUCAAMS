@@ -8,13 +8,13 @@ Publishing requires a valid active term/course, existing eligible majors, comple
 
 ## Direct source-of-truth model contract
 
-No reference registry is used. Schedule and template models are still consumer work, not implemented by #27. They must contain:
+No reference registry is used. #28 supplies the real StandardScheduleTemplate model; #30 now supplies the real normal-student Schedule model and registers both at server startup. Their reference contract is:
 
 | Field | Schedule | Standard schedule template |
 | --- | --- | --- |
 | `term` | Required ObjectId reference to AcademicTerm | Same |
 | `offeringIds` | Complete, unique ObjectId array of every offering referenced by this schedule's courses/groups | Same for template |
-| `status` | Enum including `draft`, `active`, `processed`, `archived` | Enum including `draft`, `published`, `archived` |
+| `status` | `active`, `processed`, `archived` for normal-student schedules; advising drafts require a future agreed schema extension | Enum including `draft`, `published`, `archived` |
 
 These are schedule/template lifecycle statuses, not the student's account/workflow status. Active/processed schedules and all draft/published templates block unpublishing. Archived records do not. Draft student schedules do not block it and must be revalidated before activation/processing. Maintain `offeringIds` in the same document and transaction as the actual course/group references, never through asynchronous backfilling. Keep each record's term immutable; moving across terms requires a separately designed operation that coordinates both terms.
 
@@ -42,8 +42,8 @@ await withPublishedOfferingReferences(termId, offeringIds, async (session) => {
 
 All database reads/writes inside the callback must use the provided session and run sequentially. Do not open another transaction. Do not send emails, emit events or send the HTTP response inside the callback: MongoDB may retry it. Emit those only after it commits. For a removal/archive operation, `withOfferingTermTransaction(termId, work)` from `config/offeringTransactions.js` provides the same lock without requiring removed offerings to remain published. Do not write referenced offerings or assigned counts outside these helpers.
 
-Mariam supplies the Schedule implementation and startup wiring. #28 now supplies `models/standardScheduleTemplateModel.js`, its create endpoint and coordinated template writes; the reference helper checks this real model by default. A referencing template returns 409 even before Schedule integration. With no template reference, unpublishing still returns 503 until the real Schedule model is registered. Mazen supplies assignment integration in #30. Enabling these checks is not proof that every consumer integration is complete; verify their actual write paths. Publication/reference races are safe only when every consumer follows this transaction contract.
+By Mazen's confirmed #30 decision, Mazen supplies `models/scheduleModel.js` and startup wiring; Mariam consumes it for her reads and schedule features. See `STANDARD_SCHEDULE_ASSIGNMENT_HANDOFF.md`. The backend now queries real Schedule/Template records for publication protection. Enabling these checks is not proof that every future consumer integration is complete; verify their actual write paths. Publication/reference races are safe only when every consumer follows this transaction contract.
 
 ## Verification and limitations
 
-Publication, assigned-count protection, direct reference queries and concurrent reference/unpublication behavior are tested in isolated database fixtures. Fixture Schedule/Template models validate this contract; they are not the real consumer implementations. The shared project database is not modified by the tests. Current unpublication integration remains pending both consumers.
+Earlier publication tests use contract fixtures. #30 additionally tests actual normal-student Schedule writes, capacity changes, real template/offering protection and assignment/unpublication races. The shared project database is not modified by these tests. Mariam's read/download features and future advising writers remain separate integrations.

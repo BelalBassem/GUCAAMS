@@ -30,9 +30,9 @@ Duplicate term/major/semester/study-group-number combinations return 409, includ
 
 `StandardScheduleTemplate` contains `term`, `major`, `semester`, `studyGroupNumber`, `status`, `courses: [{ offeringId, groupIds }]`, derived `offeringIds`, and `createdBy`. Preserve IDs rather than storing editable offering copies. `offeringIds` is derived during document validation and is written atomically with selections using `withPublishedOfferingReferences`; no separate registry is used. Future updates must also use that transaction helper and document validation. A template draft protects all selected offerings, even when it has not selected every component group yet.
 
-#27 now queries this real template model. Mariam must still supply and register the actual Schedule model using `OFFERING_PUBLICATION_HANDOFF.md`. Until then, references to templates block unpublication with 409 and otherwise unpublication remains unavailable with 503. Fixture Schedule tests are not actual Mariam integration.
+#27 queries this real template model. #30 now supplies the real normal-student Schedule and registers both models at server startup. Direct Schedule references protect template/offering unpublication. See `STANDARD_SCHEDULE_ASSIGNMENT_HANDOFF.md` for Mariam's consumption contract; her read/download endpoints remain separate work.
 
-Azar needs a Coordinator form with term/major/semester/study-group selection, published-offering and component-group selectors, and display of incomplete-draft issues. The existing demo Administrator account cannot create templates; use a Coordinator account. Do not change User.major or Belal's models as part of this feature. Mapping student text majors to Major IDs remains #30 coordination with Karam.
+Azar needs a Coordinator form with term/major/semester/study-group selection, published-offering and component-group selectors, and display of incomplete-draft issues. The existing demo Administrator account cannot create templates; use a Coordinator account. User.major and Belal's models remain unchanged. #30 implements the agreed explicit major aliases and full-name matching.
 
 ## #29: read, edit and publish templates
 
