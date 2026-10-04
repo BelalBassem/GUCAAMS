@@ -40,7 +40,7 @@ await withPublishedOfferingReferences(termId, offeringIds, async (session) => {
 
 All database reads/writes inside the callback must use the provided session and run sequentially. Do not open another transaction. Do not send emails, emit events or send the HTTP response inside the callback: MongoDB may retry it. Emit those only after it commits. For a removal/archive operation, `withOfferingTermTransaction(termId, work)` from `config/offeringTransactions.js` provides the same lock without requiring removed offerings to remain published. Do not write referenced offerings or assigned counts outside these helpers.
 
-Mariam supplies the Schedule implementation and startup wiring. Mazen supplies the template/assignment implementation and wiring in #28–#30. Enabling these checks is not proof that either integration is complete; verify their actual write paths. Publication/reference races are safe only when every consumer follows this transaction contract.
+Mariam supplies the Schedule implementation and startup wiring. #28 now supplies `models/standardScheduleTemplateModel.js`, its create endpoint and coordinated template writes; the reference helper checks this real model by default. A referencing template returns 409 even before Schedule integration. With no template reference, unpublishing still returns 503 until the real Schedule model is registered. Mazen supplies assignment integration in #30. Enabling these checks is not proof that every consumer integration is complete; verify their actual write paths. Publication/reference races are safe only when every consumer follows this transaction contract.
 
 ## Verification and limitations
 

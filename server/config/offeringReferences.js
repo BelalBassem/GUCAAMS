@@ -1,8 +1,9 @@
 import mongoose from 'mongoose';
 import CourseOffering from '../models/courseOfferingModel.js';
+import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
 import { withOfferingTermTransaction } from './offeringTransactions.js';
 
-let referenceModels;
+let referenceModels = { templateModel: StandardScheduleTemplate };
 
 function referenceError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -23,12 +24,12 @@ export function registerOfferingReferenceModels({ scheduleModel, templateModel }
 }
 
 export async function offeringReferenceBlocker(offering, session) {
-  if (!referenceModels) throw referenceError(503, 'Schedule/template reference checks are not connected; unpublishing is unavailable');
   const filter = { term: offering.term, offeringIds: offering._id };
-  const schedule = await referenceModels.scheduleModel.exists({ ...filter, status: { $in: ['active', 'processed'] } }).session(session);
-  if (schedule) return 'An active or processed student schedule references this offering';
   const template = await referenceModels.templateModel.exists({ ...filter, status: { $in: ['draft', 'published'] } }).session(session);
   if (template) return 'A non-archived schedule template references this offering';
+  if (!referenceModels.scheduleModel) throw referenceError(503, 'Schedule reference checks are not connected; unpublishing is unavailable');
+  const schedule = await referenceModels.scheduleModel.exists({ ...filter, status: { $in: ['active', 'processed'] } }).session(session);
+  if (schedule) return 'An active or processed student schedule references this offering';
   return null;
 }
 
