@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import User from './models/userModel.js';
+import Major from './models/majorModel.js';
 import Wallet from './models/walletModel.js';
 import WalletTransaction from './models/walletTransactionModel.js';
 
@@ -29,6 +30,8 @@ async function seed() {
     let user = await User.findOne({ email: targetEmail });
 
     if (!user) {
+      const major = await Major.findOne({ name: 'Computer Science and Engineering' }).select('_id');
+      if (!major) throw new Error('Computer Science and Engineering major was not found');
       console.log(`User ${targetEmail} not found in test database. Creating it now...`);
       user = await User.create({
         fullName: 'Mariam Ahmed',
@@ -41,7 +44,7 @@ async function seed() {
         isActive: true,
         academicStanding: 'Good Standing',
         currentSemester: 5,
-        major: 'Computer Science & Engineering',
+        major: major._id,
         scheduleStatus: 'Swap Request Open',
       });
     }

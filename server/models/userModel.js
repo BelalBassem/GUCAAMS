@@ -62,7 +62,7 @@ const userSchema = new mongoose.Schema(
       sparse: true,
       match: [/^\d{2}-\d{4,5}$/, 'Student ID must look like 61-2436 or 64-12345'],
     },
-    major: { type: String, trim: true },
+    major: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
     currentSemester: { type: Number, min: 1 },
     academicStanding: { type: String, trim: true },
     // Only applies to advisors; missing means not an advising-system member

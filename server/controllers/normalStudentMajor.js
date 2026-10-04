@@ -1,21 +1,16 @@
+import mongoose from 'mongoose';
 import Major from '../models/majorModel.js';
 
-const normalize = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-const aliases = {
-  cs: 'Computer Science and Engineering',
-  csen: 'Computer Science and Engineering',
-  dmet: 'Digital Media Engineering and Technology',
-};
-
-// Preserve User.major's existing string contract; never guess a faculty or ID.
-export async function resolveNormalStudentMajor(value, session) {
-  const input = normalize(value);
-  if (!input) throw Object.assign(new Error('Student major is missing'), { status: 409 });
-  const name = normalize(aliases[input] ?? input);
-  const majors = await Major.find({}).select('_id name').session(session);
-  const matches = majors.filter((major) => normalize(major.name) === name);
-  if (matches.length !== 1) {
-    throw Object.assign(new Error(matches.length ? 'Student major is ambiguous; correct the major catalogue' : 'Student major does not match a known major'), { status: 409 });
+// User.major is now the Major document ID. Never infer a major from a label.
+export async function resolveNormalStudentMajor(majorId, session) {
+  if (!mongoose.isValidObjectId(majorId)) {
+    throw Object.assign(new Error('Student major reference is missing or invalid'), { status: 409 });
   }
-  return matches[0];
+
+  const major = await Major.findById(majorId).select('_id name').session(session);
+  if (!major) {
+    throw Object.assign(new Error('Student major does not reference an existing major'), { status: 409 });
+  }
+
+  return major;
 }
