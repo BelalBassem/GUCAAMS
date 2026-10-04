@@ -1,0 +1,584 @@
+ACL ADVISING SYSTEM - FRONTEND REFERENCE FOR LOAY AND ALAA
+Updated: 3 Oct 2026 (foundation built)
+
+Read this whole file once before you start, then keep it open while you work.
+It tells you what you build, what you may touch, how it must look, how it must
+behave, and how to get it into main. The same rules are in client/CLAUDE.md,
+which your AI assistant reads, so it will hold you to them too.
+
+CONTENTS
+  1. Dates and how we are graded
+  2. What you may and may not edit
+  3. The theme: "Graphite & Ember" (mandatory)
+  4. How every page must be built
+  5. Checklist before you ask to merge
+  6. Git steps for every page
+  7. Working with the backend and with Omar
+  8. Using AI
+  9. LOAY's pages
+ 10. ALAA's pages
+ 11. OMAR's pages (so you know who to ask)
+ 12. Open points
+
+
+==============================================================================
+1. DATES AND HOW WE ARE GRADED
+==============================================================================
+
+  Sprint 1 deadline   Sat 10 Oct 2026, 23:59
+  Sprint 2 deadline   Sat 21 Nov 2026, 23:59 (UI/UX grading and README)
+  Sprint 3 deadline   Thu 10 Dec 2026, 23:59
+
+- A requirement counts only when it works on the frontend, the backend and the
+  database together. A page running on mock data earns nothing.
+- Grading is all-or-nothing per requirement.
+- The evaluator uses one laptop, the main branch, and may not edit code or the
+  database. What is not merged into main does not exist.
+- UI/UX is 100 marks. One mark is lost for every page that has no in-app way
+  back (see section 4).
+- You need at least 3 meaningful commits per sprint.
+- Aim to have every page merged by Thu 8 Oct, two days before the deadline.
+
+
+==============================================================================
+2. WHAT YOU MAY AND MAY NOT EDIT
+==============================================================================
+
+YOU MAY EDIT
+- Only the page files listed under your own name in section 9 or 10.
+  They already exist, empty, in client/src/pages/.
+
+YOU MAY NOT EDIT, CREATE, MOVE OR DELETE
+- Any page that belongs to someone else.
+- Anything else in client/: routing, layouts, context, services, mocks, hooks,
+  utils, components/, styles, config files, package.json, CLAUDE.md, this file.
+- Anything in server/. Not one line.
+- Do not install packages. Do not add another UI, state or CSS library.
+
+WHEN YOU NEED SOMETHING OUTSIDE YOUR FILES
+- Something in client/ (a shared component, a service function, a route, a
+  colour, an icon): ask Omar. Say what you need and for which page.
+- Something in server/ (an endpoint, a field, a bug): ask the backend owner of
+  that requirement. Their names are next to your page list.
+- Never build your own private copy of a shared component inside your page.
+
+ONE PAGE AT A TIME
+- One page = one branch = one Pull Request (section 6).
+- Finish, merge and pull a page before you start the next one.
+
+
+==============================================================================
+3. THE THEME: "GRAPHITE & EMBER" (MANDATORY)
+==============================================================================
+
+Design canvas (open your page's artboard before you write any code):
+  https://claude.ai/artifact/KBDELadDbeKJJfrxxmLbdq
+  The artboard name for each page is in your page list.
+  Canvas pages: Design system, Motion, Sign in, Student, Advisor & coordinator,
+  Administrator, Sprint 2 patterns.
+
+Your page must match its artboard: same layout, same components, same wording
+style. If the artboard and a requirement disagree, the requirement wins; tell
+Omar so the design gets fixed.
+
+THE LOOK IN FOUR LINES
+- Graphite (near-black) sidebar, warm stone page background, white cards.
+- ONE accent colour, ember orange. It means "act here": primary button, focus
+  ring, active menu item, active tab. It is never decoration.
+- No blue. No purple. No gradients. No emoji. No drop-shadow-heavy cards.
+- Dense and tidy: 14px text, 48px table rows, no big empty areas.
+
+COLOURS (use the theme names, never type a hex value in a page)
+  canvas           #F4F3EF   page background
+  surface          #FFFFFF   cards, tables, modals
+  surface-sunken   #F8F7F4   table header, read-only fields
+  surface-muted    #EEECE6   hover, quiet fills
+  line             #E4E1D9   borders and dividers
+  line-control     #8F8A7F   input borders
+  ink-strong       #191917   titles and key values
+  ink              #3A3935   body text
+  ink-muted        #67645C   help text, metadata
+  graphite-900     #18191B   sidebar, dark buttons, toasts
+  ember-600        #C2410C   primary button, focus ring
+  ember-700        #9C3409   primary hover, links
+  ember-50         #FDF3EC   selected row, lecture block
+  moss-600         #2D7A4C   success
+  ochre-600        #A87400   warning, deadlines
+  crimson-600      #B42318   error, destructive, clash
+  Timetable: lecture = ember tint, tutorial = sage tint, lab = sand tint.
+
+TYPE
+- Font: Geist. Geist Mono for student IDs, course codes, times, room numbers
+  and money.
+- Page title 24px semibold. Card title 15px semibold. Body 14px. Help 12-13px.
+- Sentence case for buttons and labels ("Assign advisor"). Page names and
+  workflow statuses keep their capitals ("Advising Students", "Ready for
+  Student Review").
+
+SPACING AND SHAPE
+- Spacing steps: 4, 8, 12, 16, 20, 24, 32px. Card padding 20px. Gap between
+  cards 20px. Page padding 24-28px.
+- Radius: buttons and inputs 6px, cards and tables 10px, modals 14px, badges
+  fully round.
+- Controls are 36px high (30px for small ones inside tables and filter bars).
+
+THE THEME IS BUILT INTO THE CODE
+- Only theme colours exist as Tailwind classes: bg-canvas, bg-surface,
+  text-ink, text-ink-muted, border-line, bg-ember-600 and so on. Classes such
+  as bg-blue-500 produce nothing, on purpose.
+- Sizes: h-control (36px), h-control-sm (30px), h-row (48px).
+  Text: text-title, text-section, text-body, text-small, text-caption.
+  Radius: rounded-md, rounded-lg, rounded-xl. Shadow: shadow-xs to shadow-lg.
+- Run the app with mocks on and open /dev/components to see every shared
+  component working, with the code that produces it in
+  src/pages/dev/ComponentGalleryPage.jsx. Copy from there.
+
+USE THE SHARED COMPONENTS (all built by Omar, all ready)
+Each file starts with a comment listing its props. Read it first.
+  PageHeader      every page: breadcrumbs or Back link, title, primary action
+  DataTable       every list: sorting, pagination, row click, all states
+  FilterBar       search box + combinable filters + Clear all
+  WeeklyTimetable every schedule view
+  StatusBadge     every workflow, request or account status
+  Modal, ConfirmDialog, Toast
+  Tabs, Card, Button, Input, Select, Checkbox, Textarea, Field
+  EmptyState, ErrorState, Spinner, Skeleton, Alert, Badge, Avatar, Icon
+  useToast() for toasts, useAuth() for the signed-in user
+  Files: src/components/ and src/components/ui/. Helpers: src/utils/.
+If one is missing or lacks something you need, ask Omar. Do not restyle
+buttons, inputs or tables inside your page, and do not use one-off colours or
+spacing values.
+
+BUTTON RULES
+- At most one primary (ember) button per page or dialog.
+- In a group the order is: Cancel, then secondary, then primary, left to right.
+- Destructive actions use the red button and always go through ConfirmDialog.
+- A disabled button shows why (tooltip or a note next to it).
+
+STATUS IS A WORD, NOT A COLOUR
+- Always StatusBadge with its text. Never a coloured dot on its own.
+- Advising workflow: Not Started, Draft, Ready for Student Review, Change
+  Request Pending, Pending Approval, Awaiting Payment Choice, Deferred to Next
+  Installment, Ready to Process, Processed, Reopened.
+- Normal-student workflow: Schedule Assigned, Swap Request Open, Swap
+  Completed, Swap Withdrawn, Swap Expired.
+- Never type a status or role as a string in your page; use the constants in
+  utils/statuses.js and utils/roles.js.
+
+FORMATS
+  Student ID   64-12345          Course code  CSEN 501
+  Date         Thu 15 Oct 2026   Time         08:15-09:45 (24-hour)
+  Money        EGP 4,800.00      Term         Winter 2026
+  Staff email ends in @guc.edu.eg, student email in @student.guc.edu.eg.
+
+MOTION (keep it small)
+- Under 300ms, ease-out, transform and opacity only.
+- Menus and dialogs fade and grow slightly from where they were opened.
+- Do not animate typing, sorting or pagination. See the Motion page on the
+  canvas for the exact values.
+
+
+==============================================================================
+4. HOW EVERY PAGE MUST BE BUILT
+==============================================================================
+
+A WAY BACK ON EVERY PAGE (one mark lost per page without it)
+- List pages: breadcrumbs. Detail pages: a Back link to the list. Forms and
+  dialogs: Cancel. Never rely on the browser back button.
+
+FOUR STATES FOR ANYTHING THAT LOADS DATA
+- Loading: skeleton rows or a spinner.
+- Empty: say why it is empty and offer one way out.
+- Error: say what failed and give a "Try again" button.
+- Success: the data, or a toast after an action ("Term saved").
+
+FORMS
+- Use the shared Field components. Mark required fields.
+- Validate on blur and on submit. Show the error under the field, saying what
+  is wrong and how to fix it ("Enter a whole number from 1 to 8").
+- Disable Submit while saving. Show the server's reason when it refuses.
+- Prefer inputs that prevent mistakes: selects, date pickers, masks.
+
+ACTIONS
+- Every action ends in a visible result: a toast and an updated page.
+- Confirm before delete, remove, deactivate or unpublish, and name the thing
+  being affected in the dialog.
+- After a deadline, keep the control visible but disabled, with the reason.
+- Show a user only the actions their role may perform.
+
+LAYOUT
+- Fill the page on a laptop screen (1280-1440px). No lone card in the middle
+  of a wide page; put related cards side by side.
+- No button that does nothing. No link that leads nowhere.
+
+CODE
+- React, JavaScript (JSX), Tailwind classes from the theme.
+- One component per file, PascalCase.jsx, default export.
+- Pages never import axios. Call the functions in services/ through TanStack
+  Query hooks. Ask Omar for the service function you need.
+- After a successful change, invalidate the affected queries so lists refresh.
+
+
+==============================================================================
+5. CHECKLIST BEFORE YOU ASK TO MERGE
+==============================================================================
+
+  [ ] The page matches its artboard on the design canvas.
+  [ ] Every requirement number listed for the page works end to end.
+  [ ] It works with VITE_USE_MOCKS off, against the running server.
+  [ ] Data is still there after a browser refresh.
+  [ ] Loading, empty, error and success states all exist.
+  [ ] There is an in-app way back.
+  [ ] Only shared components and theme colours are used.
+  [ ] Only the roles allowed can see the page and its actions.
+  [ ] npm run lint passes.
+  [ ] npm run build passes.
+  [ ] You changed only your own page file(s).
+
+
+==============================================================================
+6. GIT STEPS FOR EVERY PAGE (run these yourself; the AI never runs Git)
+==============================================================================
+
+Example for the Login page. Use your own branch name and file path.
+
+  Start the page
+    git checkout main
+    git pull origin main
+    git checkout -b page/login
+
+  Save your work (repeat often)
+    git add client/src/pages/auth/LoginPage.jsx
+    git commit -m "Login: add form and validation"
+    git push -u origin page/login
+
+  Before asking to merge
+    cd client
+    npm run lint
+    npm run build
+    cd ..
+    git checkout main
+    git pull origin main
+    git checkout page/login
+    git merge main
+    git push
+
+  Merge
+    Open a Pull Request on GitHub from page/login into main.
+    Merge it only if GitHub shows no conflicts and lint and build passed.
+    If there is a conflict or an error, do not merge. Fix it when it is in
+    your own file. Ask Omar when it is in a file you do not own.
+
+  After the merge
+    git checkout main
+    git pull origin main
+
+Never force push. Never rebase. Never commit straight to main.
+Never use "git add ." - add only your page's file.
+
+
+==============================================================================
+7. WORKING WITH THE BACKEND AND WITH OMAR
+==============================================================================
+
+- Before you build a page, agree the endpoint with the backend owner: method,
+  path, what you send, what comes back. Give that to Omar so he can add the
+  service function.
+- If the endpoint is not ready, Omar gives you a mock that matches the agreed
+  shape. Build against it, but the page is not done until it runs on the real
+  server.
+- If you are blocked, say so the same day: who you are waiting for and what
+  exactly is missing.
+
+  Ask Omar for:  a route for your page, a shared component or a change to one,
+                 a service function or mock, a colour, icon or spacing value,
+                 anything about the timetable.
+
+
+RUNNING THE APP
+    cd client
+    npm install
+    copy .env.example to .env.local and set VITE_USE_MOCKS=true
+    npm run dev
+- With mocks on, /login lets you sign in as any of the five roles until the
+  real Login page is built, and /dev/components shows the shared components.
+- Your page file is already wired to its route. While it is empty the app
+  shows "not built yet"; as soon as the file has a default export, your page
+  appears. You do not need to touch routing.
+
+HOW YOUR PAGE CONNECTS (nothing to edit outside your files)
+- Loay: Login calls login({ email, password }) from useAuth(), then goes to
+  landingPathFor(user.role). The reset-password calls are in
+  services/authService.js. UserMenu.jsx and NotificationBell.jsx are picked up
+  by the top bar automatically once they export a component.
+- Alaa: StudentDetailPage gets its tabs from
+  studentTabsFor(role, studentType, studentId) in routes/studentTabs.js and
+  shows the active one with <StudentTabPanel tab={tab} student={student} />.
+  Every tab component receives the student as a prop.
+
+
+==============================================================================
+8. USING AI
+==============================================================================
+
+- Open your AI assistant inside client/ so it reads CLAUDE.md.
+- Tell it your name at the start. It will refuse to edit files that are not
+  yours and will not run Git; that is intended.
+- Keep and export your AI chat logs. They must be submitted.
+
+
+==============================================================================
+9. LOAY - Accounts and admin data
+Requirements: 1, 2, 3, 4, 5, 10, 15, 16, 17, 18, 19, 20, 21, 89, 128
+Backend contacts: Karam, Belal, Menna (15), Mariam (89)
+All files are inside client/src/pages/.
+==============================================================================
+
+1. Login
+   Route:   /login
+   File:    auth/LoginPage.jsx
+   Branch:  page/login
+   Design:  "Login" (canvas page: Sign in)
+   Reqs:    1
+   Must:    GUC email and password. No sign-up link. Inactive accounts cannot
+            log in; show a clear message. Link to Reset password.
+
+2. Reset password
+   Route:   /forgot-password
+   File:    auth/ResetPasswordPage.jsx
+   Branch:  page/reset-password
+   Design:  "Reset password (3 steps)" (Sign in)
+   Reqs:    2
+   Must:    Three steps: email, one-time code, new password. Each step can go
+            back. A link returns to Login.
+
+3. User menu with Log out
+   Route:   top bar (Omar places it in the layout)
+   File:    account/UserMenu.jsx
+   Branch:  page/user-menu
+   Design:  "Top bar (component)" (Design system)
+   Reqs:    3
+   Must:    Profile and Log out. Log out clears auth state and cached data,
+            then goes to /login.
+
+4. Notification bell
+   Route:   top bar (Omar places it in the layout)
+   File:    account/NotificationBell.jsx
+   Branch:  page/notification-bell
+   Design:  "Top bar (component)" (Design system)
+   Reqs:    5
+   Must:    Unread count on the bell. Dropdown with the latest items and a
+            link to the Notifications page.
+
+5. Notifications
+   Route:   /notifications
+   File:    account/NotificationsPage.jsx
+   Branch:  page/notifications
+   Design:  "Notifications" (Student)
+   Reqs:    5
+   Must:    List with read and unread states. Mark as read. Back link.
+
+6. Profile
+   Route:   /profile
+   File:    account/ProfilePage.jsx
+   Branch:  page/profile
+   Design:  "Profile" (Student)
+   Reqs:    4, 15
+   Must:    Everyone: full name, GUC email, role. Students also: student ID,
+            type, major, current semester, academic standing, schedule status.
+            Advising students also: "My advisor" card with the advisor's name
+            and GUC email. Own profile only. Read-only.
+
+7. Wallet
+   Route:   /wallet
+   File:    wallet/WalletPage.jsx
+   Branch:  page/wallet
+   Design:  "Wallet" (Student)
+   Reqs:    89
+   Must:    Balance. History of refund credits and payment debits with amount,
+            date, related request or payment, and resulting balance.
+            Advising students only.
+
+8. Academic Terms
+   Route:   /terms
+   File:    terms/TermsPage.jsx
+   Branch:  page/terms
+   Design:  "Academic Terms" (Administrator)
+   Reqs:    16, 17
+   Must:    List, create, edit. Fields: academic year and season, term start
+            and end, teaching start and end, advising deadline, swap deadline.
+            Validate the date order and explain what is wrong.
+
+9. Course Catalogue (list and detail)
+   Route:   /catalogue
+   File:    catalogue/CataloguePage.jsx
+   Branch:  page/catalogue
+   Design:  "Course Catalogue" (Administrator)
+   Reqs:    18, 19, 20, 21
+   Must:    Table with search and filters, course detail, links to Add, Edit
+            and Import. Delete with confirmation; show the server's reason if
+            it refuses.
+
+10. Course form
+    Route:   /catalogue/new, /catalogue/:id
+    File:    catalogue/CourseFormPage.jsx
+    Branch:  page/course-form
+    Design:  "Course form & delete" (Administrator)
+    Reqs:    18, 19, 20, 21
+    Must:    Fields: code, name, credit hours, type (core, elective, huma),
+             major, recommended semester, season, prerequisites. Inline
+             errors. Cancel returns to the catalogue.
+
+11. Catalogue CSV import
+    Route:   /catalogue/import
+    File:    catalogue/CatalogueImportPage.jsx
+    Branch:  page/catalogue-import
+    Design:  "CSV import" (Administrator)
+    Reqs:    128
+    Must:    Upload a CSV. Show row-level errors. If ANY row is invalid,
+             NOTHING is imported. On success show created and updated counts;
+             existing codes are updated, never duplicated.
+
+12. User Accounts
+    Route:   /users
+    File:    account/UserAccountsPage.jsx
+    Branch:  page/user-accounts
+    Design:  "User Accounts (open point, req 10)" (Administrator)
+    Reqs:    10
+    Must:    Administrator only. Activate or deactivate with confirmation.
+    Note:    OPEN POINT. Ask Karam whether requirement 10 covers all users or
+             students only BEFORE you build this page.
+
+13. Activate / Deactivate action
+    Route:   shown on the student detail Overview tab (Alaa's tab renders it)
+    File:    account/AccountStatusAction.jsx
+    Branch:  page/account-status-action
+    Design:  the confirm dialog on "User Accounts"
+    Reqs:    10
+    Must:    Administrator only. Confirm first. The dialog says deactivation
+             blocks login and keeps all history.
+
+
+==============================================================================
+10. ALAA - Student records and advising
+Requirements: 6, 7, 8, 9, 11, 12, 14, 50, 51, 52, 53, 54, 55, 56, 61
+Backend contacts: Karam, Menna, Habiba
+All files are inside client/src/pages/.
+==============================================================================
+
+1. Students (all students)
+   Route:   /students
+   File:    students/StudentsPage.jsx
+   Branch:  page/students
+   Design:  "Students (all students)" (Advisor & coordinator)
+   Reqs:    6, 7, 8, 9
+   Must:    Columns: full name, GUC email, student ID, type, major, semester,
+            advisor, workflow status, blocking step, last update. One search
+            box (ID, name or email). Filters: type, advisor, major, semester,
+            standing, workflow status, blocking step, account status;
+            combinable, with Clear all. Clicking a student opens the detail
+            hub. Workflow status is never editable.
+
+2. Advising Students
+   Route:   /advising-students
+   File:    students/AdvisingStudentsPage.jsx
+   Branch:  page/advising-students
+   Design:  "Advising Students" (Advisor & coordinator)
+   Reqs:    50, 51, 52, 53
+   Must:    Advisors see ALL advising students, including other advisors'.
+            Search by ID, name or email. Filters: advisor, major, advising
+            reason, schedule status, pending-request type; choosing yourself
+            as advisor gives "My students". Any advisor can open any student.
+
+3. Student detail hub
+   Route:   /students/:studentId/:tab
+   File:    students/StudentDetailPage.jsx
+   Branch:  page/student-detail
+   Design:  "Student detail - Overview tab", header and tab bar
+   Reqs:    9, 53
+   Must:    Header with the student's identity. Tabs filtered by the viewer's
+            role and the student's type. The Back link returns to the list the
+            user came from (/students or /advising-students). The Schedule and
+            Preferences tabs are Omar's components; you only place them.
+
+4. Student detail - Overview tab
+   Route:   /students/:studentId/overview
+   File:    students/StudentOverviewTab.jsx
+   Branch:  page/student-overview-tab
+   Design:  "Student detail - Overview tab" (Advisor & coordinator)
+   Reqs:    9, 53, 14
+   Must:    Identity, type, major, semester, standing, advisor, workflow
+            status, blocking step, account status. Assign or reassign advisor
+            (Coordinator, advising students only): show the current advisor
+            when reassigning. Place Loay's AccountStatusAction for
+            administrators.
+
+5. Student detail - Mandatory Courses tab
+   Route:   /students/:studentId/mandatory-courses
+   File:    students/MandatoryCoursesTab.jsx
+   Branch:  page/mandatory-courses-tab
+   Design:  "Student detail - Mandatory Courses tab" (Advisor & coordinator)
+   Reqs:    61
+   Must:    List failed and unattended courses. Read-only in Sprint 1.
+            Advisors and Coordinators, advising students only.
+
+6. Advisors
+   Route:   /advisors
+   File:    advisors/AdvisorsPage.jsx
+   Branch:  page/advisors
+   Design:  "Advisors (coordinator)" (Advisor & coordinator)
+   Reqs:    11, 12
+   Must:    Add by GUC email; when valid, show the advisor's full name before
+            confirming. Remove with confirmation. Coordinator only.
+
+7. Academic History
+   Route:   /academic-history, and the Academic History tab of the hub
+   File:    academics/AcademicHistoryPage.jsx
+   Branch:  page/academic-history
+   Design:  "Academic History" (Student)
+   Reqs:    54
+   Must:    Header: advisor, major, GPA, completed hours, current semester.
+            Tabs: Completed (with grades), Current, Remaining (credit hours,
+            prerequisites, offering season). A student sees only their own.
+
+8. Transcript
+   Route:   /transcript, and the Transcript tab of the hub
+   File:    academics/TranscriptPage.jsx
+   Branch:  page/transcript
+   Design:  "Transcript" (Student)
+   Reqs:    55, 56
+   Must:    Choose an attended academic year. Show Winter, Spring, Summer,
+            first-makeup and second-makeup results. Download the displayed
+            transcript as a PDF.
+
+
+==============================================================================
+11. OMAR - Foundation and scheduling core (for reference)
+Requirements: 22, 23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 49, 57, 58
+Also owns everything shared in client/.
+==============================================================================
+
+   My Schedule                      schedule/MySchedulePage.jsx           31, 49
+   My Courses                       schedule/MyCoursesPage.jsx            32, 33
+   Schedule Swap                    schedule/ScheduleSwapPage.jsx         34
+   Preferences                      preferences/PreferencesPage.jsx       57
+   Schedule Templates (list)        templates/ScheduleTemplatesPage.jsx   28, 29
+   Schedule Template editor         templates/ScheduleTemplateEditorPage.jsx  28, 29
+   Group Assignments                templates/GroupAssignmentsPage.jsx    30
+   Course Offerings (list)          offerings/OfferingsPage.jsx           22, 27
+   Course Offering form             offerings/OfferingFormPage.jsx        22
+   Course Offering detail           offerings/OfferingDetailPage.jsx      23, 25, 26
+   Student detail - Schedule tab    schedule/StudentScheduleTab.jsx       31
+   Student detail - Preferences tab preferences/StudentPreferencesTab.jsx 58
+
+Requirement 13 is an email sent by the backend. Nobody builds a page for it.
+
+
+==============================================================================
+12. OPEN POINTS (do not guess; ask)
+==============================================================================
+
+   Requirement 10      All users or students only?            Karam (Loay)
+   Student ID format   Sheet says XX-XXXX, example 64-12345   Karam, Menna
+   Requirement 56      PDF made by backend or browser?        Habiba (Alaa)
+   Auth                Token in a header or a cookie?         Karam (Loay)

@@ -1,0 +1,46 @@
+import { MOCK_PREFERENCES, NO_PREFERENCES } from '../mocks/preferences.js'
+import apiClient, { USE_MOCKS, mockResponse, readSession } from './apiClient.js'
+
+// Contract status for every function in this file: proposed (Habiba).
+
+// Mock mode keeps saved preferences in memory, so they survive moving between
+// pages (not a browser refresh).
+const mockStore = structuredClone(MOCK_PREFERENCES)
+const mockUserId = () => readSession()?.user?.id
+
+// GET /preferences/me
+// The signed-in advising student's scheduling preferences (req 57).
+// Response: {
+//   editable,           false once the advising deadline has passed
+//   advisingDeadline,   ISO date-time
+//   updatedAt,          ISO date-time, or null when nothing was submitted yet
+//   availableGroups,    group numbers the student may ask for (['T9', 'T11'])
+//   preferences: {
+//     days: { SAT?: 'PREFER' | 'AVOID' | 'DAY_OFF', ... },   a day with no preference is left out
+//     timeRanges: [{ id, kind: 'PREFER' | 'AVOID', from: 'HH:mm', to: 'HH:mm' }],
+//     groups: ['T12', 'T14'],   in order of preference
+//     note,
+//     priority: ['day:TUE', 'time:<id>', 'groups', ...],   every preference, most important first
+//   },
+// }
+export async function getMyPreferences() {
+  if (USE_MOCKS) {
+    return mockResponse(mockStore[mockUserId()] ?? NO_PREFERENCES)
+  }
+  const { data } = await apiClient.get('/preferences/me')
+  return data
+}
+
+// PUT /preferences/me
+// Request:  the `preferences` object above
+// Response: same as getMyPreferences
+// Errors:   403 the advising deadline has passed; 400 with fieldErrors
+export async function saveMyPreferences(preferences) {
+  if (USE_MOCKS) {
+    const id = mockUserId()
+    mockStore[id] = { ...(mockStore[id] ?? NO_PREFERENCES), preferences, updatedAt: new Date().toISOString() }
+    return mockResponse(mockStore[id])
+  }
+  const { data } = await apiClient.put('/preferences/me', preferences)
+  return data
+}

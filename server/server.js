@@ -10,6 +10,15 @@ import courseRoutes from './routes/courseRoutes.js';
 import facultyRoutes from './routes/facultyRoutes.js';
 import majorRoutes from './routes/majorRoutes.js';
 import userRoutes from './routes/userRoutes.js';
+import walletRoutes from './routes/walletRoutes.js';
+import courseOfferingRoutes from './routes/courseOfferingRoutes.js';
+import standardScheduleTemplateRoutes from './routes/standardScheduleTemplateRoutes.js';
+import standardScheduleAssignmentRoutes from './routes/standardScheduleAssignmentRoutes.js';
+import Schedule from './models/scheduleModel.js';
+import StandardScheduleTemplate from './models/standardScheduleTemplateModel.js';
+import { registerOfferingReferenceModels } from './config/offeringReferences.js';
+
+registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
 import advisorRoutes from './routes/advisorRoutes.js';
 import advisingStudentRoutes from './routes/advisingStudentRoutes.js';
 
@@ -26,6 +35,10 @@ app.use('/api/courses', authenticate, requireAdmin, courseRoutes);
 app.use('/api/faculties', authenticate, requireAdmin, facultyRoutes);
 app.use('/api/majors', authenticate, requireAdmin, majorRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/wallet', walletRoutes);
+app.use('/api/offerings', courseOfferingRoutes);
+app.use('/api/schedule-templates', standardScheduleTemplateRoutes);
+app.use('/api/schedule-assignments', standardScheduleAssignmentRoutes);
 app.use('/api/advisors', advisorRoutes);
 app.use('/api/advising-students', advisingStudentRoutes);
 

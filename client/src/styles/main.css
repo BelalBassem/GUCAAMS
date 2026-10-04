@@ -1,20 +1,247 @@
-body {
-  margin: 0;
-  font-family: Arial, sans-serif;
+@import "tailwindcss";
+
+/*
+  "Graphite & Ember" theme. This is the only place design tokens are defined.
+  Only Omar changes this file. Pages use the utilities these tokens generate
+  (bg-canvas, text-ink-muted, border-line, rounded-lg, shadow-md ...) and never
+  type a hex value or a one-off size.
+
+  The default Tailwind palette is switched off on purpose, so colours outside
+  the theme (blue, purple and the rest) do not exist as utilities.
+*/
+@theme {
+  --color-*: initial;
+
+  --color-white: #ffffff;
+  --color-black: #000000;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  /* Neutrals (warm stone) */
+  --color-canvas: #f4f3ef;
+  --color-surface: #ffffff;
+  --color-surface-sunken: #f8f7f4;
+  --color-surface-muted: #eeece6;
+  --color-line: #e4e1d9;
+  --color-line-strong: #d3cfc5;
+  --color-line-control: #8f8a7f;
+  --color-ink-strong: #191917;
+  --color-ink: #3a3935;
+  --color-ink-muted: #67645c;
+
+  /* Graphite (chrome) */
+  --color-graphite-900: #18191b;
+  --color-graphite-800: #222326;
+  --color-graphite-700: #2e2f33;
+  --color-graphite-600: #3a3b3f;
+  --color-graphite-500: #55565b;
+  --color-side-ink: #eceae4;
+  --color-side-muted: #a29f97;
+
+  /* Ember (the one accent) */
+  --color-ember-50: #fdf3ec;
+  --color-ember-100: #fae3d4;
+  --color-ember-300: #f0a77e;
+  --color-ember-500: #e0622a;
+  --color-ember-600: #c2410c;
+  --color-ember-700: #9c3409;
+  --color-ember-ink: #8a2e08;
+
+  /* Status */
+  --color-moss-50: #e9f3ec;
+  --color-moss-300: #86cfa2;
+  --color-moss-600: #2d7a4c;
+  --color-moss-ink: #1e5935;
+  --color-ochre-50: #fbf2d6;
+  --color-ochre-300: #f2c25b;
+  --color-ochre-600: #a87400;
+  --color-ochre-ink: #6a4a00;
+  --color-crimson-50: #fceae8;
+  --color-crimson-300: #f59a8f;
+  --color-crimson-600: #b42318;
+  --color-crimson-ink: #8e1b12;
+  --color-stone-50: #efede8;
+  --color-stone-ink: #34322d;
+
+  /* Timetable session types */
+  --color-lec-bg: #fdf3ec;
+  --color-lec-line: #f6d9c6;
+  --color-lec-ink: #8a2e08;
+  --color-tut-bg: #eef2e6;
+  --color-tut-line: #d9e3c8;
+  --color-tut-ink: #3d5222;
+  --color-lab-bg: #f7efd9;
+  --color-lab-line: #eadcb5;
+  --color-lab-ink: #5c4708;
+
+  --color-scrim: rgb(24 25 27 / 0.44);
+
+  /* Type */
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --text-display: 32px;
+  --text-display--line-height: 40px;
+  --text-display--letter-spacing: -0.025em;
+  --text-title: 24px;
+  --text-title--line-height: 30px;
+  --text-title--letter-spacing: -0.015em;
+  --text-section: 15px;
+  --text-section--line-height: 22px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-small: 13px;
+  --text-small--line-height: 18px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-overline: 11px;
+  --text-overline--line-height: 16px;
+
+  /* Radius */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 14px;
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgb(24 25 27 / 0.05);
+  --shadow-sm: 0 1px 3px rgb(24 25 27 / 0.08), 0 1px 2px rgb(24 25 27 / 0.04);
+  --shadow-md: 0 12px 28px -6px rgb(24 25 27 / 0.16), 0 2px 6px rgb(24 25 27 / 0.06);
+  --shadow-lg: 0 28px 64px -12px rgb(24 25 27 / 0.3), 0 4px 12px rgb(24 25 27 / 0.08);
+
+  /* Sizes: w-sidebar, h-topbar, h-control, h-control-sm, h-row, min-h-slot */
+  --spacing-sidebar: 240px;
+  --spacing-topbar: 60px;
+  --spacing-control: 36px;
+  --spacing-control-sm: 30px;
+  --spacing-row: 48px;
+  --spacing-slot: 92px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --animate-pop: pop 180ms var(--ease-out);
+  --animate-rise: rise 260ms var(--ease-out);
+  --animate-fade: fade 180ms var(--ease-out);
+  --animate-toast: toast-in 260ms var(--ease-out);
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-spin: spin 0.7s linear infinite;
+
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: scale(0.96) translateY(-4px);
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.98);
+    }
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 120% 0;
+    }
+    to {
+      background-position: -120% 0;
+    }
+  }
 }
 
-.page {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  background: #f7f7fb;
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ember-600);
+    outline-offset: 2px;
+  }
+
+  a {
+    color: var(--color-ember-700);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  dialog {
+    margin: auto;
+  }
+
+  dialog::backdrop {
+    background: var(--color-scrim);
+    animation: fade 180ms var(--ease-out);
+  }
 }
 
-.card {
-  text-align: center;
+@layer components {
+  /* Loading placeholder. Size it with w-* and h-* utilities. */
+  .skeleton {
+    display: block;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(
+      90deg,
+      var(--color-surface-muted) 0%,
+      var(--color-surface-sunken) 45%,
+      var(--color-surface-muted) 90%
+    );
+    background-size: 220% 100%;
+    animation: var(--animate-shimmer);
+  }
+
+  /* Day-off cells in the weekly timetable. */
+  .hatch {
+    background:
+      repeating-linear-gradient(135deg, transparent 0 7px, rgb(24 25 27 / 0.05) 7px 8px),
+      var(--color-surface-sunken);
+  }
 }
 
-.card-icon {
-  width: 48px;
-  height: 48px;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff;
+  }
+
+  .no-print {
+    display: none !important;
+  }
 }
