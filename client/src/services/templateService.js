@@ -1,5 +1,5 @@
 import { MOCK_TEMPLATES } from '../mocks/templates.js'
-import { PUBLICATION_STATUS } from '../utils/statuses.js'
+import { PUBLICATION_STATUS, TEMPLATE_STATUS } from '../utils/statuses.js'
 import apiClient, { USE_MOCKS, mockError, mockResponse } from './apiClient.js'
 import { mockOfferingStore } from './offeringService.js'
 
@@ -38,8 +38,28 @@ function mockView(template) {
   const offerings = mockEligibleOfferings(template)
   const sessions = offerings.flatMap((offering) => offering.slots.filter((slot) => template.slotIds.includes(slot.id)).map((slot) => mockSession(offering, slot)))
   const requiredCount = offerings.reduce((total, offering) => total + new Set(offering.slots.map((slot) => slot.type)).size, 0)
-  const { slotIds: _slotIds, ...rest } = template
+  const { slotIds: _slotIds, missing: _missing, ...rest } = template
   return { ...rest, sessions, requiredCount }
+}
+
+// The template with everything the editor needs to build it.
+function mockEditorView(template) {
+  const offerings = mockEligibleOfferings(template)
+  return {
+    ...mockView(template),
+    requirements: offerings.flatMap((offering) => [...new Set(offering.slots.map((slot) => slot.type))].map((type) => ({ code: offering.course.code, name: offering.course.name, type }))),
+    availableSlots: offerings.flatMap((offering) => offering.slots.filter((slot) => slot.room).map((slot) => mockSession(offering, slot))),
+  }
+}
+
+const mockNotFound = () => mockError("This template doesn't exist any more.", 404)
+
+// Why a set of slots can't be published, or null.
+function mockPublishProblem(view) {
+  if (view.sessions.length < view.requiredCount) return 'Every course needs its lecture, tutorial and lab placed before the template can be published.'
+  const cells = new Set(view.sessions.map((session) => `${session.day}-${session.slot}`))
+  if (cells.size < view.sessions.length) return 'Two sessions overlap. Resolve the clash before publishing.'
+  return null
 }
 
 // The usual slots of a study group: the first lecture, and the tutorial and
@@ -87,4 +107,62 @@ export async function deleteTemplate(id) {
   }
   await apiClient.delete(`/schedule-templates/${id}`)
   return null
+}
+
+// GET /schedule-templates/:id
+// One template with what the editor needs (reqs 28, 29).
+// Response: a template as in getTemplates, plus
+//   requirements: [{ code, name, type }]   one per lecture, tutorial and lab of
+//                                          every published, eligible offering
+//   availableSlots: [session]              every slot of those offerings that
+//                                          can be placed (same shape as `sessions`)
+// Errors: 404
+export async function getTemplate(id) {
+  if (USE_MOCKS) {
+    const template = mockStore.find((item) => item.id === id)
+    return template ? mockResponse(mockEditorView(template)) : mockNotFound()
+  }
+  const { data } = await apiClient.get(`/schedule-templates/${id}`)
+  return data
+}
+
+// POST /schedule-templates
+// Creates a draft template identified by major, semester and study group (req 28).
+// Request:  { termId, major, semester, group, prefill }   prefill: start with the
+//           group's own lecture, tutorial and lab slots
+// Response: the template (as getTemplate)
+// Errors:   409 a template for that group already exists (fieldErrors.group)
+export async function createTemplate({ termId, major, semester, group, prefill }) {
+  if (USE_MOCKS) {
+    if (mockStore.some((item) => item.termId === termId && item.major === major && item.semester === semester && item.group === group)) {
+      const message = `A template for ${major} semester ${semester}, group ${group} already exists. Open it from the list to change it.`
+      return mockError(message, 409, { group: message })
+    }
+    const template = { id: `tpl-${major.toLowerCase()}-${semester}-${group.toLowerCase()}`, termId, major, semester, group, status: TEMPLATE_STATUS.DRAFT, assignedStudents: 0, updatedAt: new Date().toISOString(), slotIds: [] }
+    if (prefill) template.slotIds = mockGroupSlotIds(template)
+    mockStore.push(template)
+    return mockResponse(mockEditorView(template))
+  }
+  const { data } = await apiClient.post('/schedule-templates', { termId, major, semester, group, prefill })
+  return data
+}
+
+// PUT /schedule-templates/:id
+// Saves the template's slots and status (req 29).
+// Request:  { slotIds: [offering slot ids], status: 'DRAFT' | 'PUBLISHED' }
+// Response: the template (as getTemplate)
+// Errors:   409 it can't be published: a required slot is missing or two
+//           sessions clash. The message says which.
+export async function saveTemplate(id, { slotIds, status }) {
+  if (USE_MOCKS) {
+    const template = mockStore.find((item) => item.id === id)
+    if (!template) return mockNotFound()
+    const next = { ...template, slotIds, status }
+    const problem = status === TEMPLATE_STATUS.PUBLISHED ? mockPublishProblem(mockView(next)) : null
+    if (problem) return mockError(problem, 409)
+    Object.assign(template, next, { updatedAt: new Date().toISOString() })
+    return mockResponse(mockEditorView(template))
+  }
+  const { data } = await apiClient.put(`/schedule-templates/${id}`, { slotIds, status })
+  return data
 }
