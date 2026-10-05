@@ -8,6 +8,7 @@ import { withPublishedOfferingReferences, templateReferenceBlocker } from '../co
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { evaluateTemplate } from './standardScheduleTemplateValidation.js';
 import { deriveTermDetails } from './courseOfferingController.js';
+import { serializeGroup } from '../config/teachingTimetable.js';
 
 const objectId = Joi.string().hex().length(24).lowercase();
 const createSchema = Joi.object({
@@ -118,7 +119,7 @@ export async function standardScheduleTemplateOptions(req, res, next) {
   const { error, value } = schema.validate(req.query);
   if (error) return res.status(400).json({ error: error.details[0].message });
   try {
-    const terms = await AcademicTerm.find({ isArchived: false }).select('_id name').sort({ name: 1 });
+    const terms = await AcademicTerm.find({ isArchived: false }).select('_id name registrationStart registrationEnd advisingStart advisingEnd scheduleSwapStart scheduleSwapEnd').sort({ name: 1 });
     const majors = await Major.find().select('_id name').sort({ name: 1 });
     if (!value.termId) return res.json({ terms, majors, offerings: [] });
     if (!terms.some((term) => String(term._id) === value.termId)) return res.status(404).json({ error: 'Term not found or archived' });
@@ -135,7 +136,7 @@ export async function standardScheduleTemplateOptions(req, res, next) {
         offeringId: offering._id,
         course: { _id: course._id, code: course.code, name: course.name, lectureHours: course.lectureHours, tutorialHours: course.tutorialHours, labHours: course.labHours },
         instructors: offering.instructors,
-        groups: offering.groups.map((group) => ({ ...group.toObject(), remainingCapacity: group.maximumCapacity - group.assignedStudentCount })),
+        groups: offering.groups.map(serializeGroup),
       };
     });
     results.sort((a, b) => a.course.code.localeCompare(b.course.code));

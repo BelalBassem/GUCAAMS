@@ -1,7 +1,8 @@
 import mongoose from 'mongoose';
+import { TEACHING_DAYS, WEEK_PATTERNS, meetingsOverlap } from '../config/teachingTimetable.js';
 
 export const COMPONENT_TYPES = ['lecture', 'tutorial', 'lab'];
-export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+export const DAYS = TEACHING_DAYS;
 export const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function timeInMinutes(time) {
@@ -11,23 +12,33 @@ export function timeInMinutes(time) {
 
 const meetingSchema = new mongoose.Schema({
   day: { type: String, enum: DAYS, required: true },
-  startTime: { type: String, match: TIME_PATTERN, required: true },
-  endTime: { type: String, match: TIME_PATTERN, required: true },
+  slot: { type: Number, min: 1, max: 5, validate: Number.isInteger },
+  weekPattern: { type: String, enum: WEEK_PATTERNS, default: 'EVERY_WEEK' },
+  // Read-only legacy fields. New API writes use slot; responses derive times.
+  startTime: { type: String },
+  endTime: { type: String },
   room: { type: String, trim: true, required: true },
 });
 
 meetingSchema.pre('validate', function () {
-  if (TIME_PATTERN.test(this.startTime) && TIME_PATTERN.test(this.endTime) &&
-      timeInMinutes(this.startTime) >= timeInMinutes(this.endTime)) {
-    this.invalidate('endTime', 'Meeting end must be after its start');
-  }
+  if (this.isNew && !Number.isInteger(this.slot)) this.invalidate('slot', 'A meeting needs a slot number from 1 to 5');
 });
+
+const instructorSchema = new mongoose.Schema({
+  name: { type: String, trim: true, required: true },
+  email: { type: String, trim: true, lowercase: true },
+}, { _id: false });
 
 const groupSchema = new mongoose.Schema({
   type: { type: String, enum: COMPONENT_TYPES, required: true },
   groupNumber: { type: Number, min: 1, required: true, validate: Number.isInteger },
   maximumCapacity: { type: Number, min: 1, required: true, validate: Number.isInteger },
   assignedStudentCount: { type: Number, min: 0, default: 0, validate: Number.isInteger },
+  instructors: {
+    type: [instructorSchema], default: [],
+    validate: { validator: function (entries) { return this.ownerDocument().publicationStatus === 'draft' || entries.length > 0; },
+      message: 'A published group needs instructors' },
+  },
   meetings: {
     type: [meetingSchema],
     required: true,
@@ -42,16 +53,8 @@ groupSchema.pre('validate', function () {
   if (this.assignedStudentCount > this.maximumCapacity) {
     this.invalidate('assignedStudentCount', 'Assigned students cannot exceed capacity');
   }
-  const meetings = this.meetings
-    .filter((meeting) => DAYS.includes(meeting.day) && TIME_PATTERN.test(meeting.startTime) && TIME_PATTERN.test(meeting.endTime))
-    .sort((a, b) => a.day.localeCompare(b.day) || a.startTime.localeCompare(b.startTime));
-  for (let i = 1; i < meetings.length; i += 1) {
-    const previous = meetings[i - 1];
-    const current = meetings[i];
-    if (previous.day === current.day && current.startTime < previous.endTime) {
-      this.invalidate('meetings', 'Meetings in the same group cannot overlap');
-      break;
-    }
+  for (let i = 0; i < this.meetings.length; i += 1) for (let j = i + 1; j < this.meetings.length; j += 1) {
+    if (meetingsOverlap(this.meetings[i], this.meetings[j])) this.invalidate('meetings', 'Meetings in the same group cannot overlap in an occurring week');
   }
 });
 
@@ -59,10 +62,7 @@ const offeringSchema = new mongoose.Schema({
   course: { type: mongoose.Schema.Types.ObjectId, ref: 'Course', required: true },
   term: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicTerm', required: true },
   instructors: {
-    type: [new mongoose.Schema({
-      name: { type: String, trim: true, required: true },
-      email: { type: String, trim: true, lowercase: true },
-    }, { _id: false })],
+    type: [instructorSchema],
     required: true,
     validate: { validator: (entries) => entries.length > 0, message: 'At least one instructor is required' },
   },
