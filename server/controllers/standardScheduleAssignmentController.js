@@ -5,6 +5,9 @@ import CourseOffering from '../models/courseOfferingModel.js';
 import { withPublishedTemplateReferences } from '../config/offeringReferences.js';
 import { evaluateTemplate } from './standardScheduleTemplateValidation.js';
 import { resolveNormalStudentMajor } from './normalStudentMajor.js';
+import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
+import AcademicTerm from '../models/termModel.js';
+import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 
 const id = Joi.string().hex().length(24).lowercase().required();
 const schema = Joi.object({ studentId: id, templateId: id }).required();
@@ -42,20 +45,26 @@ export async function assignStandardSchedule(req, res, next) {
       for (const offeringId of changedOfferingIds) {
         const offering = await CourseOffering.findById(offeringId).session(session);
         if (!offering || String(offering.term) !== String(template.term)) fail('An assigned offering is missing or belongs to another term');
-        let changed = false;
+        // Count-only writes keep untouched legacy meetings available for audit.
+        const deltas = new Map();
         for (const [key, entry] of before) {
           if (String(entry.offeringId) !== offeringId || after.has(key)) continue;
           const group = offering.groups.id(entry.groupId);
           if (!group || group.assignedStudentCount < 1) fail('Existing group capacity counts are inconsistent');
-          group.assignedStudentCount -= 1; changed = true;
+          deltas.set(String(group._id), -1);
         }
         for (const [key, entry] of after) {
           if (String(entry.offeringId) !== offeringId || before.has(key)) continue;
           const group = offering.groups.id(entry.groupId);
           if (!group || group.assignedStudentCount >= group.maximumCapacity) fail('A selected group has no remaining capacity');
-          group.assignedStudentCount += 1; changed = true;
+          deltas.set(String(group._id), 1);
         }
-        if (changed) await offering.save({ session });
+        for (const [groupId, delta] of deltas) {
+          const group = offering.groups.id(groupId);
+          const updated = await CourseOffering.updateOne({ _id: offering._id, groups: { $elemMatch: { _id: group._id, assignedStudentCount: group.assignedStudentCount, maximumCapacity: group.maximumCapacity } } },
+            { $inc: { 'groups.$.assignedStudentCount': delta, __v: 1 } }, { session });
+          if (!updated.matchedCount) fail('Group capacity changed; reload and try again');
+        }
       }
       const schedule = existing ?? new Schedule({ student: student._id, term: template.term });
       schedule.set({ template: template._id, major: template.major, semester: template.semester,
@@ -74,4 +83,31 @@ export async function assignStandardSchedule(req, res, next) {
     if (error.name === 'ValidationError' || error.name === 'CastError') return res.status(400).json({ error: error.message });
     return next(error);
   }
+}
+
+export async function listStandardScheduleAssignments(req, res, next) {
+  const { error, value } = Joi.object({ termId: id }).required().validate(req.query);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+  try {
+    if (!await AcademicTerm.exists({ _id: value.termId })) return res.status(404).json({ error: 'Term not found' });
+    // Counts, template validity and capacities use one coordinated snapshot.
+    const result = await withOfferingTermTransaction(value.termId, async (session) => {
+      const templates = await StandardScheduleTemplate.find({ term: value.termId }).sort({ major: 1, semester: 1, studyGroupNumber: 1 }).session(session);
+      const schedules = await Schedule.find({ term: value.termId, status: { $in: ['active', 'processed'] } }).select('_id student template studyGroupNumber status').session(session);
+      const summaries = [];
+      for (const template of templates) {
+        const evaluated = await evaluateTemplate(template, session, { strict: false });
+        const selected = evaluated.template.courses.flatMap((course) => course.groups);
+        const valid = template.status === 'published' && evaluated.readyForPublication;
+        summaries.push({ templateId: template._id, majorId: template.major, semester: template.semester,
+          studyGroupNumber: template.studyGroupNumber, status: template.status,
+          assignedStudentCount: schedules.filter((schedule) => String(schedule.template) === String(template._id)).length,
+          remainingCapacity: valid && selected.length ? Math.max(0, Math.min(...selected.map((group) => group.remainingCapacity))) : null,
+          validationIssues: evaluated.validationIssues });
+      }
+      return { templates: summaries, assignments: schedules.map((schedule) => ({ scheduleId: schedule._id, studentId: schedule.student,
+        templateId: schedule.template, studyGroupNumber: schedule.studyGroupNumber, status: schedule.status })) };
+    });
+    return res.json(result);
+  } catch (error) { return next(error); }
 }

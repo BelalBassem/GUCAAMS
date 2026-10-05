@@ -1,4 +1,5 @@
-import CourseOffering, { COMPONENT_TYPES, DAYS, TIME_PATTERN, timeInMinutes } from '../models/courseOfferingModel.js';
+import CourseOffering, { COMPONENT_TYPES } from '../models/courseOfferingModel.js';
+import { groupTeachingIssues, meetingsOverlap, serializeGroup } from '../config/teachingTimetable.js';
 import Course from '../models/courseModel.js';
 import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
@@ -44,27 +45,22 @@ export async function evaluateTemplate(template, session, { strict = true } = {}
       if (hours === 0 && group) problem(400, 'Selected group belongs to a component not taught by this course');
       if (hours > 0 && !group) issues.push(`${course.code}: select a ${type} group before publication`);
       if (group) {
-        const valid = group.meetings.length && group.meetings.every((meeting) => DAYS.includes(meeting.day) && TIME_PATTERN.test(meeting.startTime) && TIME_PATTERN.test(meeting.endTime) && meeting.endTime > meeting.startTime);
-        const duration = valid ? group.meetings.reduce((sum, meeting) => sum + timeInMinutes(meeting.endTime) - timeInMinutes(meeting.startTime), 0) : -1;
-        if (duration !== hours * 60) problem(409, 'A selected published group has invalid or incomplete teaching hours');
+        const groupIssues = groupTeachingIssues(group, hours);
+        if (groupIssues.length) problem(409, groupIssues.join('; '));
       }
     }
     for (const group of available) for (const meeting of group.meetings) {
-      if (DAYS.includes(meeting.day) && TIME_PATTERN.test(meeting.startTime) && TIME_PATTERN.test(meeting.endTime)) {
-        meetings.push({ ...meeting.toObject(), code: course?.code ?? String(offering._id) });
-      }
+      meetings.push({ ...meeting.toObject(), code: course?.code ?? String(offering._id) });
     }
     details.push({
       offeringId: offering._id, groupIds: selection.groupIds,
       course: course ? { _id: course._id, code: course.code, name: course.name } : null,
       instructors: offering.instructors.map((entry) => entry.toObject()),
-      groups: available.map((group) => ({ ...group.toObject(), remainingCapacity: group.maximumCapacity - group.assignedStudentCount })),
+      groups: available.map(serializeGroup),
     });
   }
-  meetings.sort((a, b) => a.day.localeCompare(b.day) || a.startTime.localeCompare(b.startTime));
-  for (let i = 1; i < meetings.length; i += 1) {
-    const previous = meetings[i - 1]; const current = meetings[i];
-    if (previous.day === current.day && current.startTime < previous.endTime) { problem(409, `Selected timetable overlaps: ${previous.code} and ${current.code}`); break; }
+  for (let i = 0; i < meetings.length; i += 1) for (let j = i + 1; j < meetings.length; j += 1) {
+    if (meetingsOverlap(meetings[i], meetings[j])) problem(409, `Selected timetable overlaps in an occurring week: ${meetings[i].code} and ${meetings[j].code}`);
   }
   const serialized = template.toObject(); delete serialized.__v;
   return {
