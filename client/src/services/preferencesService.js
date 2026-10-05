@@ -44,3 +44,21 @@ export async function saveMyPreferences(preferences) {
   const { data } = await apiClient.put('/preferences/me', preferences)
   return data
 }
+
+// GET /students/:studentId/preferences
+// The latest scheduling preferences an advising student submitted, for
+// advisors and coordinators (req 58).
+// Response: {
+//   updatedAt,          ISO date-time of the last submission, or null when
+//                       nothing was submitted
+//   advisingDeadline,   ISO date-time; the student may submit until then
+//   preferences,        same object as in getMyPreferences
+// }
+export async function getStudentPreferences(studentId) {
+  if (USE_MOCKS) {
+    const { updatedAt, advisingDeadline, preferences } = mockStore[studentId] ?? NO_PREFERENCES
+    return mockResponse({ updatedAt, advisingDeadline, preferences })
+  }
+  const { data } = await apiClient.get(`/students/${studentId}/preferences`)
+  return data
+}
