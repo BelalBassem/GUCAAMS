@@ -1,5 +1,7 @@
+import { MOCK_GROUP_CAPACITY, MOCK_NORMAL_STUDENTS } from '../mocks/groupAssignments.js'
 import { MOCK_TEMPLATES } from '../mocks/templates.js'
 import { PUBLICATION_STATUS, TEMPLATE_STATUS } from '../utils/statuses.js'
+import { DAYS } from '../utils/timetable.js'
 import apiClient, { USE_MOCKS, mockError, mockResponse } from './apiClient.js'
 import { mockOfferingStore } from './offeringService.js'
 
@@ -164,5 +166,65 @@ export async function saveTemplate(id, { slotIds, status }) {
     return mockResponse(mockEditorView(template))
   }
   const { data } = await apiClient.put(`/schedule-templates/${id}`, { slotIds, status })
+  return data
+}
+
+// ---- Group assignments (req 30)
+
+const mockStudents = structuredClone(MOCK_NORMAL_STUDENTS)
+
+const mockGroupView = (template) => ({
+  templateId: template.id,
+  major: template.major,
+  semester: template.semester,
+  group: template.group,
+  status: template.status,
+  capacity: MOCK_GROUP_CAPACITY,
+  assigned: template.assignedStudents,
+  daysOff: DAYS.map((day) => day.key).filter((day) => !mockView(template).sessions.some((session) => session.day === day)),
+})
+
+// GET /group-assignments?termId=
+// Normal students and the standard schedule groups of a term.
+// Response: {
+//   groups: [{ templateId, major, semester, group, status ('DRAFT' | 'PUBLISHED'), capacity, assigned, daysOff: ['TUE'] }],
+//   students: [{ id, fullName, email, studentId, major, semester, group }],   group is null when not assigned
+// }
+export async function getGroupAssignments(termId) {
+  if (USE_MOCKS) {
+    return mockResponse({ groups: mockStore.filter((template) => template.termId === termId).map(mockGroupView), students: mockStudents })
+  }
+  const { data } = await apiClient.get('/group-assignments', { params: { termId } })
+  return data
+}
+
+// POST /group-assignments
+// Assigns or reassigns normal students to a standard schedule group. Their
+// processed schedule then comes from that group's published template.
+// Request:  { templateId, studentIds }
+// Response: same as getGroupAssignments
+// Errors:   409 the group's template is not published, the group has too few
+//           seats left, or a student's major or semester doesn't match. The
+//           message says which.
+export async function assignStudentsToGroup({ templateId, studentIds }) {
+  if (USE_MOCKS) {
+    const template = mockStore.find((item) => item.id === templateId)
+    const students = mockStudents.filter((student) => studentIds.includes(student.id))
+    const joining = students.filter((student) => student.group !== template.group)
+    if (template.status !== TEMPLATE_STATUS.PUBLISHED) return mockError(`The template of group ${template.group} is not published yet, so students can't be assigned to it.`, 409)
+    if (students.some((student) => student.major !== template.major || student.semester !== template.semester)) {
+      return mockError(`Group ${template.group} is for ${template.major} semester ${template.semester} students only.`, 409)
+    }
+    const left = MOCK_GROUP_CAPACITY - template.assignedStudents
+    if (joining.length > left) return mockError(`Group ${template.group} has only ${left} seats left.`, 409)
+    for (const student of joining) {
+      const previous = mockStore.find((item) => item.termId === template.termId && item.major === student.major && item.semester === student.semester && item.group === student.group)
+      if (previous) previous.assignedStudents -= 1
+      student.group = template.group
+    }
+    template.assignedStudents += joining.length
+    return mockResponse({ groups: mockStore.filter((item) => item.termId === template.termId).map(mockGroupView), students: mockStudents })
+  }
+  const { data } = await apiClient.post('/group-assignments', { templateId, studentIds })
   return data
 }
