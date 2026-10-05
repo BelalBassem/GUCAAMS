@@ -46,6 +46,12 @@ export const PUBLICATION_STATUS = {
   UNPUBLISHED: 'UNPUBLISHED',
 }
 
+// A standard schedule template for a study group.
+export const TEMPLATE_STATUS = {
+  DRAFT: 'DRAFT',
+  PUBLISHED: 'PUBLISHED',
+}
+
 // Sprint 2 request decisions; listed now so the dictionary stays in one place.
 export const REQUEST_STATUS = {
   PENDING: 'PENDING',
