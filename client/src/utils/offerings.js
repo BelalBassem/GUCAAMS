@@ -17,15 +17,18 @@ export function groupCounts(offering) {
 }
 
 // Seats of an offering: every student takes one lecture, so the lecture groups
-// give the capacity and the number assigned. { capacity, assigned, remaining }
+// give the capacity and the number assigned. A course with no lecture hours is
+// counted by its tutorial groups, or else its lab groups.
+// { capacity, assigned, remaining }
 export function seatTotals(offering) {
-  const lectures = offering.slots.filter((slot) => slot.type === SESSION_TYPES.LECTURE)
-  const capacity = lectures.reduce((total, slot) => total + slot.capacity, 0)
-  const assigned = lectures.reduce((total, slot) => total + slot.assigned, 0)
+  const type = TYPE_LETTERS.map(([key]) => key).find((key) => offering.slots.some((slot) => slot.type === key))
+  const groups = offering.slots.filter((slot) => slot.type === type)
+  const capacity = groups.reduce((total, slot) => total + slot.capacity, 0)
+  const assigned = groups.reduce((total, slot) => total + slot.assigned, 0)
   return { capacity, assigned, remaining: capacity - assigned }
 }
 
-// "CS, DMET": the majors an offering is open to.
+// "CSEN, DMET": the majors an offering is open to.
 export function eligibleMajors(offering) {
   return [...new Set(offering.eligibleGroups.map((group) => group.major))]
 }

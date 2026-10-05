@@ -1,3 +1,4 @@
+import { mockUserIdFor } from '../mocks/users.js'
 import { MOCK_SCHEDULES, MOCK_STUDENT_SCHEDULES, MOCK_SWAP_GROUPS, NO_SCHEDULE } from '../mocks/schedules.js'
 import apiClient, { USE_MOCKS, mockResponse, readSession } from './apiClient.js'
 
@@ -21,7 +22,7 @@ import apiClient, { USE_MOCKS, mockResponse, readSession } from './apiClient.js'
 // }
 export async function getMySchedule() {
   if (USE_MOCKS) {
-    return mockResponse(MOCK_SCHEDULES[readSession()?.user?.id] ?? NO_SCHEDULE)
+    return mockResponse(MOCK_SCHEDULES[mockUserIdFor(readSession()?.user)] ?? NO_SCHEDULE)
   }
   const { data } = await apiClient.get('/schedules/me')
   return data
@@ -33,7 +34,7 @@ export async function getMySchedule() {
 // Response: { groups: [{ group ('T9'), sessions: [same shape as getMySchedule] }] }
 export async function getEligibleSwapGroups() {
   if (USE_MOCKS) {
-    return mockResponse({ groups: MOCK_SWAP_GROUPS[readSession()?.user?.id] ?? [] })
+    return mockResponse({ groups: MOCK_SWAP_GROUPS[mockUserIdFor(readSession()?.user)] ?? [] })
   }
   const { data } = await apiClient.get('/schedules/me/swap-groups')
   return data

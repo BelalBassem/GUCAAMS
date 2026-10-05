@@ -1,10 +1,124 @@
 import { MOCK_COURSES } from '../mocks/courses.js'
-import { MOCK_OFFERINGS, MOCK_TERMS } from '../mocks/offerings.js'
+import { MOCK_OFFERINGS } from '../mocks/offerings.js'
+import { majorCode } from '../utils/formatters.js'
 import { PUBLICATION_STATUS } from '../utils/statuses.js'
 import { SESSION_TYPE_LABELS, dayLabel } from '../utils/timetable.js'
 import apiClient, { USE_MOCKS, mockError, mockResponse } from './apiClient.js'
 
-// Contract status for every function in this file: proposed (Mazen).
+// Contract status: getTerms, getOfferings and setOfferingPublication are
+// integrated and agreed (read from server/controllers); they always call the
+// server. Everything below "Not integrated yet" is still proposed (Mazen) and
+// answers from fixtures while VITE_USE_MOCKS is on.
+
+const TYPE_PREFIX = { LECTURE: 'L', TUTORIAL: 'T', LAB: 'P' }
+
+const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1)
+
+// A term counts as active from the first day of its earliest window to the
+// last day of its latest one. The server stores the windows, not a flag.
+function toTerm(term) {
+  const starts = [term.registrationStart, term.advisingStart, term.scheduleSwapStart].map((date) => new Date(date).getTime())
+  const ends = [term.registrationEnd, term.advisingEnd, term.scheduleSwapEnd].map((date) => new Date(date).getTime())
+  const now = Date.now()
+  return {
+    id: term._id,
+    name: term.name,
+    active: now >= Math.min(...starts) && now <= Math.max(...ends),
+    registrationStart: term.registrationStart,
+    registrationEnd: term.registrationEnd,
+    advisingStart: term.advisingStart,
+    advisingEnd: term.advisingEnd,
+    scheduleSwapStart: term.scheduleSwapStart,
+    scheduleSwapEnd: term.scheduleSwapEnd,
+  }
+}
+
+// The offering as the pages use it, from the server's
+// { ...offering, warnings, teachingIssues }.
+//   id, termId,
+//   course: { id, code, name, lectureHours, tutorialHours, labHours },
+//   eligibleGroups: [{ majorId, major (programme code, 'CSEN'), majorName, semester }],
+//   instructors: [fullName],
+//   status: 'PUBLISHED' | 'UNPUBLISHED',
+//   publishBlockedReason,   why it can't be published yet, or null
+//   slots: [{ id, type ('LECTURE' | 'TUTORIAL' | 'LAB'), group ('T7'), number, capacity, assigned,
+//             meetings: [{ id, day ('Monday'), startTime ('08:00'), endTime, room }] }],
+// One slot is one lecture, tutorial or lab group; it meets once or more a week.
+function toOffering({ warnings = [], teachingIssues = [], ...offering }) {
+  const issues = [...warnings, ...teachingIssues]
+  return {
+    id: offering._id,
+    termId: offering.term?._id ?? null,
+    course: {
+      id: offering.course?._id ?? null,
+      code: offering.course?.code ?? 'Unknown course',
+      name: offering.course?.name ?? '',
+      lectureHours: offering.course?.lectureHours ?? 0,
+      tutorialHours: offering.course?.tutorialHours ?? 0,
+      labHours: offering.course?.labHours ?? 0,
+    },
+    eligibleGroups: offering.eligibleGroups.map((entry) => ({
+      majorId: entry.major._id,
+      major: majorCode(entry.major.name),
+      majorName: entry.major.name,
+      semester: entry.semester,
+    })),
+    instructors: offering.instructors.map((instructor) => instructor.name),
+    status: offering.publicationStatus === 'published' ? PUBLICATION_STATUS.PUBLISHED : PUBLICATION_STATUS.UNPUBLISHED,
+    publishBlockedReason: issues.length ? `${lowerFirst(issues[0]).replace(/\.$/, '')}${issues.length > 1 ? `, and ${issues.length - 1} more` : ''}` : null,
+    slots: offering.groups.map((group) => {
+      const type = group.type.toUpperCase()
+      return {
+        id: group._id,
+        type,
+        group: `${TYPE_PREFIX[type]}${group.groupNumber}`,
+        number: group.groupNumber,
+        capacity: group.maximumCapacity,
+        assigned: group.assignedStudentCount,
+        meetings: group.meetings.map((meeting) => ({ id: meeting._id, day: meeting.day, startTime: meeting.startTime, endTime: meeting.endTime, room: meeting.room })),
+      }
+    }),
+  }
+}
+
+// GET /terms   (Administrator only)
+// Server:   { terms: [{ _id, name ('Winter 2026'), registrationStart, registrationEnd, advisingStart,
+//             advisingEnd, scheduleSwapStart, scheduleSwapEnd, isArchived }] }, archived terms left out
+// Returns:  { terms: [{ id, name, active, ...the six dates }] }, newest first
+export async function getTerms() {
+  const { data } = await apiClient.get('/terms')
+  const terms = data.terms.map(toTerm).sort((a, b) => new Date(b.registrationStart) - new Date(a.registrationStart) || a.name.localeCompare(b.name))
+  return { terms }
+}
+
+// GET /offerings?termId=   (Administrator only)
+// Every offering of one academic term (reqs 23, 27).
+// Server:   { offerings: [{ _id, course, term, instructors: [{ name, email }], eligibleGroups: [{ major: { _id, name }, semester }],
+//             publicationStatus ('draft' | 'published'), groups: [{ _id, type, groupNumber, maximumCapacity,
+//             assignedStudentCount, remainingCapacity, meetings }], warnings, teachingIssues }] }
+// Returns:  { offerings: [offering] } in the shape described at toOffering
+// Errors:   404 the term doesn't exist
+export async function getOfferings(termId) {
+  const { data } = await apiClient.get('/offerings', { params: { termId } })
+  return { offerings: data.offerings.map(toOffering) }
+}
+
+// PATCH /offerings/:id/publication   (Administrator only)
+// Request:  { status: 'PUBLISHED' | 'UNPUBLISHED' }
+// Server:   { offering, warnings, teachingIssues }
+// Returns:  the offering
+// Errors:   409 it is not ready to publish (incomplete teaching hours, or a room
+//           or instructor double booked in the term); 409 unpublishing is
+//           refused while students, schedules or templates use it. The message says why.
+export async function setOfferingPublication(id, status) {
+  const { data } = await apiClient.patch(`/offerings/${id}/publication`, { status })
+  return toOffering({ ...data.offering, warnings: data.warnings, teachingIssues: data.teachingIssues })
+}
+
+// ---- Not integrated yet. The server's offering is built from groups with
+// meetings at free start and end times, and is created together with its
+// groups; these functions and the Add offering and Offering pages still use
+// the earlier one-slot-per-row shape.
 
 // Mock mode keeps offerings in memory, so changes survive moving between pages
 // (not a browser refresh).
@@ -12,52 +126,6 @@ const mockStore = structuredClone(MOCK_OFFERINGS)
 
 // The schedule-template mocks build on the same offerings.
 export const mockOfferingStore = mockStore
-
-// GET /terms
-// Response: { terms: [{ id, name ('Winter 2026'), active }] }
-export async function getTerms() {
-  if (USE_MOCKS) return mockResponse({ terms: MOCK_TERMS })
-  const { data } = await apiClient.get('/terms')
-  return data
-}
-
-// GET /offerings?termId=
-// Every offering of one academic term (reqs 22, 23, 27).
-// Response: { offerings: [{
-//   id, termId,
-//   course: { code, name, creditHours },
-//   eligibleGroups: [{ major, semester }],
-//   instructors: [fullName],
-//   status: 'PUBLISHED' | 'UNPUBLISHED',
-//   publishBlockedReason,   why it can't be published yet, or null
-//   slots: [{ id, type ('LECTURE' | 'TUTORIAL' | 'LAB'), group, day, slot, room, capacity, assigned }],
-// }] }
-export async function getOfferings(termId) {
-  if (USE_MOCKS) return mockResponse({ offerings: mockStore.filter((offering) => offering.termId === termId) })
-  const { data } = await apiClient.get('/offerings', { params: { termId } })
-  return data
-}
-
-// PATCH /offerings/:id/publication
-// Request:  { status: 'PUBLISHED' | 'UNPUBLISHED' }
-// Response: the offering
-// Errors:   409 unpublishing would invalidate an active or processed schedule;
-//           409 the offering is not ready to publish. The message says why.
-export async function setOfferingPublication(id, status) {
-  if (USE_MOCKS) {
-    const offering = mockStore.find((item) => item.id === id)
-    if (status === PUBLICATION_STATUS.UNPUBLISHED) {
-      const assigned = Math.max(0, ...offering.slots.map((slot) => slot.assigned))
-      if (assigned > 0) return mockError(`${offering.course.code} is part of schedules that are already assigned to students, so it can't be unpublished.`, 409)
-    } else if (offering.publishBlockedReason) {
-      return mockError(`${offering.course.code} can't be published yet: ${offering.publishBlockedReason}.`, 409)
-    }
-    offering.status = status
-    return mockResponse(offering)
-  }
-  const { data } = await apiClient.patch(`/offerings/${id}/publication`, { status })
-  return data
-}
 
 // POST /offerings
 // Creates an offering of a catalogue course in a term (req 22). It starts

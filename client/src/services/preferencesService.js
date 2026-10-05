@@ -1,3 +1,4 @@
+import { mockUserIdFor } from '../mocks/users.js'
 import { MOCK_PREFERENCES, NO_PREFERENCES } from '../mocks/preferences.js'
 import apiClient, { USE_MOCKS, mockResponse, readSession } from './apiClient.js'
 
@@ -6,7 +7,7 @@ import apiClient, { USE_MOCKS, mockResponse, readSession } from './apiClient.js'
 // Mock mode keeps saved preferences in memory, so they survive moving between
 // pages (not a browser refresh).
 const mockStore = structuredClone(MOCK_PREFERENCES)
-const mockUserId = () => readSession()?.user?.id
+const mockUserId = () => mockUserIdFor(readSession()?.user)
 
 // GET /preferences/me
 // The signed-in advising student's scheduling preferences (req 57).
