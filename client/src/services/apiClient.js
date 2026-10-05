@@ -3,10 +3,13 @@ import axios from 'axios'
 // Single axios instance for the whole app. Pages never import axios; they call
 // functions in services/<feature>Service.js, which use this client.
 //
-// Auth contract status: proposed (open point with Karam). The token is sent as
-// "Authorization: Bearer <token>". If the backend settles on a cookie instead,
-// only this file and context/AuthProvider.jsx change.
+// Auth contract status: agreed with Karam. The token from POST /auth/login is
+// sent as "Authorization: Bearer <token>" (server/middleware/authMiddleware.js).
 
+// Signing in always goes to the server. This switch only decides what answers
+// for endpoints the backend has not delivered yet: fixtures from mocks/ when
+// "true", the real (failing) request otherwise. A service function that is
+// integrated no longer reads it.
 export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === 'true'
 
 const STORAGE_KEY = 'acl.session'
