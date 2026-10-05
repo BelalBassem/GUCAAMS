@@ -16,12 +16,12 @@ import Skeleton from '../../components/ui/Skeleton.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useToast } from '../../hooks/useToast.js'
 import { getMajors } from '../../services/courseService.js'
-import { deleteOffering, deleteSlot, getOffering, getTerms, setOfferingPublication, updateOffering, updateSlot } from '../../services/offeringService.js'
+import { createSlot, deleteOffering, deleteSlot, getOffering, getTerms, setOfferingPublication, updateOffering, updateSlot } from '../../services/offeringService.js'
 import { cn } from '../../utils/cn.js'
 import { plural } from '../../utils/formatters.js'
-import { hoursSummary, seatTotals } from '../../utils/offerings.js'
+import { hoursSummary, seatTotals, taughtTypes } from '../../utils/offerings.js'
 import { PUBLICATION_STATUS } from '../../utils/statuses.js'
-import { DAYS, SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, dayLabel, meetingTime } from '../../utils/timetable.js'
+import { DAYS, SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, dayLabel, meetingWhen } from '../../utils/timetable.js'
 import OfferingEditDialog from './OfferingEditDialog.jsx'
 import SlotDialog from './SlotDialog.jsx'
 
@@ -32,13 +32,13 @@ const DAY_ORDER = DAYS.map((day) => day.key)
 const { PUBLISHED, UNPUBLISHED } = PUBLICATION_STATUS
 
 // By type, then by when the group first meets in the week.
-const firstMeeting = (slot) => [...slot.meetings].sort((a, b) => DAY_ORDER.indexOf(a.day) - DAY_ORDER.indexOf(b.day) || a.startTime.localeCompare(b.startTime))[0]
+const firstMeeting = (slot) => [...slot.meetings].sort((a, b) => DAY_ORDER.indexOf(a.day) - DAY_ORDER.indexOf(b.day) || (a.slot ?? 0) - (b.slot ?? 0))[0]
 const bySchedule = (a, b) => {
   const [first, second] = [firstMeeting(a), firstMeeting(b)]
   return (
     TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type) ||
     DAY_ORDER.indexOf(first?.day) - DAY_ORDER.indexOf(second?.day) ||
-    (first?.startTime ?? '').localeCompare(second?.startTime ?? '') ||
+    (first?.slot ?? 0) - (second?.slot ?? 0) ||
     a.number - b.number
   )
 }
@@ -54,8 +54,8 @@ const perMeeting = (slot, render) => (
 
 const slotName = (slot) => `${SESSION_TYPE_LABELS[slot.type]} ${slot.group}`
 
-// An offering's details and its lecture, tutorial and lab groups, with edit
-// and delete (reqs 23, 25, 26).
+// An offering's details and its lecture, tutorial and lab groups, with add,
+// edit and delete (reqs 22, 23, 25, 26).
 export default function OfferingDetailPage() {
   const { offeringId } = useParams()
   const toast = useToast()
@@ -156,7 +156,12 @@ export default function OfferingDetailPage() {
     .map((major) => [major, offering.eligibleGroups.filter((group) => group.majorId === major.majorId).sort((a, b) => a.semester - b.semester)])
   const remainingInTab = visible.reduce((total, slot) => total + slot.capacity - slot.assigned, 0)
 
-  const saveSlot = (values) => change.mutate({ run: () => updateSlot(offering.id, dialog.slot, values), message: `${slotName(values)} saved`, quiet: true })
+  const saveSlot = (values) =>
+    change.mutate({
+      run: () => (dialog.slot ? updateSlot(offering.id, dialog.slot, values) : createSlot(offering.id, values)),
+      message: dialog.slot ? `${slotName(values)} saved` : `${slotName(values)} added`,
+      quiet: true,
+    })
 
   const columns = [
     {
@@ -171,8 +176,21 @@ export default function OfferingDetailPage() {
     },
     { key: 'group', header: 'Group', mono: true, render: (slot) => <span className="font-semibold text-ink-strong">{slot.group}</span> },
     { key: 'day', header: 'Day', render: (slot) => (slot.meetings.length ? perMeeting(slot, (meeting) => dayLabel(meeting.day)) : <Badge tone="warning">No meeting</Badge>) },
-    { key: 'time', header: 'Time', mono: true, render: (slot) => perMeeting(slot, meetingTime) },
+    { key: 'time', header: 'Time', mono: true, render: (slot) => perMeeting(slot, meetingWhen) },
     { key: 'room', header: 'Room', mono: true, render: (slot) => perMeeting(slot, (meeting) => meeting.room) },
+    {
+      key: 'instructors',
+      header: 'Instructor',
+      render: (slot) =>
+        slot.instructors.length ? (
+          <>
+            {slot.instructors[0]}
+            {slot.instructors.length > 1 ? <span className="text-ink-muted"> +{slot.instructors.length - 1}</span> : null}
+          </>
+        ) : (
+          <Badge tone="warning">Not set</Badge>
+        ),
+    },
     { key: 'capacity', header: 'Capacity', align: 'right', mono: true },
     { key: 'assigned', header: 'Assigned', align: 'right', mono: true },
     {
@@ -197,7 +215,7 @@ export default function OfferingDetailPage() {
       width: '84px',
       render: (slot) => (
         <span className="inline-flex gap-1">
-          <Button variant="ghost" size="sm" icon="edit" iconOnly aria-label={`Edit ${slotName(slot)}`} disabledReason={locked} onClick={() => openDialog({ kind: 'slot', slot })} />
+          <Button variant="ghost" size="sm" icon="edit" iconOnly aria-label={`Edit ${slotName(slot)}`} onClick={() => openDialog({ kind: 'slot', slot })} />
           <Button
             variant="ghost"
             size="sm"
@@ -254,13 +272,16 @@ export default function OfferingDetailPage() {
                 Publish
               </Button>
             )}
+            <Button variant="primary" icon="plus" disabledReason={locked} onClick={() => openDialog({ kind: 'slot', slot: null })}>
+              Add group
+            </Button>
           </>
         }
       />
 
       {locked ? (
         <Alert tone="locked" title={published ? 'This offering is published.' : 'Students are assigned to this offering.'}>
-          {published ? 'Unpublish it to change its instructors, eligible groups or lecture, tutorial and lab groups.' : "Its instructors, eligible groups and lecture, tutorial and lab groups can't be changed."}
+          {published ? "Unpublish it to change its instructors, eligible groups or groups. A group's capacity can still be changed." : "Its instructors, eligible groups and groups can't be changed, except a group's capacity."}
         </Alert>
       ) : null}
 
@@ -364,13 +385,18 @@ export default function OfferingDetailPage() {
           empty={{
             icon: 'calendar',
             title: tab === ALL ? 'No groups yet' : `No ${SESSION_TYPE_LABELS[tab].toLowerCase()} groups yet`,
-            description: 'This offering has no group of this type.',
+            description: locked ? 'This offering has no group of this type.' : 'Add a group with its instructors, meetings and capacity.',
+            action: locked ? undefined : (
+              <Button size="sm" icon="plus" onClick={() => openDialog({ kind: 'slot', slot: null })}>
+                Add group
+              </Button>
+            ),
           }}
         />
         <p className="text-caption text-ink-muted">Remaining capacity is calculated from capacity and assigned students; it can't be edited.</p>
       </section>
 
-      {dialog?.kind === 'slot' ? <SlotDialog key={dialog.slot.id} course={offering.course} slot={dialog.slot} saving={change.isPending} error={change.error} onSave={saveSlot} onClose={closeDialog} /> : null}
+      {dialog?.kind === 'slot' ? <SlotDialog key={dialog.slot?.id ?? 'new'} course={offering.course} slot={dialog.slot} types={taughtTypes(offering.course)} defaultInstructors={offering.instructors} capacityOnly={dialog.slot ? locked : undefined} saving={change.isPending} error={change.error} onSave={saveSlot} onClose={closeDialog} /> : null}
 
       {dialog?.kind === 'edit' ? (
         <OfferingEditDialog
