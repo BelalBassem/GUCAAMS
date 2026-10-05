@@ -16,6 +16,7 @@ const PAGE_SIZES = [10, 25, 50]
 const FILTER_KEYS = ['studentType', 'advisorId', 'major', 'currentSemester', 'academicStanding', 'workflowStatus', 'blockingStep', 'accountStatus']
 const SORT_KEYS = ['fullName', 'studentId', 'currentSemester', 'updatedAt']
 const EMPTY_ROWS = []
+const NONE = '__none__'
 const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', currentSemester: 'semester', updatedAt: 'last update' }
 
 // Frontend-first presentation for requirements 6-9; no API or fixture is owned here.
@@ -61,17 +62,29 @@ export default function StudentsPage({ students = null, loading = false, error =
     { key: 'studentType', label: 'Type', options: Object.values(STUDENT_TYPES).map((value) => ({ value, label: STUDENT_TYPE_LABELS[value] })) },
     { key: 'major', label: 'Major', options: MAJORS },
     { key: 'workflowStatus', label: 'Workflow status', options: statusOptions({ ...NORMAL_STATUS, ...ADVISING_STATUS }) },
-    { key: 'advisorId', label: 'Advisor', options: advisors },
+    { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned (advising students)' }, ...advisors] },
     { key: 'currentSemester', label: 'Semester', options: SEMESTERS.map((value) => ({ value, label: `Semester ${value}` })) },
     { key: 'academicStanding', label: 'Standing', options: statusOptions(ACADEMIC_STANDING) },
-    { key: 'blockingStep', label: 'Blocking step', options: blockingSteps },
+    { key: 'blockingStep', label: 'Blocking step', options: [{ value: NONE, label: 'None' }, ...blockingSteps] },
     { key: 'accountStatus', label: 'Account status', options: statusOptions(ACCOUNT_STATUS) },
-  ]
+  ].map((filter) => {
+    const selected = values[filter.key]
+    // A bookmarked selection stays visible even if its option is no longer
+    // present in the latest data; Clear all still lets the user recover.
+    return selected && !filter.options.some((option) => String(option.value) === selected)
+      ? { ...filter, options: [...filter.options, { value: selected, label: 'Previously selected option' }] }
+      : filter
+  })
 
   const needle = search.trim().toLowerCase()
   const matching = records.filter((row) => {
     if (needle && ![row.fullName, row.email, row.studentId].some((value) => String(value ?? '').toLowerCase().includes(needle))) return false
-    return FILTER_KEYS.every((key) => !values[key] || String(key === 'advisorId' ? row.assignedAdvisor?.id ?? '' : row[key] ?? '') === values[key])
+    return FILTER_KEYS.every((key) => {
+      if (!values[key]) return true
+      if (key === 'advisorId' && values[key] === NONE) return row.studentType === STUDENT_TYPES.ADVISING && !row.assignedAdvisor
+      if (key === 'blockingStep' && values[key] === NONE) return !row.blockingStep
+      return String(key === 'advisorId' ? row.assignedAdvisor?.id ?? '' : row[key] ?? '') === values[key]
+    })
   }).sort((a, b) => {
     let comparison
     if (sort.key === 'updatedAt') comparison = (Date.parse(a.updatedAt) || 0) - (Date.parse(b.updatedAt) || 0)
@@ -83,6 +96,30 @@ export default function StudentsPage({ students = null, loading = false, error =
   const pageCount = Math.max(1, Math.ceil(matching.length / pageSize))
   const page = Math.min(pageCount, Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1)
   const rows = matching.slice((page - 1) * pageSize, page * pageSize)
+  const exportCsv = () => {
+    // Export all matching rows, not only the current page. Prefix spreadsheet
+    // formula markers so names and other text cannot execute as CSV formulas.
+    const cell = (value) => {
+      const text = String(value ?? '')
+      const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(text) ? `'${text}` : text
+      return `"${safe.replaceAll('"', '""')}"`
+    }
+    const header = ['Full name', 'GUC email', 'Student ID', 'Student type', 'Major', 'Current semester', 'Advisor', 'Workflow status', 'Blocking step', 'Last update']
+    const content = [header, ...matching.map((row) => [
+      row.fullName, row.email, row.studentId, STUDENT_TYPE_LABELS[row.studentType], row.major, row.currentSemester,
+      row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned',
+      statusOptions({ ...NORMAL_STATUS, ...ADVISING_STATUS }).find((option) => option.value === row.workflowStatus)?.label ?? row.workflowStatus,
+      row.blockingStep || 'None', row.updatedAt ? formatDateTime(row.updatedAt) : '',
+    ])].map((row) => row.map(cell).join(',')).join('\r\n')
+    const url = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8;' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'students.csv'
+    document.body.append(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
   const columns = [
     { key: 'fullName', header: 'Student', sortable: true, render: (row) => (
       <span className="flex items-center gap-3 py-2">
@@ -105,7 +142,12 @@ export default function StudentsPage({ students = null, loading = false, error =
 
   return (
     <>
-      <PageHeader title="All Students" breadcrumbs={BREADCRUMBS} meta={[connected && !loading && !error ? plural(records.length, 'student') : 'Normal and advising students']} />
+      <PageHeader
+        title="All Students"
+        breadcrumbs={BREADCRUMBS}
+        meta={[connected && !loading && !error ? plural(records.length, 'student') : 'Normal and advising students']}
+        actions={<Button icon="download" onClick={exportCsv} disabledReason={loading ? 'Wait for student records to load' : error ? 'Reload student records before exporting' : !connected ? 'Student records are not available yet' : !matching.length ? 'No matching students to export' : undefined}>Export CSV</Button>}
+      />
       {!connected && !loading && !error ? <Alert title="Student records are not available yet.">The directory will appear here once it is connected.</Alert> : null}
       <FilterBar search={{ value: search, onChange: (value) => updateParams({ q: value }), placeholder: 'Search by name, email or ID' }} filters={filters} values={values} onChange={(key, value) => updateParams({ [key]: value })} onClear={clearFilters} />
       <DataTable
