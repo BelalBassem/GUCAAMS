@@ -54,6 +54,25 @@ export const MOCK_SWAP_GROUPS = {
   ],
 }
 
+// What staff see on a student's Schedule tab, keyed by student id. A draft is
+// visible to staff before the student may see it.
+export const MOCK_STUDENT_SCHEDULES = {
+  'u-student': { ...MOCK_SCHEDULES['u-student'], visibleToStudent: true, updatedBy: 'Dr. Karim Nabil' },
+  'u-advising': { ...MOCK_SCHEDULES['u-advising'], visibleToStudent: true, updatedBy: 'Dr. Mona Khalil' },
+  'stu-draft': {
+    available: true,
+    processed: false,
+    status: ADVISING_STATUS.DRAFT,
+    term: TERM,
+    group: null,
+    updatedAt: '2026-10-04T09:40:00',
+    updatedBy: 'Dr. Mona Khalil',
+    visibleToStudent: false,
+    sessions: SCHEDULE_DRAFT,
+    courses: MOCK_SCHEDULES['u-advising'].courses,
+  },
+}
+
 // A student with nothing to show yet.
 export const NO_SCHEDULE = {
   available: false,

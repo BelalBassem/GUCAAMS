@@ -13,9 +13,16 @@ function pageElement(route, kind) {
   return <Page />
 }
 
-// Development only: the shared-component gallery, available while mocks are on.
+// Development only, available while mocks are on: the shared-component
+// gallery, and a preview of single tabs of the student detail hub.
 const DEV_ROUTES = USE_MOCKS
-  ? [{ path: '/dev/components', element: pageElement({ load: () => import('../pages/dev/ComponentGalleryPage.jsx'), label: 'Shared components' }, 'public') }]
+  ? [
+      { path: '/dev/components', element: pageElement({ load: () => import('../pages/dev/ComponentGalleryPage.jsx'), label: 'Shared components' }, 'public') },
+      {
+        path: '/dev/student-tab/:tab/:studentId',
+        element: <ProtectedRoute>{pageElement({ load: () => import('../pages/dev/StudentTabPreviewPage.jsx'), label: 'Student tab preview' }, 'public')}</ProtectedRoute>,
+      },
+    ]
   : []
 
 const router = createBrowserRouter([
