@@ -1,15 +1,19 @@
+import { MOCK_OFFERINGS, MOCK_TERMS } from '../mocks/offerings.js'
 import { MOCK_GROUP_CAPACITY, MOCK_NORMAL_STUDENTS } from '../mocks/groupAssignments.js'
 import { MOCK_TEMPLATES } from '../mocks/templates.js'
 import { PUBLICATION_STATUS, TEMPLATE_STATUS } from '../utils/statuses.js'
 import { DAYS } from '../utils/timetable.js'
 import apiClient, { USE_MOCKS, mockError, mockResponse } from './apiClient.js'
-import { mockOfferingStore } from './offeringService.js'
 
 // Contract status for every function in this file: proposed (Mazen).
 
 // Mock mode keeps templates in memory, so changes survive moving between pages
 // (not a browser refresh).
 const mockStore = structuredClone(MOCK_TEMPLATES)
+
+// The template fixtures are built on offering fixtures in the earlier
+// one-slot-per-row shape. The offerings pages no longer use them.
+const mockOfferingStore = structuredClone(MOCK_OFFERINGS)
 
 // ---- Mock-only helpers, standing in for the server.
 
@@ -76,6 +80,17 @@ export function mockGroupSlotIds(template) {
 // Fixture templates start with their group's slots; `missing` leaves some out.
 for (const template of mockStore) {
   if (!template.slotIds) template.slotIds = mockGroupSlotIds(template).slice(0, template.missing ? -template.missing : undefined)
+}
+
+// GET /schedule-templates/options
+// The terms a coordinator may build templates for. GET /terms is for
+// administrators only, so the template pages read their terms from here.
+// Server:   { terms: [{ _id, name }], majors: [{ _id, name }], offerings: [] }
+// Returns:  { terms: [{ id, name, active }] }
+export async function getTerms() {
+  if (USE_MOCKS) return mockResponse({ terms: MOCK_TERMS })
+  const { data } = await apiClient.get('/schedule-templates/options')
+  return { terms: data.terms.map((term) => ({ id: term._id, name: term.name, active: false })) }
 }
 
 // GET /schedule-templates?termId=

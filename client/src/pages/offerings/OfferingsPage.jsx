@@ -14,14 +14,14 @@ import { useToast } from '../../hooks/useToast.js'
 import { getOfferings, getTerms, setOfferingPublication } from '../../services/offeringService.js'
 import { plural } from '../../utils/formatters.js'
 import { eligibleMajors, groupCounts, seatTotals } from '../../utils/offerings.js'
-import { MAJORS, PUBLICATION_STATUS, statusOptions } from '../../utils/statuses.js'
+import { PUBLICATION_STATUS, statusOptions } from '../../utils/statuses.js'
 
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Course Offerings' }]
 const PAGE_SIZE = 10
 const { PUBLISHED, UNPUBLISHED } = PUBLICATION_STATUS
 
+// The Major filter is added on the page, from the majors of the term's offerings.
 const FILTERS = [
-  { key: 'major', label: 'Major', options: MAJORS },
   { key: 'status', label: 'Publication', options: statusOptions(PUBLICATION_STATUS) },
   {
     key: 'seats',
@@ -40,7 +40,7 @@ const SORTERS = {
 
 // What the line under the course name says about the offering.
 function readiness(offering) {
-  if (offering.status === PUBLISHED) return offering.seats.capacity ? `${plural(offering.seats.remaining, 'seat')} free` : 'No lecture group yet'
+  if (offering.status === PUBLISHED) return offering.seats.capacity ? `${plural(offering.seats.remaining, 'seat')} free` : 'No groups yet'
   return offering.publishBlockedReason ? `Not ready: ${offering.publishBlockedReason}` : 'Ready to publish'
 }
 
@@ -91,13 +91,15 @@ export default function OfferingsPage() {
   const needle = search.trim().toLowerCase()
   const matching = all
     .filter((offering) => !needle || `${offering.course.code} ${offering.course.name}`.toLowerCase().includes(needle))
-    .filter((offering) => !values.major || eligibleMajors(offering).includes(values.major))
+    .filter((offering) => !values.major || offering.eligibleGroups.some((group) => group.majorId === values.major))
     .filter((offering) => !values.status || offering.status === values.status)
     .filter((offering) => !values.seats || (values.seats === 'free') === offering.seats.remaining > 0)
     .sort((a, b) => SORTERS[sort.key](a, b) * (sort.direction === 'asc' ? 1 : -1))
   const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
   const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const majors = new Map(all.flatMap((offering) => offering.eligibleGroups.map((group) => [group.majorId, group.major])))
+  const filters = [{ key: 'major', label: 'Major', options: [...majors].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)) }, ...FILTERS]
   const published = all.filter((offering) => offering.status === PUBLISHED).length
   const filtered = Boolean(needle || values.major || values.status || values.seats)
   const newOfferingPath = term ? `/offerings/new?term=${term.id}` : '/offerings/new'
@@ -157,7 +159,14 @@ export default function OfferingsPage() {
           // The row itself opens the offering; the button must not.
           <span onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
             {offering.status === PUBLISHED ? (
-              <Button size="sm" onClick={() => setUnpublishing(offering)}>
+              <Button
+                size="sm"
+                onClick={() => {
+                  // A publish that just failed must not show as this dialog's error.
+                  publication.reset()
+                  setUnpublishing(offering)
+                }}
+              >
                 Unpublish
               </Button>
             ) : (
@@ -203,7 +212,7 @@ export default function OfferingsPage() {
 
       <FilterBar
         search={{ value: search, onChange: (text) => setParam('q', text), placeholder: 'Search by code or name' }}
-        filters={FILTERS}
+        filters={filters}
         values={values}
         onChange={setParam}
         onClear={clearFilters}

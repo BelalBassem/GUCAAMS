@@ -45,6 +45,33 @@ export function slotTimes(slot) {
   return SLOTS.find((s) => s.slot === slot)
 }
 
+// ---- Meetings as the server stores them: a day by its full name and a start
+// and end time. The app works in day keys and slot numbers.
+
+// 'SAT' from 'Saturday'. A day outside the teaching week keeps its name.
+export function dayKey(name) {
+  return DAYS.find((d) => d.label === name)?.key ?? name
+}
+
+// The slot number that runs exactly from `start` to `end`, or null.
+export function slotAt(start, end) {
+  return SLOTS.find((s) => s.start === start && s.end === end)?.slot ?? null
+}
+
+// "08:15–09:45" for a meeting { slot, startTime, endTime }. A meeting that is
+// not on a teaching slot shows the times it was saved with.
+export function meetingTime(meeting) {
+  const times = slotTimes(meeting.slot)
+  return times ? `${times.start}–${times.end}` : `${meeting.startTime}–${meeting.endTime}`
+}
+
+// How many slots a week a group needs for a course's weekly hours. Catalogue
+// hours are 45-minute periods and a slot is two of them.
+// Status: proposed (Mazen, BACKEND_QUESTIONS.txt 2.1), including rounding odd hours up.
+export function slotsForHours(hours) {
+  return Math.ceil((hours ?? 0) / 2)
+}
+
 const cellKey = (day, slot) => `${day}-${slot}`
 
 // Groups sessions by "DAY-slot". A cell with more than one session is a clash.
