@@ -66,8 +66,9 @@ function SessionBlock({ session, time, compact, print, clash, different, editabl
         </span>
       </span>
       <span className="line-clamp-2 text-caption font-medium text-ink-strong">{session.name}</span>
-      <span className="mt-auto flex items-center justify-between gap-1.5 whitespace-nowrap font-mono text-[11.5px] leading-3.5">
-        <span className="truncate">
+      {/* The seats pill drops to its own line when the block is too narrow for both. */}
+      <span className="mt-auto flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 whitespace-nowrap font-mono text-[11.5px] leading-3.5">
+        <span className={capacity ? undefined : 'truncate'}>
           {session.group} · {session.room}
         </span>
         {capacity ?? <span className="hidden @[190px]:inline">{time}</span>}
