@@ -1,16 +1,19 @@
-import { MOCK_TERMS } from '../mocks/offerings.js'
+import { MOCK_OFFERINGS, MOCK_TERMS } from '../mocks/offerings.js'
 import { MOCK_GROUP_CAPACITY, MOCK_NORMAL_STUDENTS } from '../mocks/groupAssignments.js'
 import { MOCK_TEMPLATES } from '../mocks/templates.js'
 import { PUBLICATION_STATUS, TEMPLATE_STATUS } from '../utils/statuses.js'
 import { DAYS } from '../utils/timetable.js'
 import apiClient, { USE_MOCKS, mockError, mockResponse } from './apiClient.js'
-import { mockOfferingStore } from './offeringService.js'
 
 // Contract status for every function in this file: proposed (Mazen).
 
 // Mock mode keeps templates in memory, so changes survive moving between pages
 // (not a browser refresh).
 const mockStore = structuredClone(MOCK_TEMPLATES)
+
+// The template fixtures are built on offering fixtures in the earlier
+// one-slot-per-row shape. The offerings pages no longer use them.
+const mockOfferingStore = structuredClone(MOCK_OFFERINGS)
 
 // ---- Mock-only helpers, standing in for the server.
 

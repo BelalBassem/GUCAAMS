@@ -1,4 +1,4 @@
-import { SESSION_TYPES } from './timetable.js'
+import { SESSION_TYPES, SESSION_TYPE_LABELS } from './timetable.js'
 
 // Figures derived from an offering's slots, shared by the offerings pages.
 
@@ -31,4 +31,27 @@ export function seatTotals(offering) {
 // "CSEN, DMET": the majors an offering is open to.
 export function eligibleMajors(offering) {
   return [...new Set(offering.eligibleGroups.map((group) => group.major))]
+}
+
+const HOURS_FIELD = {
+  [SESSION_TYPES.LECTURE]: 'lectureHours',
+  [SESSION_TYPES.TUTORIAL]: 'tutorialHours',
+  [SESSION_TYPES.LAB]: 'labHours',
+}
+
+// A course's weekly hours of one session type, from the catalogue.
+export function weeklyHours(course, type) {
+  return course?.[HOURS_FIELD[type]] ?? 0
+}
+
+// The session types a course is taught in: those it has weekly hours for.
+export function taughtTypes(course) {
+  return TYPE_LETTERS.map(([type]) => type).filter((type) => weeklyHours(course, type) > 0)
+}
+
+// "Lecture 2 h · Tutorial 2 h · Lab 2 h"
+export function hoursSummary(course) {
+  return taughtTypes(course)
+    .map((type) => `${SESSION_TYPE_LABELS[type]} ${weeklyHours(course, type)} h`)
+    .join(' · ')
 }
