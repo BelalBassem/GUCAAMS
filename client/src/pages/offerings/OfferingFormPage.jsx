@@ -17,7 +17,7 @@ import { createOffering, getOfferings, getTerms } from '../../services/offeringS
 import { cn } from '../../utils/cn.js'
 import { hoursSummary, taughtTypes, weeklyHours } from '../../utils/offerings.js'
 import { COURSE_TYPES, PUBLICATION_STATUS } from '../../utils/statuses.js'
-import { SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, dayLabel, meetingTime, slotsForHours } from '../../utils/timetable.js'
+import { SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, WEEK_PATTERNS, dayLabel, meetingWhen, sessionsText } from '../../utils/timetable.js'
 import { plural } from '../../utils/formatters.js'
 import EligibleGroupsField from './EligibleGroupsField.jsx'
 import InstructorsField from './InstructorsField.jsx'
@@ -27,11 +27,12 @@ const FORM_ID = 'offering-form'
 
 const NEXT_STEPS = [
   'The offering is created unpublished, so it stays out of templates and schedules.',
-  'On its page you can still change its instructors, eligible groups, rooms, times and capacities.',
-  'When it is ready, publish it from the Course Offerings list.',
+  'Groups can be added now or later, on the offering page, where everything can still be changed.',
+  'It can be published once every part of the course has a group with its instructors and sessions.',
 ]
 
-const sameMeeting = (a, b) => a.day === b.day && a.slot === b.slot
+// Two meetings share a room when they are on the same day and slot in a week both are held in.
+const sameMeeting = (a, b) => a.day === b.day && a.slot === b.slot && (a.weekPattern === b.weekPattern || a.weekPattern === WEEK_PATTERNS.EVERY_WEEK || b.weekPattern === WEEK_PATTERNS.EVERY_WEEK)
 
 // Why a group can't join the others on the form, as { field: message }, or null.
 function groupConflict(group, others) {
@@ -47,19 +48,17 @@ function groupConflict(group, others) {
 
 const groupsText = (groups) => groups.map((group) => `${group.major} semester ${group.semester}`).join(', ')
 
-function validate(form, course) {
+function validate(form) {
   const errors = {}
   if (!form.termId) errors.termId = 'Choose the academic term this offering belongs to.'
   if (!form.courseId) errors.courseId = 'Choose the catalogue course this offering is for.'
   if (!form.instructors.length) errors.instructors = 'Add at least one instructor.'
   if (!form.eligibleGroups.length) errors.eligibleGroups = 'Tick at least one major and semester that may take this offering.'
-  const missing = taughtTypes(course).filter((type) => !form.groups.some((group) => group.type === type))
-  if (course && missing.length) errors.groups = `Add at least one ${missing.map((type) => SESSION_TYPE_LABELS[type].toLowerCase()).join(' and one ')} group.`
   return errors
 }
 
-// Creates a course offering for a term, together with its lecture, tutorial
-// and lab groups (req 22).
+// Creates a course offering for a term (req 22). Its lecture, tutorial and lab
+// groups can be added here or afterwards, on the offering's page.
 export default function OfferingFormPage() {
   const toast = useToast()
   const navigate = useNavigate()
@@ -83,7 +82,7 @@ export default function OfferingFormPage() {
   const course = courses.find((item) => item.id === form.courseId)
 
   const values = { ...form, termId }
-  const errors = { ...validate(values, course), ...serverErrors }
+  const errors = { ...validate(values), ...serverErrors }
   const shown = (field) => (touched[field] ? errors[field] : undefined)
   const listPath = termId ? `/offerings?term=${termId}` : '/offerings'
 
@@ -99,7 +98,7 @@ export default function OfferingFormPage() {
     // Eligible majors and the groups' weekly slots depend on the course, so both start again
     // from the catalogue: its recommended semesters, and no groups.
     update({ courseId: id, eligibleGroups: chosen?.recommendedSemesters ?? [], groups: [] })
-    setTouched((current) => ({ ...current, courseId: true, eligibleGroups: false, groups: false }))
+    setTouched((current) => ({ ...current, courseId: true, eligibleGroups: false }))
   }
 
   const saveGroup = (group) => {
@@ -110,7 +109,6 @@ export default function OfferingFormPage() {
       return
     }
     update({ groups: groupDialog.index === null ? [...form.groups, group] : form.groups.map((item, index) => (index === groupDialog.index ? group : item)) })
-    touch('groups')
     setGroupDialog(null)
   }
 
@@ -129,8 +127,8 @@ export default function OfferingFormPage() {
 
   const submit = (event) => {
     event.preventDefault()
-    setTouched({ termId: true, courseId: true, instructors: true, eligibleGroups: true, groups: true })
-    if (Object.keys(validate(values, course)).length) return
+    setTouched({ termId: true, courseId: true, instructors: true, eligibleGroups: true })
+    if (Object.keys(validate(values)).length) return
     creation.mutate(values)
   }
 
@@ -239,7 +237,7 @@ export default function OfferingFormPage() {
         <Card className="xl:col-start-1">
           <Card.Header
             title="Lecture, tutorial and lab groups"
-            description={course ? `${course.code} needs at least one group for each part it is taught in.` : 'Choose a course first; its weekly hours decide which groups it needs.'}
+            description={course ? `To be published, ${course.code} needs at least one group for each part it is taught in.` : 'Choose a course first; its weekly hours decide which groups it needs.'}
             actions={
               <Button size="sm" icon="plus" disabledReason={course ? undefined : 'Choose a course first'} onClick={() => setGroupDialog({ index: null })}>
                 Add group
@@ -252,7 +250,7 @@ export default function OfferingFormPage() {
                 {taughtTypes(course).map((type) => (
                   <li key={type} className="flex items-center gap-2">
                     <i aria-hidden="true" className={cn('size-3 rounded-[3px] border', SESSION_TYPE_CLASSES[type])} />
-                    {SESSION_TYPE_LABELS[type]}: {plural(slotsForHours(weeklyHours(course, type)), 'slot')} a week for each group
+                    {SESSION_TYPE_LABELS[type]}: {sessionsText(weeklyHours(course, type))} for each group
                   </li>
                 ))}
               </ul>
@@ -267,7 +265,7 @@ export default function OfferingFormPage() {
                     <span className="flex min-w-0 flex-1 flex-col text-small text-ink">
                       {group.meetings.map((meeting, at) => (
                         <span key={at}>
-                          {dayLabel(meeting.day)} <span className="font-mono">{meetingTime(meeting)}</span> · <span className="font-mono">{meeting.room}</span>
+                          {dayLabel(meeting.day)} <span className="font-mono">{meetingWhen(meeting)}</span> · <span className="font-mono">{meeting.room}</span>
                         </span>
                       ))}
                     </span>
@@ -285,11 +283,7 @@ export default function OfferingFormPage() {
                 ))}
               </ul>
             ) : null}
-            {shown('groups') ? (
-              <Alert tone="danger">{shown('groups')}</Alert>
-            ) : !form.groups.length && course ? (
-              <p className="text-small text-ink-muted">No groups yet. Add each group with its day, time, room and capacity.</p>
-            ) : null}
+            {!form.groups.length && course ? <p className="text-small text-ink-muted">No groups yet. Add each group with its instructors, meetings and capacity, now or after the offering is created.</p> : null}
           </Card.Body>
         </Card>
 
@@ -339,6 +333,7 @@ export default function OfferingFormPage() {
           course={course}
           slot={groupDialog.index === null ? null : form.groups[groupDialog.index]}
           types={taughtTypes(course)}
+          defaultInstructors={form.instructors}
           error={groupDialog.error}
           onSave={saveGroup}
           onClose={() => setGroupDialog(null)}

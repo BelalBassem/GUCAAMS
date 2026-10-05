@@ -58,18 +58,49 @@ export function slotAt(start, end) {
   return SLOTS.find((s) => s.start === start && s.end === end)?.slot ?? null
 }
 
-// "08:15–09:45" for a meeting { slot, startTime, endTime }. A meeting that is
-// not on a teaching slot shows the times it was saved with.
-export function meetingTime(meeting) {
-  const times = slotTimes(meeting.slot)
-  return times ? `${times.start}–${times.end}` : `${meeting.startTime}–${meeting.endTime}`
+// A meeting is held every week, or every other week.
+export const WEEK_PATTERNS = {
+  EVERY_WEEK: 'EVERY_WEEK',
+  ODD_WEEKS: 'ODD_WEEKS',
+  EVEN_WEEKS: 'EVEN_WEEKS',
 }
 
-// How many slots a week a group needs for a course's weekly hours. Catalogue
-// hours are 45-minute periods and a slot is two of them.
-// Status: proposed (Mazen, BACKEND_QUESTIONS.txt 2.1), including rounding odd hours up.
-export function slotsForHours(hours) {
-  return Math.ceil((hours ?? 0) / 2)
+export const WEEK_PATTERN_LABELS = {
+  [WEEK_PATTERNS.EVERY_WEEK]: 'Every week',
+  [WEEK_PATTERNS.ODD_WEEKS]: 'Odd weeks',
+  [WEEK_PATTERNS.EVEN_WEEKS]: 'Even weeks',
+}
+
+export const isAlternating = (meeting) => meeting.weekPattern === WEEK_PATTERNS.ODD_WEEKS || meeting.weekPattern === WEEK_PATTERNS.EVEN_WEEKS
+
+// "08:15–09:45" for a meeting { slot, startTime, endTime }. A meeting saved
+// before slots were introduced shows the times it was saved with.
+export function meetingTime(meeting) {
+  const times = slotTimes(meeting.slot)
+  if (times) return `${times.start}–${times.end}`
+  return meeting.startTime && meeting.endTime ? `${meeting.startTime}–${meeting.endTime}` : 'No time'
+}
+
+// "08:15–09:45 · odd weeks": the time, and the weeks when it is not every week.
+export function meetingWhen(meeting) {
+  return isAlternating(meeting) ? `${meetingTime(meeting)} · ${WEEK_PATTERN_LABELS[meeting.weekPattern].toLowerCase()}` : meetingTime(meeting)
+}
+
+// The 90-minute sessions a group needs for a course's weekly hours: one every
+// week for each two hours, and one every other week for an odd hour.
+// { weekly, alternating }   Agreed with Mazen (server/config/teachingTimetable.js).
+export function sessionsForHours(hours) {
+  const value = hours ?? 0
+  return { weekly: Math.floor(value / 2), alternating: value % 2 }
+}
+
+// "1 weekly session and 1 alternate-week session"
+export function sessionsText(hours) {
+  const { weekly, alternating } = sessionsForHours(hours)
+  const parts = []
+  if (weekly) parts.push(`${weekly} weekly ${weekly === 1 ? 'session' : 'sessions'}`)
+  if (alternating) parts.push('1 alternate-week session')
+  return parts.join(' and ') || 'no sessions'
 }
 
 const cellKey = (day, slot) => `${day}-${slot}`
@@ -85,11 +116,17 @@ export function groupByCell(sessions = []) {
   return cells
 }
 
-// [{ day, slot, sessions }] for every cell holding more than one session.
+// Sessions sharing a cell clash unless they are held in different weeks (one
+// on odd weeks, the other on even weeks).
+export function cellClashes(list = []) {
+  return list.some((a, index) => list.slice(index + 1).some((b) => !isAlternating(a) || !isAlternating(b) || a.weekPattern === b.weekPattern))
+}
+
+// [{ day, slot, sessions }] for every cell whose sessions clash.
 export function findClashes(sessions = []) {
   const clashes = []
   for (const [key, list] of groupByCell(sessions)) {
-    if (list.length > 1) {
+    if (cellClashes(list)) {
       const [day, slot] = key.split('-')
       clashes.push({ day, slot: Number(slot), sessions: list })
     }
