@@ -12,7 +12,7 @@ import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import { useToast } from '../../hooks/useToast.js'
-import { getTemplate, getTerms, saveTemplate } from '../../services/templateService.js'
+import { getTemplate, getTerms, saveTemplate, sessionsOf, unpublishTemplate } from '../../services/templateService.js'
 import { cn } from '../../utils/cn.js'
 import { formatRelative, plural } from '../../utils/formatters.js'
 import { TEMPLATE_STATUS } from '../../utils/statuses.js'
@@ -21,7 +21,7 @@ import { SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, dayLabel, findClashes, weekS
 import NewTemplateForm from './NewTemplateForm.jsx'
 import TemplateSessionDialog from './TemplateSessionDialog.jsx'
 
-const { DRAFT, PUBLISHED } = TEMPLATE_STATUS
+const { PUBLISHED } = TEMPLATE_STATUS
 const LIST = { label: 'Schedule Templates', to: '/schedule-templates' }
 
 const sessionName = (session) => `${session.code} ${SESSION_TYPE_LABELS[session.type]} ${session.group}`
@@ -69,7 +69,7 @@ function SlotToPlace({ requirement, candidates, chosenId, onChoose, onPlace, onP
           </Button>
         </>
       ) : (
-        <span className="text-caption">No group of this type has a room yet. It is set on the course offering.</span>
+        <span className="text-caption">The course offering has no group of this type yet.</span>
       )}
     </li>
   )
@@ -80,19 +80,20 @@ function SlotToPlace({ requirement, candidates, chosenId, onChoose, onPlace, onP
 function TemplateEditor({ template, termName }) {
   const toast = useToast()
   const queryClient = useQueryClient()
-  const savedIds = template.sessions.map((session) => session.id)
+  const savedIds = template.slotIds
   const [placedIds, setPlacedIds] = useState(savedIds)
   const [choices, setChoices] = useState({})
   const [preview, setPreview] = useState(null)
-  const [openSession, setOpenSession] = useState(null)
+  // The placed group whose dialog is open.
+  const [openSlot, setOpenSlot] = useState(null)
 
   const published = template.status === PUBLISHED
   const name = templateName(template)
-  const groupNumber = template.group.slice(1)
   const listPath = `/schedule-templates?term=${template.termId}`
 
-  const sessions = template.availableSlots.filter((slot) => placedIds.includes(slot.id))
-  const placedKeys = new Set(sessions.map(requirementKey))
+  const placed = template.availableSlots.filter((slot) => placedIds.includes(slot.id))
+  const sessions = sessionsOf(placed)
+  const placedKeys = new Set(placed.map(requirementKey))
   const missing = template.requirements.filter((requirement) => !placedKeys.has(requirementKey(requirement)))
   const clashes = findClashes(sessions)
   const week = weekSummary(sessions)
@@ -101,7 +102,7 @@ function TemplateEditor({ template, termName }) {
   const candidatesFor = (item) => template.availableSlots.filter((slot) => requirementKey(slot) === requirementKey(item))
   // Suggest the group's own tutorial and lab first, then the first lecture.
   const chosenFor = (requirement, candidates) =>
-    choices[requirementKey(requirement)] ?? (candidates.find((slot) => slot.group.slice(1) === groupNumber) ?? candidates.find((slot) => slot.group === 'L1') ?? candidates[0])?.id
+    choices[requirementKey(requirement)] ?? (candidates.find((slot) => slot.number === template.number) ?? candidates[0])?.id
 
   // A course has one lecture, one tutorial and one lab: placing a slot replaces
   // the one of the same course and type.
@@ -109,24 +110,30 @@ function TemplateEditor({ template, termName }) {
     setPlacedIds((current) => [...current.filter((id) => requirementKey(template.availableSlots.find((other) => other.id === id) ?? {}) !== requirementKey(slot)), slot.id])
     setPreview(null)
   }
-  const remove = (session) => setPlacedIds((current) => current.filter((id) => id !== session.id))
+  const remove = (slot) => setPlacedIds((current) => current.filter((id) => id !== slot.id))
 
   const blocker = missing.length
-    ? `Place the ${plural(missing.length, 'remaining slot')} first`
+    ? `Place the ${plural(missing.length, 'remaining group')} first`
     : clashes.length
       ? `Resolve the ${plural(clashes.length, 'clash', 'clashes')} first`
       : undefined
 
+  const detailKey = ['schedule-templates', 'detail', template.id]
+  // 'draft' saves the groups, 'publish' saves and publishes, 'unpublish' reopens a published template.
   const save = useMutation({
-    mutationFn: (status) => saveTemplate(template.id, { slotIds: placedIds, status }),
-    onSuccess: (data, status) => {
-      queryClient.setQueryData(['schedule-templates', 'detail', template.id], data)
+    mutationFn: (action) => (action === 'unpublish' ? unpublishTemplate(template.id) : saveTemplate(template, { slotIds: placedIds, publish: action === 'publish' })),
+    onSuccess: (data, action) => {
       queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
-      toast.success(status === PUBLISHED && !published ? `Template for ${name} published` : status === PUBLISHED ? 'Template saved' : 'Draft saved', { description: termName })
+      queryClient.setQueryData(detailKey, data)
+      toast.success(action === 'publish' ? `Template for ${name} published` : action === 'unpublish' ? `Template for ${name} unpublished` : 'Draft saved', { description: termName })
     },
-    onError: (error) => toast.error("Couldn't save the template", { description: error.message }),
+    onError: (error, action) => {
+      // When publishing is refused the draft has still been saved.
+      queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
+      toast.error(action === 'publish' ? "Couldn't publish the template" : action === 'unpublish' ? "Couldn't unpublish the template" : "Couldn't save the template", { description: error.message })
+    },
   })
-  const saving = (status) => save.isPending && save.variables === status
+  const saving = (action) => save.isPending && save.variables === action
 
   return (
     <>
@@ -138,23 +145,27 @@ function TemplateEditor({ template, termName }) {
           </>
         }
         badge={<StatusBadge status={template.status} />}
-        meta={[termName, `${sessions.length} of ${template.requiredCount} slots placed`, `Last saved ${formatRelative(template.updatedAt)}`]}
+        meta={[termName, `${placed.length} of ${template.requiredCount} groups placed`, `Last saved ${formatRelative(template.updatedAt)}`]}
         actions={
           <>
             {dirty ? <Badge tone="warning">Unsaved changes</Badge> : null}
             <Button variant="ghost" to={listPath}>
-              Cancel
+              {published ? 'Back to list' : 'Cancel'}
             </Button>
             {published ? (
-              <Button variant="primary" icon="check" loading={saving(PUBLISHED)} disabledReason={blocker ?? (dirty ? undefined : 'There are no changes to save')} onClick={() => save.mutate(PUBLISHED)}>
-                Save changes
+              <Button
+                loading={saving('unpublish')}
+                disabledReason={template.assignedStudents > 0 ? `${plural(template.assignedStudents, 'student')} get their schedule from this template, so it can't be unpublished` : undefined}
+                onClick={() => save.mutate('unpublish')}
+              >
+                Unpublish to edit
               </Button>
             ) : (
               <>
-                <Button loading={saving(DRAFT)} disabledReason={dirty ? undefined : 'There are no changes to save'} onClick={() => save.mutate(DRAFT)}>
+                <Button loading={saving('draft')} disabledReason={dirty ? undefined : 'There are no changes to save'} onClick={() => save.mutate('draft')}>
                   Save draft
                 </Button>
-                <Button variant="primary" loading={saving(PUBLISHED)} disabledReason={blocker} onClick={() => save.mutate(PUBLISHED)}>
+                <Button variant="primary" loading={saving('publish')} disabledReason={blocker} onClick={() => save.mutate('publish')}>
                   Publish template
                 </Button>
               </>
@@ -166,11 +177,11 @@ function TemplateEditor({ template, termName }) {
       <div className="grid items-start gap-5 xl:grid-cols-[300px_minmax(0,1fr)]">
         <aside className="flex min-w-0 flex-col gap-5">
           <Card>
-            <Card.Header title="Slots to place" actions={<span className="rounded-full bg-surface-muted px-2 font-mono text-caption font-semibold text-ink-strong">{missing.length}</span>} />
+            <Card.Header title="Groups to place" actions={<span className="rounded-full bg-surface-muted px-2 font-mono text-caption font-semibold text-ink-strong">{missing.length}</span>} />
             <Card.Body dense className="flex flex-col gap-2.5">
               {missing.length ? (
                 <>
-                  <p className="text-caption text-ink-muted">From published offerings. Choose a group, then place it; its day and time are fixed by the offering.</p>
+                  <p className="text-caption text-ink-muted">From published offerings. Choose a group, then place it; its days and times are fixed by the offering.</p>
                   <ul className="flex flex-col gap-2.5">
                     {missing.map((requirement) => {
                       const candidates = candidatesFor(requirement)
@@ -190,7 +201,7 @@ function TemplateEditor({ template, termName }) {
                   </ul>
                 </>
               ) : (
-                <p className="text-small text-ink-muted">Every course has its lecture, tutorial and lab on the timetable. Select a session to switch its group or remove it.</p>
+                <p className="text-small text-ink-muted">Every course has its lecture, tutorial and lab on the timetable.{published ? '' : ' Select a session to switch its group or remove it.'}</p>
               )}
             </Card.Body>
           </Card>
@@ -222,39 +233,45 @@ function TemplateEditor({ template, termName }) {
               {joinNames(clash.sessions.map(sessionName))} overlap. Select one of them to switch it to another group.
             </Alert>
           ))}
-          {missing.length ? (
-            <Alert tone="warning" icon="alert" title={`${plural(missing.length, 'required slot')} ${missing.length === 1 ? 'is' : 'are'} not placed:`}>
-              {joinNames(missing.map((requirement) => `${requirement.code} ${SESSION_TYPE_LABELS[requirement.type]}`))}. A template can be published once every course has all its sessions.
+          {published ? (
+            <Alert tone="locked" title="This template is published.">
+              Unpublish it to change its groups. {template.assignedStudents > 0 ? `${plural(template.assignedStudents, 'student')} get their schedule from it, so it can't be unpublished.` : 'No student gets their schedule from it yet.'}
             </Alert>
           ) : null}
-          {published && template.assignedStudents > 0 ? (
-            <Alert tone="info" title={`${plural(template.assignedStudents, 'student')} get their schedule from this template.`}>
-              Saved changes reach their schedules straight away.
+          {!dirty && !missing.length && !clashes.length && !published && template.issues.length ? (
+            <Alert tone="warning" icon="alert" title="Not ready to publish.">
+              {template.issues.join('; ')}.
+            </Alert>
+          ) : null}
+          {missing.length ? (
+            <Alert tone="warning" icon="alert" title={`${plural(missing.length, 'required group')} ${missing.length === 1 ? 'is' : 'are'} not placed:`}>
+              {joinNames(missing.map((requirement) => `${requirement.code} ${SESSION_TYPE_LABELS[requirement.type]}`))}. A template can be published once every course has all its sessions.
             </Alert>
           ) : null}
           <WeeklyTimetable
             mode="edit"
             sessions={sessions}
             label={`Template for ${name}`}
-            onSessionClick={setOpenSession}
-            dropTarget={preview ? { day: preview.day, slot: preview.slot, label: `${sessionName(preview)} goes here` } : undefined}
+            onSessionClick={(session) => setOpenSlot(placed.find((slot) => slot.id === session.groupId))}
+            dropTarget={preview?.meetings[0]?.slot ? { day: preview.meetings[0].day, slot: preview.meetings[0].slot, label: `${sessionName(preview)} goes here` } : undefined}
           />
-          <p className="text-caption text-ink-muted">The pill on each session shows the seats left in that group. Select a session to switch it to another group or remove it.</p>
+          <p className="text-caption text-ink-muted">The pill on each session shows the seats left in that group.{published ? ' Select a session to see its details.' : ' Select a session to switch it to another group or remove it.'}</p>
         </div>
       </div>
 
-      {openSession ? (
+      {openSlot ? (
         <TemplateSessionDialog
-          session={openSession}
-          alternatives={candidatesFor(openSession)}
-          onClose={() => setOpenSession(null)}
+          slot={openSlot}
+          alternatives={candidatesFor(openSlot)}
+          readOnly={published}
+          onClose={() => setOpenSlot(null)}
           onSwitch={(slot) => {
             place(slot)
-            setOpenSession(null)
+            setOpenSlot(null)
           }}
           onRemove={() => {
-            remove(openSession)
-            setOpenSession(null)
+            remove(openSlot)
+            setOpenSlot(null)
           }}
         />
       ) : null}

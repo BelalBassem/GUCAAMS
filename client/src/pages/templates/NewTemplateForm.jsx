@@ -12,25 +12,25 @@ import Input from '../../components/ui/Input.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useToast } from '../../hooks/useToast.js'
-import { createTemplate, getTerms } from '../../services/templateService.js'
-import { MAJORS, SEMESTERS } from '../../utils/statuses.js'
+import { createTemplate, getTemplateOptions } from '../../services/templateService.js'
+import { SEMESTERS } from '../../utils/statuses.js'
 import { templateName } from '../../utils/templates.js'
 
 const FORM_ID = 'new-template-form'
 const BREADCRUMBS = [{ label: 'Setup' }, { label: 'Schedule Templates', to: '/schedule-templates' }, { label: 'New template' }]
 const SEMESTER_OPTIONS = SEMESTERS.map((semester) => ({ value: semester, label: `Semester ${semester}` }))
-const GROUP_PATTERN = /^T\d{1,2}$/
+const GROUP_PATTERN = /^T[1-9]\d?$/
 
 const STEPS = [
   'A template is identified by its major, semester and study group. There is one per group and term.',
-  'In the editor you place a lecture, tutorial and lab for every published course of that major and semester.',
+  'In the editor you place a lecture, tutorial and lab group for every published course of that major and semester.',
   'Once every course is complete and nothing clashes, publish it. Students assigned to the group then get this schedule.',
 ]
 
 function validate(form) {
   const errors = {}
   if (!form.termId) errors.termId = 'Choose the academic term.'
-  if (!form.major) errors.major = 'Choose the major.'
+  if (!form.majorId) errors.majorId = 'Choose the major.'
   if (!form.semester) errors.semester = 'Choose the semester.'
   if (!form.group) errors.group = 'Enter the study group, for example T7.'
   else if (!GROUP_PATTERN.test(form.group)) errors.group = 'A study group is the letter T and a number, for example T7.'
@@ -46,12 +46,14 @@ export default function NewTemplateForm() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
-  const [form, setForm] = useState({ termId: params.get('term') ?? '', major: '', semester: '', group: '', prefill: true })
+  const [form, setForm] = useState({ termId: params.get('term') ?? '', majorId: '', semester: '', group: '', prefill: true })
   const [touched, setTouched] = useState({})
   const [serverErrors, setServerErrors] = useState({})
 
-  const terms = useQuery({ queryKey: ['terms'], queryFn: getTerms })
+  // Terms and majors come from one request.
+  const terms = useQuery({ queryKey: ['schedule-templates', 'options'], queryFn: getTemplateOptions })
   const termList = terms.data?.terms ?? []
+  const majorOptions = (terms.data?.majors ?? []).map((major) => ({ value: major.id, label: `${major.code} · ${major.name}` }))
   const termId = form.termId || termList.find((term) => term.active)?.id || ''
   const values = { ...form, termId, semester: form.semester ? Number(form.semester) : '' }
   const errors = { ...validate(values), ...serverErrors }
@@ -80,7 +82,7 @@ export default function NewTemplateForm() {
 
   const submit = (event) => {
     event.preventDefault()
-    setTouched({ termId: true, major: true, semester: true, group: true })
+    setTouched({ termId: true, majorId: true, semester: true, group: true })
     if (Object.keys(validate(values)).length) return
     creation.mutate(values)
   }
@@ -101,7 +103,7 @@ export default function NewTemplateForm() {
       <>
         {header(null)}
         <Card>
-          <ErrorState title="Couldn't load the academic terms" error={terms.error} onRetry={terms.refetch} />
+          <ErrorState title="Couldn't load the academic terms and majors" error={terms.error} onRetry={terms.refetch} />
         </Card>
       </>
     )
@@ -142,8 +144,8 @@ export default function NewTemplateForm() {
                 />
               )}
             </Field>
-            <Field label="Major" required error={shown('major')}>
-              {(props) => <Select {...props} placeholder="Choose a major" value={form.major} options={MAJORS} onChange={(event) => update({ major: event.target.value })} onBlur={() => touch('major')} />}
+            <Field label="Major" required error={shown('majorId')}>
+              {(props) => <Select {...props} placeholder="Choose a major" value={form.majorId} options={majorOptions} onChange={(event) => update({ majorId: event.target.value })} onBlur={() => touch('majorId')} />}
             </Field>
             <Field label="Semester" required error={shown('semester')}>
               {(props) => (
@@ -155,7 +157,7 @@ export default function NewTemplateForm() {
             </Field>
             <div className="md:col-span-2">
               <Checkbox checked={form.prefill} onChange={(event) => update({ prefill: event.target.checked })}>
-                Start with the group's own slots (its tutorials, its labs and the first lecture of each course)
+                Start with the group's own groups (the tutorial and lab with its number, and the first lecture of each course)
               </Checkbox>
             </div>
           </Card.Body>
