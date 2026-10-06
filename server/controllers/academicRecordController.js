@@ -3,6 +3,7 @@ import AcademicRecord from '../models/academicRecordModel.js';
 import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
 import Major from '../models/majorModel.js';
+import CourseOffering from '../models/courseOfferingModel.js';
 import { STUDENT_ROLES } from '../models/userModel.js';
 
 export async function getAcademicHistory(req, res) {
@@ -62,6 +63,7 @@ export async function getAcademicHistory(req, res) {
     const completedRecords = [];
     const inProgressRecords = [];
     const passedCourseIds = new Set();
+    const inProgressCourseIds = new Set();
 
     // Passing grades are non-F and non-U
     const isPassingGrade = (grade) => grade && !['F', 'U'].includes(grade.toUpperCase());
@@ -74,18 +76,48 @@ export async function getAcademicHistory(req, res) {
         }
       } else if (record.status === 'in-progress') {
         inProgressRecords.push(record);
+        inProgressCourseIds.add(record.course._id.toString());
+      }
+    }
+
+    const remainingCourseIds = catalogue
+      .filter((course) => !passedCourseIds.has(course._id.toString()) && !inProgressCourseIds.has(course._id.toString()))
+      .map((course) => course._id);
+
+    // Fetch all offerings for these remaining courses in one go
+    const offerings = await CourseOffering.find({
+      course: { $in: remainingCourseIds },
+    }).populate('term');
+
+    // Map offerings to courses for efficient lookup: { courseId: [seasons] }
+    const courseSeasonsMap = {};
+    for (const offering of offerings) {
+      if (offering.term && offering.term.name) {
+        const season = offering.term.name.split(' ')[0];
+        const courseId = offering.course.toString();
+        if (!courseSeasonsMap[courseId]) {
+          courseSeasonsMap[courseId] = new Set();
+        }
+        courseSeasonsMap[courseId].add(season);
       }
     }
 
     const remainingCourses = catalogue
-      .filter((course) => !passedCourseIds.has(course._id.toString()))
-      .map((course) => ({
-        code: course.code,
-        name: course.name,
-        creditHours: course.lectureHours + course.tutorialHours + course.labHours,
-        prerequisites: course.prerequisites,
-        offeringSeasons: course.offeringSeasons,
-      }));
+      .filter((course) => !passedCourseIds.has(course._id.toString()) && !inProgressCourseIds.has(course._id.toString()))
+      .map((course) => {
+        const courseId = course._id.toString();
+        const seasons = courseSeasonsMap[courseId]
+          ? Array.from(courseSeasonsMap[courseId])
+          : [];
+
+        return {
+          code: course.code,
+          name: course.name,
+          creditHours: course.lectureHours + course.tutorialHours + course.labHours,
+          prerequisites: course.prerequisites,
+          offeringSeasons: seasons,
+        };
+      });
 
     // 6. Calculate Summary Stats
     let completedHours = 0;
