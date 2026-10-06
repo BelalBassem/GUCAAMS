@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
-import { getMyRegisteredCourses, getSwapEligibleGroups } from '../controllers/scheduleController.js';
+import { getMyRegisteredCourses, getSwapEligibleGroups, getStudentSchedule } from '../controllers/scheduleController.js';
 
 const router = Router();
 
@@ -21,5 +21,8 @@ router.get('/swap-eligible-groups', requireAuth, (req, res, next) => {
   }
   return next();
 }, getSwapEligibleGroups);
+
+// View a student's current weekly schedule (#31)
+router.get('/view/:studentId', requireAuth, getStudentSchedule);
 
 export default router;
