@@ -52,21 +52,28 @@ SOLVED BY YOUR 5 OCT CHANGES - thank you, all integrated:
 
 STILL OPEN
 
-2.1 Two instructor lists
+2.1 Two instructor lists  (ANSWERED by Mazen, 6 Oct)
+    Both stay. The offering's list is the whole course staff. A group's list
+    is who actually teaches it: the lecturer for a lecture, the TAs for a
+    tutorial or lab. The original question was:
     An offering has instructors and now each group has its own, required
     before publishing. Which list should students see on their schedule
     (req 33)? Is the offering-level list still needed? For now the frontend
     starts a new group with the offering's instructors and lets the
     administrator change them.
 
-2.2 Meetings saved before slots
+2.2 Meetings saved before slots  (ANSWERED by Mazen, 6 Oct)
+    No migration. The shared database is test data and those meetings will be
+    deleted; until then, give them a slot by editing the group. The original
+    question was:
     A meeting saved before your change has startTime and endTime but no slot,
     and now blocks publishing ("legacy times require correction"). Will you
     migrate the shared database, or must an administrator open and re-save
     every such group? The frontend shows these with their old times and asks
     for a slot when the group is edited.
 
-2.3 Deleting a template
+2.3 Deleting a template  (ANSWERED by Mazen, 6 Oct)
+    Final: a template is never deleted. The original question was:
     There is still no delete or archive endpoint for a schedule template. The
     Delete button has been removed from the Schedule Templates page. Is that
     final for Sprint 1?
@@ -76,15 +83,19 @@ STILL OPEN
     its assigned students to the new groups. The editor has an "Edit template"
     button for it. Nothing more is needed.
 
-2.5 Assigning several students at once  (SETTLED, 6 Oct)
-    The frontend sends one POST /schedule-assignments per student, in order,
-    and reports each refusal with its reason.
+2.5 Assigning several students at once  (OPEN, Mazen to answer)
+    For now the frontend follows the backend: one POST /schedule-assignments
+    per student, in order, reporting each refusal with its reason. Our
+    suggestion is to keep that for Sprint 1. If a batch is added later, it
+    should take studentIds and answer with a result per student, not refuse
+    the whole batch because of one student.
 
 2.6 Students for the Group Assignments page  (ANSWERED, 6 Oct)
     Karam's GET /users/students is on main. Group Assignments (req 30) is
     integrated with it and with /schedule-assignments.
 
-2.7 Hand-off notes
+2.7 Hand-off notes  (ANSWERED by Mazen, 6 Oct)
+    Ignore the hand-off notes; read the controllers. The original point was:
     OFFERING_PUBLICATION_HANDOFF.md, STANDARD_SCHEDULE_TEMPLATE_HANDOFF.md and
     STANDARD_SCHEDULE_ASSIGNMENT_HANDOFF.md still describe start and end times
     and do not mention slots, week patterns, group instructors or the new
