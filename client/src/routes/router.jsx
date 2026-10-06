@@ -1,0 +1,52 @@
+import { createBrowserRouter } from 'react-router-dom'
+import AppShell from '../layouts/AppShell.jsx'
+import AuthLayout from '../layouts/AuthLayout.jsx'
+import LandingRedirect from './LandingRedirect.jsx'
+import { lazyPage } from './lazyPage.jsx'
+import ProtectedRoute from './ProtectedRoute.jsx'
+import PublicOnlyRoute from './PublicOnlyRoute.jsx'
+import { USE_MOCKS } from '../services/apiClient.js'
+import { PUBLIC_ROUTES, enabledRoutes } from './routeConfig.js'
+
+function pageElement(route, kind) {
+  const Page = lazyPage(route.load, { title: route.label, owner: route.owner, reqs: route.reqs, path: route.path, kind })
+  return <Page />
+}
+
+// Development only, available while mocks are on: the shared-component
+// gallery, and a preview of single tabs of the student detail hub.
+const DEV_ROUTES = USE_MOCKS
+  ? [
+      { path: '/dev/components', element: pageElement({ load: () => import('../pages/dev/ComponentGalleryPage.jsx'), label: 'Shared components' }, 'public') },
+      {
+        path: '/dev/student-tab/:tab/:studentId',
+        element: <ProtectedRoute>{pageElement({ load: () => import('../pages/dev/StudentTabPreviewPage.jsx'), label: 'Student tab preview' }, 'public')}</ProtectedRoute>,
+      },
+    ]
+  : []
+
+const router = createBrowserRouter([
+  ...DEV_ROUTES,
+  {
+    element: (
+      <PublicOnlyRoute>
+        <AuthLayout />
+      </PublicOnlyRoute>
+    ),
+    children: PUBLIC_ROUTES.map((route) => ({ path: route.path, element: pageElement(route, 'public') })),
+  },
+  {
+    element: (
+      <ProtectedRoute>
+        <AppShell />
+      </ProtectedRoute>
+    ),
+    children: enabledRoutes().map((route) => ({
+      path: route.path,
+      element: <ProtectedRoute roles={route.roles}>{pageElement(route, 'app')}</ProtectedRoute>,
+    })),
+  },
+  { path: '*', element: <LandingRedirect /> },
+])
+
+export default router

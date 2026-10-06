@@ -140,7 +140,6 @@ export async function seed() {
         majors: majorKeys.map((key) => majors[key]._id),
         recommendedSemesters,
         prerequisites: [],
-        offeringSeasons: undefined,
       };
       const course = (await Course.findOne({ code: row.code })) ?? new Course();
       course.set(fields);
