@@ -84,6 +84,32 @@ export async function assignAdvisor(req, res, next) {
   }
 }
 
+// #50 - View a list of all advising students, including students assigned to other advisors
+export async function listAdvisingStudents(req, res, next) {
+  try {
+    const students = await User.find({ role: 'advising_student' })
+      .select('fullName email studentId major currentSemester scheduleStatus assignedAdvisor updatedAt')
+      .populate('assignedAdvisor', 'fullName email')
+      .sort({ fullName: 1 });
+
+    return res.json({
+      students: students.map((student) => ({
+        id: student._id,
+        fullName: student.fullName,
+        email: student.email,
+        studentId: student.studentId ?? null,
+        major: student.major ?? null,
+        currentSemester: student.currentSemester ?? null,
+        scheduleStatus: student.scheduleStatus ?? null,
+        assignedAdvisor: serializePerson(student.assignedAdvisor),
+        updatedAt: student.updatedAt,
+      })),
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 // #15 - View the name and GUC email of my assigned advisor (null when none is assigned)
 export async function getMyAdvisor(req, res, next) {
   try {
