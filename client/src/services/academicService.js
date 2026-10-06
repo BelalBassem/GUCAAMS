@@ -6,6 +6,7 @@ import apiClient from './apiClient.js'
  * Contracts agreed with Habiba (Backend):
  * - getAcademicHistory: GET /academic-history/:studentId
  * - getTranscript: GET /academic-history/transcript/:studentId?academicYear=YYYY/YYYY
+ * - downloadTranscriptPdf: GET /academic-history/transcript/pdf/:studentId?academicYear=YYYY/YYYY
  */
 export const academicService = {
   async getAcademicHistory(studentId) {
@@ -18,6 +19,14 @@ export const academicService = {
       params: { academicYear },
     })
     return this.toTranscript(data)
+  },
+
+  async downloadTranscriptPdf(studentId, academicYear) {
+    const response = await apiClient.get(`/academic-history/transcript/pdf/${studentId}`, {
+      params: { academicYear },
+      responseType: 'blob',
+    })
+    return response.data
   },
 
   // Adapts server response to the shape expected by TranscriptPage.jsx
