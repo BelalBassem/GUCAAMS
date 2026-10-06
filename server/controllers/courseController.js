@@ -156,10 +156,25 @@ export async function updateCourse(req, res, next) {
 export async function archiveCourse(req, res, next) {
   if (!validateId(req.params.id, res)) return;
   try {
-    const course = await Course.findOne({ _id: req.params.id, isArchived: false });
+    const session = await mongoose.startSession();
+    let course;
+    try {
+      course = await session.withTransaction(async () => {
+        const found = await Course.findOne({ _id: req.params.id, isArchived: false }, null, { session });
+        if (!found) return null;
+        found.isArchived = true;
+        await found.save({ session });
+        await Course.updateMany(
+          { prerequisites: found._id },
+          { $pull: { prerequisites: found._id } },
+          { session },
+        );
+        return found;
+      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+    } finally {
+      await session.endSession();
+    }
     if (!course) return res.status(404).json({ error: 'Course not found' });
-    course.isArchived = true;
-    await course.save();
     return res.status(204).end();
   } catch (error) {
     return handleError(error, res, next);
