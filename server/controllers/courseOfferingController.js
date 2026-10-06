@@ -3,7 +3,7 @@ import Course from '../models/courseModel.js';
 import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
 import CourseOffering, { COMPONENT_TYPES, DAYS } from '../models/courseOfferingModel.js';
-import { WEEK_PATTERNS, groupTeachingIssues, meetingsOverlap, serializeGroup } from '../config/teachingTimetable.js';
+import { WEEK_PATTERNS, groupTeachingIssues, meetingsOverlap, serializeGroup, instructorMatches, groupInstructorRosterIssues } from '../config/teachingTimetable.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 
 const objectId = Joi.string().hex().length(24).lowercase();
@@ -25,7 +25,6 @@ const updateSchemas = {
   meeting: Joi.object(meetingFields).min(1).required(),
 };
 const normalized = (value) => value?.trim().replace(/\s+/g, ' ').toLowerCase() ?? '';
-const sameInstructor = (a, b) => a.email && b.email ? normalized(a.email) === normalized(b.email) : normalized(a.name) === normalized(b.name);
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
 export function timetableConflict(offering, others) {
@@ -35,7 +34,7 @@ export function timetableConflict(offering, others) {
   const conflict = (a, b, location) => {
     if (!meetingsOverlap(a.meeting, b.meeting)) return null;
     if (normalized(a.meeting.room) === normalized(b.meeting.room)) return `Room is double booked ${location}`;
-    if (a.instructors.some((first) => b.instructors.some((second) => sameInstructor(first, second)))) return `Instructor is double booked ${location}`;
+    if (a.instructors.some((first) => b.instructors.some((second) => instructorMatches(first, second)))) return `Instructor is double booked ${location}`;
     return null;
   };
   for (let i = 0; i < current.length; i += 1) {
@@ -44,14 +43,14 @@ export function timetableConflict(offering, others) {
   }
   return null;
 }
-export function teachingIssues(groups, course) {
+export function teachingIssues(groups, course, roster = []) {
   const issues = [];
   for (const type of COMPONENT_TYPES) {
     const hours = course[`${type}Hours`]; const selected = groups.filter((group) => group.type === type);
     if (!Number.isInteger(hours) || hours < 0) { issues.push(`Catalogue ${type} hours are invalid`); continue; }
     if (hours > 0 && !selected.length) issues.push(`At least one ${type} group is required`);
     if (hours === 0 && selected.length) issues.push(`This course has no ${type} component`);
-    for (const group of selected) issues.push(...groupTeachingIssues(group, hours));
+    for (const group of selected) issues.push(...groupTeachingIssues(group, hours), ...groupInstructorRosterIssues(group, roster));
   }
   return issues;
 }
@@ -100,7 +99,7 @@ function details(offering, { course, term, majors }) {
   if (!course) warnings.push('Referenced catalogue course is missing');
   if (!term || !deriveTermDetails(term.name)) warnings.push('Referenced term is missing or does not follow the agreed naming convention');
   if (offering.eligibleGroups.some((entry) => !majors.some((major) => String(major._id) === String(entry.major)))) warnings.push('Referenced major is missing');
-  return { offering: serializeOffering(offering, course, term, majors), warnings, teachingIssues: course ? teachingIssues(offering.groups, course) : [] };
+  return { offering: serializeOffering(offering, course, term, majors), warnings, teachingIssues: course ? teachingIssues(offering.groups, course, offering.instructors) : [] };
 }
 export async function listCourseOfferings(req, res, next) {
   const { error, value } = Joi.object({ termId: objectId.required() }).required().validate(req.query);

@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { TEACHING_DAYS, WEEK_PATTERNS, meetingsOverlap } from '../config/teachingTimetable.js';
+import { TEACHING_DAYS, WEEK_PATTERNS, meetingsOverlap, groupInstructorRosterIssues } from '../config/teachingTimetable.js';
 
 export const COMPONENT_TYPES = ['lecture', 'tutorial', 'lab'];
 export const DAYS = TEACHING_DAYS;
@@ -36,8 +36,10 @@ const groupSchema = new mongoose.Schema({
   assignedStudentCount: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   instructors: {
     type: [instructorSchema], default: [],
-    validate: { validator: function (entries) { return this.ownerDocument().publicationStatus === 'draft' || entries.length > 0; },
-      message: 'A published group needs instructors' },
+    validate: { validator: function (entries) {
+      const offering = this.ownerDocument();
+      return offering.publicationStatus === 'draft' || (entries.length > 0 && !groupInstructorRosterIssues(this, offering.instructors).length);
+    }, message: 'A published group needs instructors from the offering staff roster' },
   },
   meetings: {
     type: [meetingSchema],
