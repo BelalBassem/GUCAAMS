@@ -103,7 +103,13 @@ export default function ResetPasswordPage() {
   const codeError = validateCode(code)
   const passwordErrors = validatePasswords(passwords)
   const shown = (name, error) => (touched[name] ? error : undefined)
-  const blur = (name) => () => setTouched((current) => ({ ...current, [name]: true }))
+  // Leaving an empty field, or leaving for a link or button, does not show the
+  // error yet: the message would push that control away from under the pointer
+  // and the click would be lost. Submitting shows every error.
+  const blur = (name) => (event) => {
+    if (!event.target.value || event.relatedTarget?.closest('a, button')) return
+    setTouched((current) => ({ ...current, [name]: true }))
+  }
 
   const goTo = (next) => {
     setServerError(null)
