@@ -7,47 +7,9 @@ import Button from '../../components/ui/Button.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useToast } from '../../hooks/useToast.js'
+import { getNotifications, markAllNotificationsRead, markNotificationRead } from '../../services/notificationService.js'
 import { cn } from '../../utils/cn.js'
 import { formatRelative } from '../../utils/formatters.js'
-
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// There is no notifications endpoint yet (backend: Karam) and no
-// notificationService.js (frontend: Omar). Once they exist, delete this block
-// and import getNotifications, markNotificationRead and markAllNotificationsRead
-// from '../../services/notificationService.js'. Nothing else in this file changes.
-//
-// Proposed contract (not agreed yet):
-//   GET   /notifications                -> { items: [{ id, title, message, createdAt, read }], unreadCount }
-//   PATCH /notifications/:id/read       -> 204
-//   PATCH /notifications/read-all       -> 204
-// ---------------------------------------------------------------------------
-const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString()
-
-let mockNotifications = [
-  { id: 'n1', title: 'Schedule ready for review', message: 'Your advisor prepared your schedule. Review it before the advising deadline.', createdAt: minutesAgo(12), read: false },
-  { id: 'n2', title: 'Advisor assigned', message: 'Dr. Mona Khalil is now your advisor.', createdAt: minutesAgo(190), read: false },
-  { id: 'n3', title: 'Preferences saved', message: 'Your scheduling preferences were submitted.', createdAt: minutesAgo(26 * 60), read: false },
-  { id: 'n4', title: 'Password changed', message: 'Your password was reset. You were signed out on other devices.', createdAt: minutesAgo(3 * 24 * 60), read: true },
-  { id: 'n5', title: 'Welcome to GUC Schedules', message: 'Your account is active.', createdAt: minutesAgo(9 * 24 * 60), read: true },
-]
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 350))
-
-function getNotifications() {
-  return wait({ items: mockNotifications, unreadCount: mockNotifications.filter((n) => !n.read).length })
-}
-
-function markNotificationRead(id) {
-  mockNotifications = mockNotifications.map((n) => (n.id === id ? { ...n, read: true } : n))
-  return wait(null)
-}
-
-function markAllNotificationsRead() {
-  mockNotifications = mockNotifications.map((n) => ({ ...n, read: true }))
-  return wait(null)
-}
-// --------------------------- end of temporary mock ---------------------------
 
 // How many of the latest notifications the dropdown shows; the rest are on /notifications.
 const LATEST_COUNT = 5

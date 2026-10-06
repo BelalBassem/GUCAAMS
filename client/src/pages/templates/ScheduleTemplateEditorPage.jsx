@@ -8,6 +8,7 @@ import Alert from '../../components/ui/Alert.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
+import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
@@ -86,8 +87,14 @@ function TemplateEditor({ template, termName }) {
   const [preview, setPreview] = useState(null)
   // The placed group whose dialog is open.
   const [openSlot, setOpenSlot] = useState(null)
+  // A published template opens read-only. Editing it keeps it published and
+  // moves its students to the new groups when it is saved.
+  const [editing, setEditing] = useState(false)
+  const [confirming, setConfirming] = useState(false)
 
   const published = template.status === PUBLISHED
+  const locked = published && !editing
+  const students = template.assignedStudents
   const name = templateName(template)
   const listPath = `/schedule-templates?term=${template.termId}`
 
@@ -119,21 +126,37 @@ function TemplateEditor({ template, termName }) {
       : undefined
 
   const detailKey = ['schedule-templates', 'detail', template.id]
-  // 'draft' saves the groups, 'publish' saves and publishes, 'unpublish' reopens a published template.
+  // 'draft' saves the groups, 'publish' saves and publishes, 'unpublish' turns a
+  // published template back into a draft, 'update' saves a published template's
+  // groups and moves its students to them.
   const save = useMutation({
     mutationFn: (action) => (action === 'unpublish' ? unpublishTemplate(template.id) : saveTemplate(template, { slotIds: placedIds, publish: action === 'publish' })),
     onSuccess: (data, action) => {
       queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
+      if (action === 'update') {
+        // The students' schedules and the seats of the groups changed with it.
+        queryClient.invalidateQueries({ queryKey: ['schedule'] })
+        queryClient.invalidateQueries({ queryKey: ['group-assignments'] })
+      }
       queryClient.setQueryData(detailKey, data)
-      toast.success(action === 'publish' ? `Template for ${name} published` : action === 'unpublish' ? `Template for ${name} unpublished` : 'Draft saved', { description: termName })
+      if (action === 'update') toast.success(`Template for ${name} updated`, { description: data.updatedSchedules ? `${plural(data.updatedSchedules, 'student schedule')} changed with it` : 'No student schedule had to change' })
+      else toast.success(action === 'publish' ? `Template for ${name} published` : action === 'unpublish' ? `Template for ${name} unpublished` : 'Draft saved', { description: termName })
     },
     onError: (error, action) => {
       // When publishing is refused the draft has still been saved.
       queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
-      toast.error(action === 'publish' ? "Couldn't publish the template" : action === 'unpublish' ? "Couldn't unpublish the template" : "Couldn't save the template", { description: error.message })
+      // A refused update is explained in the confirmation dialog while it is open.
+      if (action === 'update' && confirming) return
+      toast.error(action === 'publish' ? "Couldn't publish the template" : action === 'unpublish' ? "Couldn't unpublish the template" : action === 'update' ? "Couldn't update the template" : "Couldn't save the template", { description: error.message })
     },
   })
   const saving = (action) => save.isPending && save.variables === action
+
+  const cancelEditing = () => {
+    setPlacedIds(savedIds)
+    setChoices({})
+    setEditing(false)
+  }
 
   return (
     <>
@@ -149,17 +172,41 @@ function TemplateEditor({ template, termName }) {
         actions={
           <>
             {dirty ? <Badge tone="warning">Unsaved changes</Badge> : null}
-            <Button variant="ghost" to={listPath}>
-              {published ? 'Back to list' : 'Cancel'}
-            </Button>
-            {published ? (
-              <Button
-                loading={saving('unpublish')}
-                disabledReason={template.assignedStudents > 0 ? `${plural(template.assignedStudents, 'student')} get their schedule from this template, so it can't be unpublished` : undefined}
-                onClick={() => save.mutate('unpublish')}
-              >
-                Unpublish to edit
+            {editing ? (
+              <Button variant="ghost" disabled={save.isPending} onClick={cancelEditing}>
+                Cancel
               </Button>
+            ) : (
+              <Button variant="ghost" to={listPath}>
+                {published ? 'Back to list' : 'Cancel'}
+              </Button>
+            )}
+            {editing ? (
+              <Button
+                variant="primary"
+                loading={saving('update') && !confirming}
+                disabledReason={dirty ? blocker : 'There are no changes to save'}
+                onClick={() => {
+                  save.reset()
+                  if (students > 0) setConfirming(true)
+                  else save.mutate('update')
+                }}
+              >
+                Save changes
+              </Button>
+            ) : published ? (
+              <>
+                <Button
+                  loading={saving('unpublish')}
+                  disabledReason={students > 0 ? `${plural(students, 'student')} get their schedule from this template, so it can't be unpublished` : undefined}
+                  onClick={() => save.mutate('unpublish')}
+                >
+                  Unpublish
+                </Button>
+                <Button variant="primary" icon="edit" disabled={save.isPending} onClick={() => setEditing(true)}>
+                  Edit template
+                </Button>
+              </>
             ) : (
               <>
                 <Button loading={saving('draft')} disabledReason={dirty ? undefined : 'There are no changes to save'} onClick={() => save.mutate('draft')}>
@@ -201,7 +248,7 @@ function TemplateEditor({ template, termName }) {
                   </ul>
                 </>
               ) : (
-                <p className="text-small text-ink-muted">Every course has its lecture, tutorial and lab on the timetable.{published ? '' : ' Select a session to switch its group or remove it.'}</p>
+                <p className="text-small text-ink-muted">Every course has its lecture, tutorial and lab on the timetable.{locked ? '' : ' Select a session to switch its group or remove it.'}</p>
               )}
             </Card.Body>
           </Card>
@@ -233,9 +280,17 @@ function TemplateEditor({ template, termName }) {
               {joinNames(clash.sessions.map(sessionName))} overlap. Select one of them to switch it to another group.
             </Alert>
           ))}
-          {published ? (
+          {locked ? (
             <Alert tone="locked" title="This template is published.">
-              Unpublish it to change its groups. {template.assignedStudents > 0 ? `${plural(template.assignedStudents, 'student')} get their schedule from it, so it can't be unpublished.` : 'No student gets their schedule from it yet.'}
+              {students > 0 ? `${plural(students, 'student')} get their schedule from it. Editing it changes their schedules too.` : 'No student gets their schedule from it yet.'}
+            </Alert>
+          ) : null}
+          {editing ? (
+            <Alert tone="warning" icon="alert" title="You are editing a published template.">
+              {students > 0
+                ? `Saving changes the schedule of the ${plural(students, 'student')} in this group straight away, so each group you switch to needs ${plural(students, 'free seat')}.`
+                : 'It stays published when you save. No student gets their schedule from it yet.'}{' '}
+              Every course must keep its lecture, tutorial and lab.
             </Alert>
           ) : null}
           {!dirty && !missing.length && !clashes.length && !published && template.issues.length ? (
@@ -245,7 +300,7 @@ function TemplateEditor({ template, termName }) {
           ) : null}
           {missing.length ? (
             <Alert tone="warning" icon="alert" title={`${plural(missing.length, 'required group')} ${missing.length === 1 ? 'is' : 'are'} not placed:`}>
-              {joinNames(missing.map((requirement) => `${requirement.code} ${SESSION_TYPE_LABELS[requirement.type]}`))}. A template can be published once every course has all its sessions.
+              {joinNames(missing.map((requirement) => `${requirement.code} ${SESSION_TYPE_LABELS[requirement.type]}`))}. {published ? 'A published template can be saved only while every course has all its sessions.' : 'A template can be published once every course has all its sessions.'}
             </Alert>
           ) : null}
           <WeeklyTimetable
@@ -255,7 +310,7 @@ function TemplateEditor({ template, termName }) {
             onSessionClick={(session) => setOpenSlot(placed.find((slot) => slot.id === session.groupId))}
             dropTarget={preview?.meetings[0]?.slot ? { day: preview.meetings[0].day, slot: preview.meetings[0].slot, label: `${sessionName(preview)} goes here` } : undefined}
           />
-          <p className="text-caption text-ink-muted">The pill on each session shows the seats left in that group.{published ? ' Select a session to see its details.' : ' Select a session to switch it to another group or remove it.'}</p>
+          <p className="text-caption text-ink-muted">The pill on each session shows the seats left in that group.{locked ? ' Select a session to see its details.' : ' Select a session to switch it to another group or remove it.'}</p>
         </div>
       </div>
 
@@ -263,7 +318,7 @@ function TemplateEditor({ template, termName }) {
         <TemplateSessionDialog
           slot={openSlot}
           alternatives={candidatesFor(openSlot)}
-          readOnly={published}
+          readOnly={locked}
           onClose={() => setOpenSlot(null)}
           onSwitch={(slot) => {
             place(slot)
@@ -275,6 +330,19 @@ function TemplateEditor({ template, termName }) {
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={confirming}
+        tone="default"
+        icon="users"
+        title={`Change the schedule of ${plural(students, 'student')}?`}
+        description={`Saving moves every student in ${name} to the groups now on the timetable. Their schedules change straight away and they are not notified.`}
+        confirmLabel="Save changes"
+        loading={saving('update')}
+        error={save.variables === 'update' ? save.error?.message : undefined}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => save.mutate('update')}
+      />
     </>
   )
 }

@@ -20,6 +20,8 @@ import { toTerm } from './offeringService.js'
 //     { id, termId, majorId, major (code), majorName, semester, group ('T7'), number,
 //       status ('DRAFT' | 'PUBLISHED'), updatedAt,
 //       assignedStudents,   normal students whose schedule comes from it
+//       remainingSeats,     students it can still take: what its fullest group has left;
+//                           null unless it is published and valid
 //       slotIds,            the groups it holds
 //       sessions,           their meetings
 //       requiredCount,      groups a complete template has: one per lecture, tutorial
@@ -90,6 +92,7 @@ function toTemplate(template, { summary, catalogue, issues = [] }) {
     status: template.status === 'published' ? TEMPLATE_STATUS.PUBLISHED : TEMPLATE_STATUS.DRAFT,
     updatedAt: template.updatedAt,
     assignedStudents: summary?.assignedStudentCount ?? 0,
+    remainingSeats: summary?.remainingCapacity ?? null,
     slotIds,
     sessions: sessionsOf(placed),
     requiredCount: catalogue.requirements.length,
@@ -205,22 +208,29 @@ export async function createTemplate({ termId, majorId, semester, group, prefill
 
 // PATCH /schedule-templates/:id               { courses: [{ offeringId, groupIds }] }
 // PATCH /schedule-templates/:id/publication   { status: 'PUBLISHED' }
-// Saves a draft's groups (req 29), then publishes it when asked.
+// Saves a template's groups (req 29), then publishes it when asked. A draft
+// may be incomplete. A published template stays published: it must remain
+// complete and free of clashes, and every student whose schedule comes from
+// it is moved to the new groups in the same request.
 // Takes:    the template as loaded, and { slotIds: [group ids], publish }
-// Returns:  the template (as getTemplate)
-// Errors:   409 it can't be published: a part of a course has no group, or two
-//           sessions clash; 409 a published template can't be edited (unpublish
-//           it first). The message says which. When publishing is refused the
-//           draft has still been saved.
+// Server:   { template, validationIssues, readyForPublication, updatedScheduleCount }
+// Returns:  the template (as getTemplate), plus
+//   updatedSchedules   student schedules the save changed (0 for a draft)
+// Errors:   409 it can't be published, or a published template would stop
+//           being complete: a part of a course has no group, or two sessions
+//           clash; 409 a group it moves to has too few seats for the assigned
+//           students. The message says which. When publishing is refused the
+//           draft has still been saved; when a published edit is refused
+//           nothing has changed.
 export async function saveTemplate(template, { slotIds, publish = false }) {
   const slots = template.availableSlots.filter((slot) => slotIds.includes(slot.id))
-  await apiClient.patch(`/schedule-templates/${template.id}`, { courses: toCourses(slots) })
+  const { data } = await apiClient.patch(`/schedule-templates/${template.id}`, { courses: toCourses(slots) })
   if (publish) await apiClient.patch(`/schedule-templates/${template.id}/publication`, { status: 'PUBLISHED' })
-  return getTemplate(template.id)
+  return { ...(await getTemplate(template.id)), updatedSchedules: data.updatedScheduleCount ?? 0 }
 }
 
 // PATCH /schedule-templates/:id/publication   { status: 'UNPUBLISHED' }
-// Turns a published template back into a draft so it can be edited.
+// Turns a published template back into a draft.
 // Returns:  the template (as getTemplate)
 // Errors:   409 students get their schedule from it
 export async function unpublishTemplate(id) {

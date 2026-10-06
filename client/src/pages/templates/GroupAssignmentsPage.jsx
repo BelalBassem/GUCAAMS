@@ -15,7 +15,8 @@ import Meter from '../../components/ui/Meter.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useToast } from '../../hooks/useToast.js'
-import { assignStudentsToGroup, getGroupAssignments, getTerms } from '../../services/groupAssignmentService.js'
+import { assignStudentsToGroup, getGroupAssignments } from '../../services/groupAssignmentService.js'
+import { getTerms } from '../../services/templateService.js'
 import { plural } from '../../utils/formatters.js'
 import { MAJORS, SEMESTERS, TEMPLATE_STATUS } from '../../utils/statuses.js'
 import { dayLabel } from '../../utils/timetable.js'
@@ -54,9 +55,10 @@ function GroupCard({ group, adding }) {
       </div>
       <p className="font-mono text-title font-semibold text-ink-strong">
         {group.assigned}
-        <span className="font-sans text-small font-medium text-ink-muted"> of {group.capacity} seats</span>
+        {/* Seats are counted from the template's groups once it is published. */}
+        <span className="font-sans text-small font-medium text-ink-muted">{group.capacity === null ? ' assigned' : ` of ${group.capacity} seats`}</span>
       </p>
-      <Meter value={group.assigned} max={group.capacity} label={`Seats taken in group ${group.group}`} />
+      <Meter value={group.assigned} max={group.capacity ?? 0} label={`Seats taken in group ${group.group}`} />
       <p className="text-caption text-ink-muted">
         {adding > 0
           ? `${adding} selected would join`
@@ -136,21 +138,27 @@ export default function GroupAssignmentsPage() {
           ? `The template of group ${target.group} is not published yet`
           : !joining.length
             ? `They are already in group ${target.group}`
-            : joining.length > seatsLeft(target)
+            : // A student who moves may keep seats already held (a shared lecture), so the
+              // server decides for those; first assignments each need a free seat.
+              joining.length - moving.length > seatsLeft(target)
               ? `Group ${target.group} has only ${plural(seatsLeft(target), 'seat')} left`
               : undefined
 
   const assignment = useMutation({
-    mutationFn: () => assignStudentsToGroup({ templateId: target.templateId, studentIds: joining.map((student) => student.id) }),
+    mutationFn: () => assignStudentsToGroup({ termId: term.id, templateId: target.templateId, students: joining }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKey, data)
       queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
+      queryClient.invalidateQueries({ queryKey: ['offerings'] })
       toast.success(`${plural(joining.length, 'student')} ${moving.length === joining.length ? 'moved' : 'assigned'} to ${target.group}`, { description: "They now see the group's published schedule." })
       setSelectedIds([])
       setConfirming(false)
     },
     // The confirmation dialog shows the reason itself.
     onError: (error) => {
+      // When only some students were refused, the others are assigned already.
+      queryClient.invalidateQueries({ queryKey })
+      queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
       if (!confirming) toast.error("Couldn't assign the students", { description: error.message })
     },
   })

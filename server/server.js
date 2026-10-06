@@ -33,7 +33,7 @@ registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: Standa
 
 //Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/terms', authenticate, requireAdmin, termRoutes);
+app.use('/api/terms', authenticate, termRoutes);
 app.use('/api/courses', authenticate, requireAdmin, courseRoutes);
 app.use('/api/faculties', authenticate, requireAdmin, facultyRoutes);
 app.use('/api/majors', authenticate, requireAdmin, majorRoutes);

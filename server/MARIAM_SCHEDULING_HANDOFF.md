@@ -85,7 +85,7 @@ Curriculum lectureHours/tutorialHours/labHours are session units: floor(hours/2)
 
 Filter meetings with `occursInTeachingWeek(meeting, teachingWeek)` before displaying a specific teaching week or calculating days off, free periods and contact time. `meetingsOverlap` checks actual occurring weeks: weekly overlaps with either phase, but odd/even meetings may share a period. Multiple sessions occupying one cell are not automatically a clash if their phases differ.
 
-These are teaching weeks, not ISO/calendar week numbers. Use explicit odd/even views until Belal provides a teaching-week anchor and current-term rule. Use university timezone Africa/Cairo. Term names follow Winter/Spring/Summer YYYY; season/academicYear come from `deriveTermDetails`. Registration/advising/swap windows are not teaching-term boundaries.
+These are teaching weeks, not ISO/calendar week numbers. Use explicit odd/even views until the teaching-week anchor/parity rule is confirmed with Belal. Use university timezone Africa/Cairo. Term names strictly follow Winter/Spring/Summer YYYY; season/academicYear come from the shared `deriveTermDetails` helper. The term boundaries are `termStart`/`termEnd`. Required `teachingStart`/`teachingEnd`, `advisingStart`/`advisingEnd` and `scheduleSwapStart`/`scheduleSwapEnd` are independent date pairs within the inclusive term boundaries. Each start must be on or before its end; separate windows may overlap. `isActive` identifies the administrator-selected current term: at most one may be active, zero is allowed, and archiving clears active status. These fields do not introduce an automatic week-parity calculation or date-driven activation. All authenticated roles can use GET /api/terms and GET /api/terms/:id; term writes remain administrator-only.
 
 ## Instructors: roster versus actual teachers
 
@@ -122,7 +122,7 @@ The update response retains `{ template, validationIssues, readyForPublication }
 | Administrator | PATCH /offerings/:id/groups/:groupId/meetings/:meetingId | Any of day, slot, weekPattern, room. |
 | Administrator | DELETE /offerings/:id or embedded /groups/:groupId or /meetings/:meetingId | Unassigned draft only. Whole offering returns 204; embedded deletion returns updated offering. |
 | Administrator | PATCH /offerings/:id/publication | status PUBLISHED or UNPUBLISHED. |
-| Coordinator | GET /schedule-templates/options | Terms with all six existing deadline dates, majors, offerings []. Add termId + majorId + semester together to get eligible published offerings and groups. |
+| Coordinator | GET /schedule-templates/options | Terms with termStart, termEnd, teachingStart, teachingEnd, advisingStart, advisingEnd, scheduleSwapStart, scheduleSwapEnd, isActive and isArchived; majors; offerings []. Add termId + majorId + semester together to get eligible published offerings and groups. |
 | Coordinator | POST /schedule-templates | termId, majorId, semester, studyGroupNumber, optional courses []. Returns 201 template/readiness wrapper. |
 | Coordinator | GET /schedule-templates?termId=… / GET /schedule-templates/:id | List/details. List supports majorId, semester, studyGroupNumber, status; archived templates need explicit status filter. |
 | Coordinator | PATCH /schedule-templates/:id | `{ courses: [{ offeringId, groupIds }] }`; published edits propagate live schedules. Returns 200 plus updatedScheduleCount. |
@@ -140,7 +140,7 @@ These Admin/Coordinator APIs are not student read APIs. Mariam must implement au
 
 | Feature | What to build / dependency |
 | --- | --- |
-| #31 weekly schedule | Query the authenticated normal student's own processed Schedule for an explicitly selected term; resolve actual selections and recurrence. Build explicit odd/even views, accurate free periods and days off. Automatic date/week/term selection awaits Belal. |
+| #31 weekly schedule | Query the authenticated normal student's own processed Schedule for a selected term; resolve actual selections and recurrence. The administrator-selected current term is exposed through isActive; handle zero active terms. Build explicit odd/even views, accurate free periods and days off. Automatic teaching-week/parity calculation awaits confirmation with Belal. |
 | #32 courses/credit totals | Resolve courses from actual Schedule selections. Belal's catalogue currently has no academic creditHours field. Session units and elapsed minutes must not be presented as academic credit hours; agree that field/conversion before implementing accurate totals. |
 | #33 lecture/tutorial/lab details | Show selected component group numbers, group instructors, meetings, slots, derived clocks, room, and recurrence. |
 | #34 eligible swap destinations | Compare the exact registered course-code set of the student's processed Schedule with valid published same-term templates; display complete recurring timetables with no added/missing subjects. The swap-request/execution writer is deferred Sprint 2 work. |
@@ -157,7 +157,7 @@ Future schedule writers must acquire `withOfferingTermTransaction`, read referen
 
 ### Draft messages for the remaining owners (not sent)
 
-- Belal: "Mariam can build explicit odd/even schedules now. Please confirm teaching-week 1's date/current-term rule and the catalogue's academic credit-hours field for #31/#32. Registration windows are insufficient for those rules."
+- Belal: "Teaching dates and the administrator-selected isActive term are now exposed. Please confirm how teachingStart maps to teaching-week 1/parity, and the catalogue's academic credit-hours field for #31/#32. Mariam can continue using explicit odd/even views until that calculation is agreed."
 - Azar: "Published template PATCH now updates assigned live schedules atomically and returns updatedScheduleCount. Please enable direct published-template edits, keep unpublish protection, refresh assignment/schedule data, and ensure group teachers belong to the offering roster."
 - Karam: "Azar's #30 student selection needs a Coordinator-accessible normal-student directory including unassigned students, with User._id, name, email, student number, Major reference and semester. Please share the confirmed route/permissions."
 
