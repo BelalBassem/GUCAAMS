@@ -1,20 +1,21 @@
 import Checkbox from '../../components/ui/Checkbox.jsx'
 import Field from '../../components/ui/Field.jsx'
-import { MAJORS, SEMESTERS } from '../../utils/statuses.js'
+import { SEMESTERS } from '../../utils/statuses.js'
 
 /**
  * Which students may take an offering: one tick box per major and semester.
  * Used by the offering form and by "Edit eligible groups" on the offering page.
  *
- * value: [{ major, semester }];  onChange(groups)
+ * majors: [{ id, name, code }], the majors the course belongs to; one row each
+ * value: [{ majorId, major (code), majorName, semester }];  onChange(groups)
  * error: message under the field
  */
-export default function EligibleGroupsField({ value, onChange, error }) {
-  const has = (major, semester) => value.some((group) => group.major === major && group.semester === semester)
+export default function EligibleGroupsField({ majors, value, onChange, error }) {
+  const has = (major, semester) => value.some((group) => group.majorId === major.id && group.semester === semester)
 
   const toggle = (major, semester, on) => {
-    const rest = value.filter((group) => !(group.major === major && group.semester === semester))
-    onChange(on ? [...rest, { major, semester }] : rest)
+    const rest = value.filter((group) => !(group.majorId === major.id && group.semester === semester))
+    onChange(on ? [...rest, { majorId: major.id, major: major.code, majorName: major.name, semester }] : rest)
   }
 
   return (
@@ -35,18 +36,18 @@ export default function EligibleGroupsField({ value, onChange, error }) {
               </tr>
             </thead>
             <tbody>
-              {MAJORS.map((major) => (
-                <tr key={major.value} className="group">
-                  <th scope="row" className="h-10 border-b border-line px-3 text-left font-medium text-ink-strong group-last:border-b-0">
-                    {major.label}
+              {majors.map((major) => (
+                <tr key={major.id} className="group">
+                  <th scope="row" title={major.name} className="h-10 border-b border-line px-3 text-left font-medium text-ink-strong group-last:border-b-0">
+                    {major.code}
                   </th>
                   {SEMESTERS.map((semester) => (
                     <td key={semester} className="border-b border-line text-center group-last:border-b-0">
                       <Checkbox
                         className="align-middle"
-                        aria-label={`${major.label}, semester ${semester}`}
-                        checked={has(major.value, semester)}
-                        onChange={(event) => toggle(major.value, semester, event.target.checked)}
+                        aria-label={`${major.code}, semester ${semester}`}
+                        checked={has(major, semester)}
+                        onChange={(event) => toggle(major, semester, event.target.checked)}
                       />
                     </td>
                   ))}

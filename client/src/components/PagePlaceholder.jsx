@@ -1,5 +1,4 @@
 import { useAuth } from '../hooks/useAuth.js'
-import { USE_MOCKS } from '../services/apiClient.js'
 import { landingPathFor } from '../utils/roles.js'
 import DevSignIn from './DevSignIn.jsx'
 import EmptyState from './EmptyState.jsx'
@@ -21,7 +20,7 @@ export default function PagePlaceholder({ title, owner, reqs, path, kind = 'app'
     return (
       <div className="flex w-full max-w-md flex-col gap-4">
         <Card>{body}</Card>
-        {USE_MOCKS && path === '/login' ? <DevSignIn /> : null}
+        {path === '/login' ? <DevSignIn /> : null}
       </div>
     )
   }

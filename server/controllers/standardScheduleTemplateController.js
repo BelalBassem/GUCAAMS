@@ -8,6 +8,9 @@ import { withPublishedOfferingReferences, templateReferenceBlocker } from '../co
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { evaluateTemplate } from './standardScheduleTemplateValidation.js';
 import { deriveTermDetails } from './courseOfferingController.js';
+import { serializeGroup } from '../config/teachingTimetable.js';
+import Schedule from '../models/scheduleModel.js';
+import { applySelectionCapacityChanges, sameSelections } from '../config/scheduleSelections.js';
 
 const objectId = Joi.string().hex().length(24).lowercase();
 const createSchema = Joi.object({
@@ -31,6 +34,33 @@ function templateError(error, res, next) {
 function afterSave(details, template) {
   Object.assign(details.template, { status: template.status, offeringIds: template.offeringIds, createdAt: template.createdAt, updatedAt: template.updatedAt });
   return details;
+}
+
+async function updateAssignedSchedules(template, session) {
+  // Deactivated accounts still hold seats. Archived schedules are historical.
+  const schedules = await Schedule.find({ template: template._id, status: { $in: ['active', 'processed'] } }).session(session);
+  const courses = template.courses.map((course) => ({ offeringId: course.offeringId, groupIds: [...course.groupIds] }));
+  const changes = []; const updates = [];
+  for (const schedule of schedules) {
+    if (String(schedule.term) !== String(template.term) || String(schedule.major) !== String(template.major) ||
+        schedule.semester !== template.semester || schedule.studyGroupNumber !== template.studyGroupNumber) {
+      fail(409, 'An assigned schedule does not match the template identity');
+    }
+    if (sameSelections(schedule.courses, courses)) continue;
+    changes.push({ before: schedule.courses.toObject(), after: courses });
+    schedule.courses = courses;
+    await schedule.validate(); // Derives offeringIds and checks the shared schema.
+    updates.push({ updateOne: { filter: { _id: schedule._id, template: template._id, status: schedule.status,
+      __v: schedule.__v ?? { $exists: false } }, update: {
+      $set: { courses: schedule.courses.toObject(), offeringIds: [...schedule.offeringIds] }, $inc: { __v: 1 },
+    } } });
+  }
+  await applySelectionCapacityChanges(changes, template.term, session);
+  if (updates.length) {
+    const result = await Schedule.bulkWrite(updates, { session, ordered: true });
+    if (result.matchedCount !== updates.length) fail(409, 'An assigned schedule changed; reload and try again');
+  }
+  return updates.length;
 }
 
 export async function listStandardScheduleTemplates(req, res, next) {
@@ -83,13 +113,18 @@ async function changeTemplate(req, res, next, publication) {
       if (!template) fail(404, 'Template not found');
       if (template.status === 'archived') fail(409, 'Archived templates cannot be changed');
       if (!publication) {
-        if (template.status !== 'draft') fail(409, 'Unpublish the template before editing it');
-        const blocker = await templateReferenceBlocker(template, session, { requireIntegration: false });
-        if (blocker) fail(409, blocker);
+        if (template.status === 'draft') {
+          const blocker = await templateReferenceBlocker(template, session, { requireIntegration: false });
+          if (blocker) fail(409, blocker);
+        }
         template.courses = value.courses;
         const details = await evaluateTemplate(template, session);
+        if (template.status === 'published' && !details.readyForPublication) {
+          throw Object.assign(new Error('A published template must remain complete and valid'), { status: 409, validationIssues: details.validationIssues });
+        }
+        const updatedScheduleCount = template.status === 'published' ? await updateAssignedSchedules(template, session) : 0;
         await template.save({ session });
-        return afterSave(details, template);
+        return { ...afterSave(details, template), updatedScheduleCount };
       }
       const target = value.status === 'PUBLISHED' ? 'published' : 'draft';
       if (target === template.status) return evaluateTemplate(template, session, { strict: false });
@@ -118,7 +153,7 @@ export async function standardScheduleTemplateOptions(req, res, next) {
   const { error, value } = schema.validate(req.query);
   if (error) return res.status(400).json({ error: error.details[0].message });
   try {
-    const terms = await AcademicTerm.find({ isArchived: false }).select('_id name').sort({ name: 1 });
+    const terms = await AcademicTerm.find({ isArchived: false }).select('_id name registrationStart registrationEnd advisingStart advisingEnd scheduleSwapStart scheduleSwapEnd').sort({ name: 1 });
     const majors = await Major.find().select('_id name').sort({ name: 1 });
     if (!value.termId) return res.json({ terms, majors, offerings: [] });
     if (!terms.some((term) => String(term._id) === value.termId)) return res.status(404).json({ error: 'Term not found or archived' });
@@ -135,7 +170,7 @@ export async function standardScheduleTemplateOptions(req, res, next) {
         offeringId: offering._id,
         course: { _id: course._id, code: course.code, name: course.name, lectureHours: course.lectureHours, tutorialHours: course.tutorialHours, labHours: course.labHours },
         instructors: offering.instructors,
-        groups: offering.groups.map((group) => ({ ...group.toObject(), remainingCapacity: group.maximumCapacity - group.assignedStudentCount })),
+        groups: offering.groups.map(serializeGroup),
       };
     });
     results.sort((a, b) => a.course.code.localeCompare(b.course.code));

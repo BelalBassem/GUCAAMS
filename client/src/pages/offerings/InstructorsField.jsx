@@ -9,9 +9,10 @@ import Input from '../../components/ui/Input.jsx'
  * Used by the offering form and by "Edit instructors" on the offering page.
  *
  * value: [fullName];  onChange(names)
+ * label, help, required: the field's wording; a group's instructors are optional until it is published
  * error: message under the field;  onBlur: for validate-on-blur
  */
-export default function InstructorsField({ value, onChange, error, onBlur }) {
+export default function InstructorsField({ value, onChange, error, onBlur, label = 'Instructors', help = 'Type a full name with its title, then press Enter or Add.', required = true }) {
   const [draft, setDraft] = useState('')
   const name = draft.trim().replace(/\s+/g, ' ')
   const duplicate = value.some((existing) => existing.toLowerCase() === name.toLowerCase())
@@ -23,7 +24,7 @@ export default function InstructorsField({ value, onChange, error, onBlur }) {
   }
 
   return (
-    <Field label="Instructors" required error={error} help="Type a full name with its title, then press Enter or Add.">
+    <Field label={label} required={required} error={error} help={help}>
       {(props) => (
         <div className="flex flex-col gap-2">
           <div className="flex gap-2">

@@ -1,3 +1,4 @@
+import { mockUserIdFor } from '../mocks/users.js'
 import { MOCK_PREFERENCES, NO_PREFERENCES } from '../mocks/preferences.js'
 import apiClient, { USE_MOCKS, mockResponse, readSession } from './apiClient.js'
 
@@ -6,7 +7,7 @@ import apiClient, { USE_MOCKS, mockResponse, readSession } from './apiClient.js'
 // Mock mode keeps saved preferences in memory, so they survive moving between
 // pages (not a browser refresh).
 const mockStore = structuredClone(MOCK_PREFERENCES)
-const mockUserId = () => readSession()?.user?.id
+const mockUserId = () => mockUserIdFor(readSession()?.user)
 
 // GET /preferences/me
 // The signed-in advising student's scheduling preferences (req 57).
@@ -42,5 +43,23 @@ export async function saveMyPreferences(preferences) {
     return mockResponse(mockStore[id])
   }
   const { data } = await apiClient.put('/preferences/me', preferences)
+  return data
+}
+
+// GET /students/:studentId/preferences
+// The latest scheduling preferences an advising student submitted, for
+// advisors and coordinators (req 58).
+// Response: {
+//   updatedAt,          ISO date-time of the last submission, or null when
+//                       nothing was submitted
+//   advisingDeadline,   ISO date-time; the student may submit until then
+//   preferences,        same object as in getMyPreferences
+// }
+export async function getStudentPreferences(studentId) {
+  if (USE_MOCKS) {
+    const { updatedAt, advisingDeadline, preferences } = mockStore[studentId] ?? NO_PREFERENCES
+    return mockResponse({ updatedAt, advisingDeadline, preferences })
+  }
+  const { data } = await apiClient.get(`/students/${studentId}/preferences`)
   return data
 }

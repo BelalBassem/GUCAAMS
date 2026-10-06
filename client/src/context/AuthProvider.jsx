@@ -18,7 +18,15 @@ export default function AuthProvider({ children }) {
 
   const login = useCallback(async (credentials) => {
     const next = await authService.login(credentials)
+    // The token must be stored before the profile request can carry it.
     writeSession(next)
+    try {
+      // Login answers with the basic account only; the profile adds the student fields.
+      next.user = (await authService.getCurrentUser()).user
+      writeSession(next)
+    } catch {
+      // The basic account is enough to enter the app.
+    }
     setSession(next)
     return next.user
   }, [])
@@ -36,6 +44,26 @@ export default function AuthProvider({ children }) {
     setUnauthorizedHandler(clear)
     return () => setUnauthorizedHandler(null)
   }, [clear])
+
+  // A stored session is checked against the server once per visit: a changed
+  // role or profile is picked up, and an expired token signs the user out (401).
+  useEffect(() => {
+    const stored = readSession()
+    if (!stored?.token) return undefined
+    let current = true
+    authService
+      .getCurrentUser()
+      .then(({ user }) => {
+        if (!current || readSession()?.token !== stored.token) return
+        const next = { token: stored.token, user }
+        writeSession(next)
+        setSession(next)
+      })
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [])
 
   const value = useMemo(
     () => ({ user: session?.user ?? null, isAuthenticated: Boolean(session?.user), login, logout }),

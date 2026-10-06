@@ -1,8 +1,9 @@
 import { ROLES, STUDENT_TYPES } from '../utils/roles.js'
 import { ACADEMIC_STANDING, ADVISING_STATUS, NORMAL_STATUS } from '../utils/statuses.js'
 
-// One account per role, for working without the backend (VITE_USE_MOCKS=true).
-// Any password is accepted for these in mock mode.
+// One sample person per role. Signing in is real now, so these are no longer
+// accounts: they only name whose fixtures (schedules, preferences) a page gets
+// while its endpoint is not delivered (VITE_USE_MOCKS=true).
 export const MOCK_USERS = [
   {
     id: 'u-student',
@@ -36,3 +37,7 @@ export const MOCK_USERS = [
   { id: 'u-coordinator', fullName: 'Dr. Karim Nabil', email: 'karim.nabil@guc.edu.eg', role: ROLES.COORDINATOR },
   { id: 'u-admin', fullName: 'Hana Mostafa', email: 'hana.mostafa@guc.edu.eg', role: ROLES.ADMINISTRATOR },
 ]
+
+// Fixtures are keyed by the ids above. The signed-in account gets the fixtures
+// of the sample person with the same role.
+export const mockUserIdFor = (user) => MOCK_USERS.find((mockUser) => mockUser.role === user?.role)?.id
