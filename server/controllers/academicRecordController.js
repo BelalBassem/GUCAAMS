@@ -5,6 +5,7 @@ import Course from '../models/courseModel.js';
 import Major from '../models/majorModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import { STUDENT_ROLES } from '../models/userModel.js';
+import { deriveTermDetails } from '../config/termDetails.js';
 
 export async function getAcademicHistory(req, res) {
   const targetStudentId = req.params.studentId;
@@ -93,7 +94,8 @@ export async function getAcademicHistory(req, res) {
     const courseSeasonsMap = {};
     for (const offering of offerings) {
       if (offering.term && offering.term.name) {
-        const season = offering.term.name.split(' ')[0];
+        const season = deriveTermDetails(offering.term.name)?.season;
+        if (!season) continue;
         const courseId = offering.course.toString();
         if (!courseSeasonsMap[courseId]) {
           courseSeasonsMap[courseId] = new Set();
