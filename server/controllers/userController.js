@@ -40,7 +40,7 @@ export async function getMyProfile(req, res) {
 // Workflow status is calculated from completed workflow actions, never stored (#6).
 // Only #30 schedule assignment exists so far; later workflows (swaps, advising drafts) add their cases here.
 // A normal student without a schedule has no status in the requirement, so it stays null.
-function getWorkflowState(student, schedule) {
+export function getWorkflowState(student, schedule) {
   if (student.role === 'advising_student') {
     return { workflowStatus: 'NOT_STARTED', blockingStep: null, updatedAt: student.updatedAt };
   }
