@@ -6,7 +6,7 @@ section is for one backend owner. If something listed as "not on main" is
 already on your branch, just say when it will be merged and what the path and
 response look like.
 
-Most urgent: Karam 3.1 (student directory), then Mariam 6.1 and Habiba 7.1.
+Most urgent: Mariam 6.1 and Habiba 7.1.
 They block the most pages. Mazen's blockers from 5 Oct are solved; his
 section now holds follow-ups only.
 
@@ -71,22 +71,18 @@ STILL OPEN
     Delete button has been removed from the Schedule Templates page. Is that
     final for Sprint 1?
 
-2.4 Editing a published template
-    A published template cannot be edited; it must be unpublished first, and
-    that is refused once students are assigned. So a template with students
-    can never change. Is that intended for Sprint 1?
+2.4 Editing a published template  (ANSWERED, 6 Oct)
+    PATCH /schedule-templates/:id now accepts a published template and moves
+    its assigned students to the new groups. The editor has an "Edit template"
+    button for it. Nothing more is needed.
 
-2.5 Assigning several students at once
-    POST /schedule-assignments takes one student. The Group Assignments page
-    lets the coordinator select several. Should the frontend send one request
-    per student (each can fail on its own), or will you accept studentIds?
+2.5 Assigning several students at once  (SETTLED, 6 Oct)
+    The frontend sends one POST /schedule-assignments per student, in order,
+    and reports each refusal with its reason.
 
-2.6 Students for the Group Assignments page
-    GET /schedule-assignments returns student ids only. The page needs each
-    normal student's name, email, student ID, major and semester, including
-    students with no group yet. Is that Karam's student directory (3.1), or
-    can your endpoint return the students of the term's majors and semesters?
-    This is the only thing still blocking req 30 on the frontend.
+2.6 Students for the Group Assignments page  (ANSWERED, 6 Oct)
+    Karam's GET /users/students is on main. Group Assignments (req 30) is
+    integrated with it and with /schedule-assignments.
 
 2.7 Hand-off notes
     OFFERING_PUBLICATION_HANDOFF.md, STANDARD_SCHEDULE_TEMPLATE_HANDOFF.md and
@@ -99,19 +95,22 @@ STILL OPEN
 3. KARAM (reqs 1-10)
 ==============================================================================
 
-3.1 Student directory, reqs 6-9 (BLOCKER for Students pages and req 30)
-    Not on main. The Group Assignments page needs, per student: User _id,
-    full name, email, student ID, major ID, semester, role and active flag,
-    with filters for role, major and semester. What will the path and
-    response be?
+3.1 Student directory, reqs 6-9  (ANSWERED, 6 Oct)
+    GET /users/students is on main (coordinator and administrator; optional
+    ?q= search). Req 30 uses it. It has no filters for type, major or
+    semester yet; the Students pages (reqs 6-8) will filter in the browser
+    unless you add them.
 
-3.2 Notifications (req 5) and activate/deactivate account (req 10)
-    Not on main. What are the paths and the request and response shapes?
+3.2 Activate/deactivate account (req 10)
+    Not on main. What are the path and the request and response shapes?
+    (Notifications, req 5, are on main and integrated since 6 Oct.)
 
 3.3 Profile values
-    academicStanding and scheduleStatus are free text in the User model. What
-    exact values will they hold? The frontend has fixed lists (for example
-    PROBATION, READY_FOR_STUDENT_REVIEW) and must match them.
+    academicStanding and scheduleStatus are free text in the User model (the
+    seed uses "Good Standing" and "Swap Request Open"). The frontend now
+    matches them to its fixed lists ignoring case and punctuation, and shows
+    any other text as written. Please keep to the names in the requirements
+    sheet (Probation, Ready for Student Review, ...) so they are recognised.
 
 3.4 Who sets scheduleStatus
     Mazen's group assignment does not change it, so a normal student with an
@@ -223,17 +222,34 @@ STILL OPEN
 ==============================================================================
 
 Working against the real API, with no mock data:
-  - Login, logout and the signed-in profile (POST /auth/login,
-    POST /auth/logout, GET /users/me)
+  - Login, reset password and log out (reqs 1, 2, 3)
+  - Profile, with the advisor card for advising students (reqs 4, 15)
+  - Notification bell and Notifications page (req 5)
+  - Academic Terms: list, create, edit (reqs 16, 17)
+  - Course Catalogue: list, add, edit, delete (reqs 18-21)
   - Course Offerings list with publish and unpublish (reqs 23, 27)
   - Add offering, with or without its groups (req 22)
   - Offering page: edit instructors and eligible groups; add, edit and delete
     groups and their meetings; capacity on published offerings; delete the
     offering (reqs 23, 25, 26)
   - Schedule Templates: list, create, place groups on the timetable, save,
-    publish and unpublish (reqs 28, 29)
+    publish, unpublish and edit a published template (reqs 28, 29)
+  - Group Assignments: list students and groups, assign and move (req 30)
 
-Still on fixtures, with the reason:
-  - Group Assignments (req 30): no way to list students (2.6, 3.1)
-  - My Schedule, My Courses, Schedule Swap, student Schedule tab (6.1)
-  - Preferences and the Preferences tab (7.1, 7.2)
+Page built, endpoint on main, not connected yet (frontend work, Omar):
+  - Students list, search, filters and detail hub (reqs 6-9): GET /users/students
+  - Advisors: list, add by email, remove (reqs 11, 12): /advisors
+  - Assign or reassign advisor (req 14): PUT /advising-students/:id/advisor
+  - Academic History (req 54): GET /academic-history/:studentId
+  - Wallet (req 89): GET /wallet/balance, GET /wallet/transactions
+
+Page built, waiting for the backend:
+  - Activate or deactivate an account (req 10): no endpoint (3.2)
+  - Advising Students list for advisors (reqs 50-53): GET /users/students is
+    for coordinators and administrators only
+  - Transcript and its PDF (reqs 55, 56): no endpoint
+  - Mandatory Courses tab (req 61): no endpoint
+  - Catalogue CSV import (req 128): no endpoint
+  - My Schedule, My Courses, Schedule Swap, student Schedule tab, download
+    and print (reqs 31-34, 49): no /schedules endpoints (6.1)
+  - Preferences and the Preferences tab (reqs 57, 58): no endpoints (7.1, 7.2)

@@ -1,4 +1,5 @@
 import { ROLES, STUDENT_TYPES } from '../utils/roles.js'
+import { STATUS_META } from '../utils/statuses.js'
 import apiClient from './apiClient.js'
 
 // Contract status for every function in this file: agreed with Karam (read
@@ -6,6 +7,16 @@ import apiClient from './apiClient.js'
 
 // The server names roles in lower case ('normal_student'); the app's ROLES are upper case.
 const toRole = (role) => ROLES[String(role).toUpperCase()] ?? role
+
+// The server keeps academic standing and schedule status as free text ('Good
+// Standing', 'Swap Request Open'); the app's statuses are constants
+// ('GOOD_STANDING'). Text that names no known status is kept as written, and
+// StatusBadge shows it as it is.
+function toStatus(text) {
+  if (!text) return null
+  const key = String(text).trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_')
+  return key in STATUS_META ? key : text
+}
 
 // The user as the app holds it. Login answers with the first four fields only;
 // GET /users/me adds the student fields.
@@ -20,8 +31,8 @@ function toUser(user) {
     major: user.major,
     majorId: user.majorId,
     semester: user.currentSemester,
-    academicStanding: user.academicStanding,
-    scheduleStatus: user.scheduleStatus,
+    academicStanding: toStatus(user.academicStanding),
+    scheduleStatus: toStatus(user.scheduleStatus),
     advisor: user.assignedAdvisor ?? null,
   }
 }
@@ -37,8 +48,8 @@ export async function login({ email, password }) {
 
 // GET /users/me
 // Response: { id, fullName, email, role } plus, for students,
-//   { studentId, studentType, major (name), majorId, currentSemester, academicStanding,
-//     scheduleStatus, assignedAdvisor: { fullName, email } | null (advising students only) }
+//   { studentId, studentType, major (name), majorId, currentSemester, academicStanding (free
+//     text), scheduleStatus (free text), assignedAdvisor: { fullName, email } | null (advising students only) }
 // Returns { user } in the app's shape.
 export async function getCurrentUser() {
   const { data } = await apiClient.get('/users/me')
