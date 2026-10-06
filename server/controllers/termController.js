@@ -1,9 +1,12 @@
 import Joi from 'joi';
 import mongoose from 'mongoose';
 import AcademicTerm from '../models/termModel.js';
+import { deriveTermDetails, TERM_NAME_MESSAGE } from '../config/termDetails.js';
 
 const termFields = {
-  name: Joi.string().trim().min(1),
+  name: Joi.string().custom((name, helpers) => (
+    deriveTermDetails(name) ? name : helpers.message(TERM_NAME_MESSAGE)
+  )),
   registrationStart: Joi.date().iso(),
   registrationEnd: Joi.date().iso(),
   advisingStart: Joi.date().iso(),

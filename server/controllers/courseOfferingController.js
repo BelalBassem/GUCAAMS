@@ -5,6 +5,7 @@ import Major from '../models/majorModel.js';
 import CourseOffering, { COMPONENT_TYPES, DAYS } from '../models/courseOfferingModel.js';
 import { WEEK_PATTERNS, groupTeachingIssues, meetingsOverlap, serializeGroup, instructorMatches, groupInstructorRosterIssues } from '../config/teachingTimetable.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { deriveTermDetails } from '../config/termDetails.js';
 
 const objectId = Joi.string().hex().length(24).lowercase();
 const instructors = Joi.array().items(Joi.object({ name: Joi.string().trim().min(1).required(), email: Joi.string().trim().lowercase().email() }));
@@ -61,13 +62,7 @@ function handleError(error, res, next) {
   if (['ValidationError', 'CastError'].includes(error.name)) return res.status(400).json({ error: error.message });
   return next(error);
 }
-export function deriveTermDetails(name) {
-  const match = /^(Winter|Spring|Summer) (\d{4})$/.exec(name ?? '');
-  if (!match) return null;
-  const year = Number(match[2]); const startYear = match[1] === 'Winter' ? year : year - 1;
-  if (startYear < 1000 || startYear + 1 > 9999) return null;
-  return { season: match[1], academicYear: `${startYear}/${startYear + 1}` };
-}
+export { deriveTermDetails };
 export function serializeOffering(offering, course, term, majors) {
   const result = offering.toObject(); delete result.__v;
   const majorById = new Map(majors.map((major) => [String(major._id), major]));

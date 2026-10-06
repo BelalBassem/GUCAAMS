@@ -1,8 +1,14 @@
 import mongoose from 'mongoose';
+import { deriveTermDetails, TERM_NAME_MESSAGE } from '../config/termDetails.js';
 
 const termSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, unique: true },
+    name: {
+      type: String,
+      required: true,
+      unique: true,
+      validate: { validator: (name) => Boolean(deriveTermDetails(name)), message: TERM_NAME_MESSAGE },
+    },
     registrationStart: { type: Date, required: true },
     registrationEnd: { type: Date, required: true },
     advisingStart: { type: Date, required: true },

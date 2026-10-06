@@ -85,7 +85,7 @@ Curriculum lectureHours/tutorialHours/labHours are session units: floor(hours/2)
 
 Filter meetings with `occursInTeachingWeek(meeting, teachingWeek)` before displaying a specific teaching week or calculating days off, free periods and contact time. `meetingsOverlap` checks actual occurring weeks: weekly overlaps with either phase, but odd/even meetings may share a period. Multiple sessions occupying one cell are not automatically a clash if their phases differ.
 
-These are teaching weeks, not ISO/calendar week numbers. Use explicit odd/even views until Belal provides a teaching-week anchor and current-term rule. Use university timezone Africa/Cairo. Term names follow Winter/Spring/Summer YYYY; season/academicYear come from `deriveTermDetails`. Registration/advising/swap windows are not teaching-term boundaries.
+These are teaching weeks, not ISO/calendar week numbers. Use explicit odd/even views until Belal provides a teaching-week anchor and current-term rule. Use university timezone Africa/Cairo. Term names use Spring, Winter, Summer Round 1, Summer Round 2, Spring Makeup, or Summer Makeup followed by a four-digit year; deriveTermDetails preserves the full season label. Winter uses its entered year as the first academic year; all other labels use the prior year. Registration/advising/swap windows are not teaching-term boundaries.
 
 ## Instructors: roster versus actual teachers
 
