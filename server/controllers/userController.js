@@ -276,3 +276,37 @@ export async function getStudentDetails(req, res) {
     createdAt: student.createdAt,
   });
 }
+
+// #10 - Activate or deactivate a user account (Administrator only).
+// Only isActive changes; nothing is deleted, so academic, scheduling and audit history stay intact.
+// Login and requireAuth already reject inactive accounts, so deactivation blocks access immediately.
+export async function setAccountStatus(req, res) {
+  const { id } = req.params;
+  if (!/^[0-9a-fA-F]{24}$/.test(id)) {
+    return res.status(400).json({ error: 'Invalid user id' });
+  }
+  const { isActive } = req.body ?? {};
+  if (typeof isActive !== 'boolean') {
+    return res.status(400).json({ error: 'isActive must be true or false' });
+  }
+  // An administrator may deactivate other administrators, but never their own account
+  if (!isActive && String(req.user._id) === id) {
+    return res.status(400).json({ error: 'You cannot deactivate your own account' });
+  }
+
+  const user = await User.findByIdAndUpdate(id, { $set: { isActive } }, { new: true })
+    .select('fullName email role isActive')
+    .lean();
+  if (!user) {
+    return res.status(404).json({ error: 'User not found' });
+  }
+
+  res.json({
+    id: user._id,
+    fullName: user.fullName,
+    email: user.email,
+    role: user.role,
+    isActive: user.isActive,
+    accountStatus: user.isActive ? 'ACTIVE' : 'INACTIVE',
+  });
+}
