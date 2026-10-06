@@ -174,3 +174,77 @@ export async function getAcademicHistory(req, res) {
     res.status(500).json({ error: 'Internal server error' });
   }
 }
+
+export async function getTranscript(req, res) {
+  const targetStudentId = req.params.studentId;
+  const requestUser = req.user;
+  const { academicYear } = req.query;
+
+  // 1. Authorization
+  if (requestUser.role === 'advising_student') {
+    if (targetStudentId !== requestUser._id.toString()) {
+      return res.status(403).json({ error: 'You can only view your own transcript' });
+    }
+  } else if (requestUser.role !== 'advisor' && requestUser.role !== 'coordinator') {
+    return res.status(403).json({ error: 'You do not have permission to view transcripts' });
+  }
+
+  try {
+    const records = await AcademicRecord.find({ student: new mongoose.Types.ObjectId(targetStudentId) }).populate('course term');
+
+    // Extract attended academic years
+    const academicYears = [...new Set(
+      records
+        .filter(r => r.term && r.term.name)
+        .map(r => deriveTermDetails(r.term.name)?.academicYear)
+        .filter(Boolean)
+    )].sort().reverse();
+
+    const selectedYearResults = {
+      winter: [],
+      spring: [],
+      summerRound1: [],
+      summerRound2: [],
+      springMakeup: [],
+      summerMakeup: [],
+    };
+
+    const seasonToKey = {
+      'Winter': 'winter',
+      'Spring': 'spring',
+      'Summer Round 1': 'summerRound1',
+      'Summer Round 2': 'summerRound2',
+      'Spring Makeup': 'springMakeup',
+      'Summer Makeup': 'summerMakeup',
+    };
+
+    if (academicYear) {
+      records.forEach(r => {
+        const details = r.term ? deriveTermDetails(r.term.name) : null;
+        if (!details || details.academicYear !== academicYear) return;
+
+        const seasonKey = seasonToKey[details.season];
+        if (!seasonKey) return;
+
+        const recordData = {
+          id: r._id,
+          code: r.course ? r.course.code : 'Unknown',
+          name: r.course ? r.course.name : 'Unknown',
+          creditHours: r.course ? (r.course.lectureHours + r.course.tutorialHours + r.course.labHours) : 0,
+          grade: r.grade,
+        };
+
+        selectedYearResults[seasonKey].push(recordData);
+      });
+    }
+
+    res.json({
+      studentId: targetStudentId,
+      years: academicYears.map(y => ({ id: y, label: y })),
+      selectedYearResults,
+    });
+  } catch (error) {
+    console.error('Transcript Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
