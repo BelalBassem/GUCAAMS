@@ -7,115 +7,28 @@ import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
+import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Input from '../../components/ui/Input.jsx'
 import Modal from '../../components/ui/Modal.jsx'
 import Select from '../../components/ui/Select.jsx'
 import { useToast } from '../../hooks/useToast.js'
+import { getTerms } from '../../services/offeringService.js'
+import { createTerm, setTermActive, updateTerm } from '../../services/termService.js'
 import { formatDate, plural } from '../../utils/formatters.js'
-import { SEASONS, TERM_STATUS, statusOptions } from '../../utils/statuses.js'
+import { TERM_SEASONS, TERM_STATUS, statusOptions } from '../../utils/statuses.js'
 
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// The backend has GET/POST /terms and PATCH /terms/:id (Belal). getTerms
-// already exists in offeringService.js; createTerm and updateTerm do not
-// (frontend: Omar). Once they exist, delete this block, import getTerms,
-// createTerm and updateTerm from the service, and change QUERY_KEY to ['terms']
-// so the offering and template pages refresh too. Nothing else changes.
-//
-// Server: POST /terms, PATCH /terms/:id
-//   Request:  { name ('Winter 2026'), registrationStart, registrationEnd, advisingStart,
-//               advisingEnd, scheduleSwapStart, scheduleSwapEnd } (dates as YYYY-MM-DD)
-//   Response: { term }
-//   Errors:   400 a window ends before it starts (message names the window); 409 a term with this name already exists
-// Shape this page expects (same as getTerms): { id, name, active, ...the six dates }
-// ---------------------------------------------------------------------------
-const MOCK_KEY = 'mock.terms'
-
-const MOCK_SEED = [
-  { id: 'term-w26', name: 'Winter 2026', registrationStart: '2026-09-20', registrationEnd: '2026-10-10', advisingStart: '2026-09-27', advisingEnd: '2026-10-22', scheduleSwapStart: '2026-10-11', scheduleSwapEnd: '2026-10-25' },
-  { id: 'term-sp27', name: 'Spring 2027', registrationStart: '2027-01-24', registrationEnd: '2027-02-12', advisingStart: '2027-01-31', advisingEnd: '2027-02-19', scheduleSwapStart: '2027-02-13', scheduleSwapEnd: '2027-02-26' },
-  { id: 'term-su26', name: 'Summer 2026', registrationStart: '2026-06-14', registrationEnd: '2026-06-25', advisingStart: '2026-06-16', advisingEnd: '2026-06-28', scheduleSwapStart: '2026-06-26', scheduleSwapEnd: '2026-07-02' },
-  { id: 'term-sp26', name: 'Spring 2026', registrationStart: '2026-01-25', registrationEnd: '2026-02-13', advisingStart: '2026-02-01', advisingEnd: '2026-02-20', scheduleSwapStart: '2026-02-14', scheduleSwapEnd: '2026-02-27' },
-]
-
-function loadMock() {
-  try {
-    const stored = sessionStorage.getItem(MOCK_KEY)
-    if (stored) return JSON.parse(stored)
-  } catch {
-    // Storage unavailable: fall back to the seed.
-  }
-  return MOCK_SEED
-}
-
-function saveMock(list) {
-  try {
-    sessionStorage.setItem(MOCK_KEY, JSON.stringify(list))
-  } catch {
-    // Storage unavailable: the change lasts until the next read.
-  }
-}
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 350))
-const refuse = (message, status) =>
-  new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(message), { status, fieldErrors: {} })), 350))
-
-// The same "active" rule as offeringService's toTerm.
-function withActive(term) {
-  const starts = [term.registrationStart, term.advisingStart, term.scheduleSwapStart].map((d) => new Date(d).getTime())
-  const ends = [term.registrationEnd, term.advisingEnd, term.scheduleSwapEnd].map((d) => new Date(`${d}T23:59:59`).getTime())
-  const now = Date.now()
-  return { ...term, active: now >= Math.min(...starts) && now <= Math.max(...ends) }
-}
-
-function getTerms() {
-  const terms = loadMock()
-    .map(withActive)
-    .sort((a, b) => new Date(b.registrationStart) - new Date(a.registrationStart))
-  return wait({ terms })
-}
-
-function checkWindows(values) {
-  for (const [start, end, label] of [
-    ['registrationStart', 'registrationEnd', 'Registration'],
-    ['advisingStart', 'advisingEnd', 'Advising'],
-    ['scheduleSwapStart', 'scheduleSwapEnd', 'Schedule swap'],
-  ]) {
-    if (values[start] > values[end]) return `${label} end must be on or after its start`
-  }
-  return null
-}
-
-function createTerm(values) {
-  const list = loadMock()
-  if (list.some((term) => term.name === values.name)) return refuse('A term with this name already exists', 409)
-  const invalid = checkWindows(values)
-  if (invalid) return refuse(invalid, 400)
-  const term = { id: `term-${Date.now()}`, ...values }
-  saveMock([...list, term])
-  return wait({ term: withActive(term) })
-}
-
-function updateTerm(id, values) {
-  const list = loadMock()
-  if (list.some((term) => term.id !== id && term.name === values.name)) return refuse('A term with this name already exists', 409)
-  const invalid = checkWindows(values)
-  if (invalid) return refuse(invalid, 400)
-  const next = list.map((term) => (term.id === id ? { ...term, ...values } : term))
-  saveMock(next)
-  return wait({ term: withActive(next.find((term) => term.id === id)) })
-}
-// --------------------------- end of temporary mock ---------------------------
-
-const QUERY_KEY = ['mock', 'terms']
+// Shared with the offering and template pages, so they refresh after a save.
+const QUERY_KEY = ['terms']
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Academic Terms' }]
 const PAGE_SIZE = 10
 
+// The term itself, then the three periods that must fall inside it.
 const WINDOWS = [
-  { key: 'registration', label: 'Registration', column: 'Registration', start: 'registrationStart', end: 'registrationEnd', help: 'Students register for the term.' },
-  { key: 'advising', label: 'Advising', column: 'Advising (deadline)', start: 'advisingStart', end: 'advisingEnd', help: 'Advisors prepare advising students’ schedules. The end is the advising deadline.' },
-  { key: 'swap', label: 'Schedule swap', column: 'Schedule swap (deadline)', start: 'scheduleSwapStart', end: 'scheduleSwapEnd', help: 'Normal students may request a whole-schedule swap. The end is the swap deadline.' },
+  { key: 'term', label: 'Term', start: 'termStart', end: 'termEnd', startLabel: 'Term start', endLabel: 'Term end', help: 'The whole term. Teaching, advising and schedule swap must fall inside it.' },
+  { key: 'teaching', label: 'Teaching', start: 'teachingStart', end: 'teachingEnd', startLabel: 'Teaching start', endLabel: 'Teaching end', help: 'The first and last day of classes.' },
+  { key: 'advising', label: 'Advising', start: 'advisingStart', end: 'advisingEnd', startLabel: 'Advising opens', endLabel: 'Advising deadline', help: 'Advisors prepare advising students’ schedules. Advising actions are blocked after the deadline.' },
+  { key: 'swap', label: 'Schedule swap', start: 'scheduleSwapStart', end: 'scheduleSwapEnd', startLabel: 'Swap opens', endLabel: 'Swap deadline', help: 'Normal students may request a whole-schedule swap. Requests are blocked after the deadline.' },
 ]
 
 const DATE_FIELDS = WINDOWS.flatMap((w) => [w.start, w.end])
@@ -126,7 +39,9 @@ const toInputDate = (value) => (value ? String(value).slice(0, 10) : '')
 
 function statusOf(term) {
   if (term.active) return TERM_STATUS.ACTIVE_TERM
-  return new Date(term.registrationStart) > new Date() ? TERM_STATUS.UPCOMING : TERM_STATUS.CLOSED
+  const today = toInputDate(new Date().toISOString())
+  if (toInputDate(term.termStart) > today) return TERM_STATUS.UPCOMING
+  return toInputDate(term.termEnd) < today ? TERM_STATUS.CLOSED : TERM_STATUS.NOT_ACTIVE
 }
 
 // "Sun 20 Sep – Sat 10 Oct 2026"; the year is written once when both dates share it.
@@ -138,30 +53,34 @@ function formatRange(start, end) {
 }
 
 function formFromTerm(term) {
-  const [season = '', year = ''] = term.name.split(' ')
-  const knownSeason = SEASONS.find((s) => s.label === season)
   return {
-    season: knownSeason?.value ?? '',
-    year,
+    season: term.season,
+    year: term.year,
     ...Object.fromEntries(DATE_FIELDS.map((field) => [field, toInputDate(term[field])])),
   }
 }
 
+// The season and the year: "Winter 2027", "Summer Round 1 2027", "Spring Makeup 2028".
 function termName(form) {
-  const season = SEASONS.find((s) => s.value === form.season)
-  return season && form.year ? `${season.label} ${form.year}` : ''
+  const season = TERM_SEASONS.find((s) => s.value === form.season)
+  return season && /^\d{4}$/.test(form.year) ? `${season.label} ${form.year}` : ''
 }
 
 // Inline checks before anything is sent. Returns { field: 'message' }.
 function validate(form) {
   const errors = {}
   if (!form.season) errors.season = 'Choose the season.'
-  if (!form.year) errors.year = 'Enter the academic year, for example 2026.'
+  if (!form.year) errors.year = 'Enter the year, for example 2027.'
   else if (!/^\d{4}$/.test(form.year) || Number(form.year) < 2000 || Number(form.year) > 2100) errors.year = 'Enter a four-digit year between 2000 and 2100.'
   for (const w of WINDOWS) {
-    if (!form[w.start]) errors[w.start] = `Choose the ${w.label.toLowerCase()} start date.`
-    if (!form[w.end]) errors[w.end] = `Choose the ${w.label.toLowerCase()} end date.`
-    else if (form[w.start] && form[w.end] < form[w.start]) errors[w.end] = `${w.label} must end on or after it starts (${formatDate(form[w.start])}). Pick a later end date.`
+    if (!form[w.start]) errors[w.start] = 'Choose a date.'
+    if (!form[w.end]) errors[w.end] = 'Choose a date.'
+    else if (form[w.start] && form[w.end] < form[w.start]) errors[w.end] = `Must be on or after ${formatDate(form[w.start])}. Pick a later date.`
+    if (w.key === 'term' || !form.termStart || !form.termEnd || form.termEnd < form.termStart) continue
+    const inside = `Must be inside the term (${formatRange(form.termStart, form.termEnd)}).`
+    for (const field of [w.start, w.end]) {
+      if (!errors[field] && (form[field] < form.termStart || form[field] > form.termEnd)) errors[field] = inside
+    }
   }
   return errors
 }
@@ -183,7 +102,8 @@ function TermDialog({ term, onClose }) {
   })
 
   const errors = validate(form)
-  const shown = (field) => (touched[field] ? errors[field] : undefined)
+  // The server's rejection of a date shows next to that date.
+  const shown = (field) => (touched[field] ? errors[field] : undefined) ?? save.error?.fieldErrors?.[field]
   const change = (field) => (event) => {
     setForm((current) => ({ ...current, [field]: event.target.value }))
     save.reset()
@@ -199,6 +119,7 @@ function TermDialog({ term, onClose }) {
 
   // A duplicate name belongs next to the season and year.
   const duplicate = save.error?.status === 409
+  const onField = [...DATE_FIELDS, 'season'].some((field) => save.error?.fieldErrors?.[field])
 
   return (
     <Modal
@@ -207,7 +128,7 @@ function TermDialog({ term, onClose }) {
       onClose={onClose}
       busy={save.isPending}
       title={term ? `Edit ${term.name}` : 'New academic term'}
-      description="Each window ends on or after it starts."
+      description="The term is named by its season and year. Every period must fall inside the term."
       footer={
         <>
           <Button disabled={save.isPending} onClick={onClose}>
@@ -220,18 +141,18 @@ function TermDialog({ term, onClose }) {
       }
     >
       <form id="term-form" noValidate className="flex flex-col gap-5" onSubmit={submit}>
-        {save.error && !duplicate ? (
+        {save.error && !duplicate && !onField ? (
           <Alert tone="danger" title={term ? "Couldn't save the term." : "Couldn't create the term."}>
             {save.error.message}
           </Alert>
         ) : null}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Season" required error={shown('season') ?? (duplicate ? save.error.message : undefined)}>
-            {(props) => <Select {...props} placeholder="Choose a season" options={SEASONS} value={form.season} onChange={change('season')} onBlur={blur('season')} />}
+          <Field label="Season" required error={shown('season') ?? (duplicate ? `${save.error.message}. Choose another season or year, or edit that term.` : undefined)}>
+            {(props) => <Select {...props} placeholder="Choose a season" options={TERM_SEASONS} value={form.season} onChange={change('season')} onBlur={blur('season')} />}
           </Field>
-          <Field label="Academic year" required help={termName(form) ? `The term will be called ${termName(form)}.` : undefined} error={shown('year')}>
-            {(props) => <Input {...props} mono inputMode="numeric" maxLength={4} placeholder="2026" value={form.year} onChange={change('year')} onBlur={blur('year')} />}
+          <Field label="Year" required help={termName(form) ? `The term will be called ${termName(form)}.` : 'Four digits, for example 2027.'} error={shown('year')}>
+            {(props) => <Input {...props} mono inputMode="numeric" maxLength={4} placeholder="2027" value={form.year} onChange={change('year')} onBlur={blur('year')} />}
           </Field>
         </div>
 
@@ -240,11 +161,11 @@ function TermDialog({ term, onClose }) {
             <legend className="px-1 text-small font-semibold text-ink-strong">{w.label}</legend>
             <p className="-mt-1 text-small text-ink-muted">{w.help}</p>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Starts" required error={shown(w.start)}>
-                {(props) => <Input {...props} type="date" value={form[w.start]} onChange={change(w.start)} onBlur={blur(w.start)} />}
+              <Field label={w.startLabel} required error={shown(w.start)}>
+                {(props) => <Input {...props} type="date" min={w.key === 'term' ? undefined : form.termStart || undefined} max={w.key === 'term' ? undefined : form.termEnd || undefined} value={form[w.start]} onChange={change(w.start)} onBlur={blur(w.start)} />}
               </Field>
-              <Field label="Ends" required error={shown(w.end)}>
-                {(props) => <Input {...props} type="date" min={form[w.start] || undefined} value={form[w.end]} onChange={change(w.end)} onBlur={blur(w.end)} />}
+              <Field label={w.endLabel} required error={shown(w.end)}>
+                {(props) => <Input {...props} type="date" min={form[w.start] || undefined} max={w.key === 'term' ? undefined : form.termEnd || undefined} value={form[w.end]} onChange={change(w.end)} onBlur={blur(w.end)} />}
               </Field>
             </div>
           </fieldset>
@@ -254,16 +175,31 @@ function TermDialog({ term, onClose }) {
   )
 }
 
-// Academic Terms (reqs 16, 17): list, create and edit terms and their
-// registration, advising and schedule-swap windows. Administrator only.
+// Academic Terms (reqs 16, 17): list, create and edit terms with their term
+// and teaching dates and their advising and schedule-swap deadlines, and choose
+// the active term. Administrator only.
 export default function TermsPage() {
   // Search, filter and page live in the URL, so a refresh keeps them.
   const [params, setParams] = useSearchParams()
-  const [sort, setSort] = useState({ key: 'registration', direction: 'desc' })
+  const [sort, setSort] = useState({ key: 'term', direction: 'desc' })
   // null: closed; { term: null }: creating; { term }: editing.
   const [dialog, setDialog] = useState(null)
+  // The term being switched on or off, while the admin confirms.
+  const [switching, setSwitching] = useState(null)
+  const toast = useToast()
+  const queryClient = useQueryClient()
 
   const { data, isPending, error, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: getTerms })
+
+  const activate = useMutation({
+    mutationFn: (term) => setTermActive(term.id, !term.active),
+    onSuccess: ({ term }) => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      setSwitching(null)
+      toast.success(term.active ? 'Term set as active' : 'Term deactivated', { description: term.name })
+    },
+    // A refusal is explained inside the dialog.
+  })
 
   const setParam = (key, value) =>
     setParams(
@@ -285,7 +221,7 @@ export default function TermsPage() {
   const matching = all
     .filter((term) => !needle || term.name.toLowerCase().includes(needle))
     .filter((term) => !values.status || term.status === values.status)
-    .sort((a, b) => (sort.key === 'name' ? a.name.localeCompare(b.name) : new Date(a.registrationStart) - new Date(b.registrationStart)) * direction)
+    .sort((a, b) => (sort.key === 'name' ? a.name.localeCompare(b.name) : new Date(a.termStart) - new Date(b.termStart)) * direction)
   const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
   const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -306,22 +242,31 @@ export default function TermsPage() {
         </span>
       ),
     },
-    ...WINDOWS.map((w) => ({
-      key: w.key,
-      header: w.column,
-      sortable: w.key === 'registration',
-      render: (term) => formatRange(term[w.start], term[w.end]),
-    })),
+    { key: 'term', header: 'Term dates', sortable: true, render: (term) => formatRange(term.termStart, term.termEnd) },
+    { key: 'teaching', header: 'Teaching', render: (term) => formatRange(term.teachingStart, term.teachingEnd) },
+    { key: 'advising', header: 'Advising deadline', render: (term) => formatDate(term.advisingEnd) },
+    { key: 'swap', header: 'Swap deadline', render: (term) => formatDate(term.scheduleSwapEnd) },
     {
       key: 'actions',
       header: 'Actions',
       srOnly: true,
       align: 'right',
-      width: '90px',
+      width: '210px',
       render: (term) => (
-        <Button size="sm" icon="edit" onClick={() => setDialog({ term })}>
-          Edit
-        </Button>
+        <span className="inline-flex gap-1.5">
+          <Button
+            size="sm"
+            onClick={() => {
+              activate.reset()
+              setSwitching(term)
+            }}
+          >
+            {term.active ? 'Deactivate' : 'Set active'}
+          </Button>
+          <Button size="sm" icon="edit" onClick={() => setDialog({ term })}>
+            Edit
+          </Button>
+        </span>
       ),
     },
   ]
@@ -331,7 +276,7 @@ export default function TermsPage() {
       <PageHeader
         breadcrumbs={BREADCRUMBS}
         title="Academic Terms"
-        meta={[data ? plural(all.length, 'term') : null, active ? `${active.name} is active` : data ? 'No term is active today' : null]}
+        meta={[data ? plural(all.length, 'term') : null, active ? `${active.name} is active` : data ? 'No term is active' : null]}
         actions={
           <Button variant="primary" icon="plus" onClick={() => setDialog({ term: null })}>
             New term
@@ -348,7 +293,7 @@ export default function TermsPage() {
       />
 
       <DataTable
-        caption="Academic terms with their registration, advising and schedule-swap windows"
+        caption="Academic terms with their term and teaching dates and their advising and swap deadlines"
         columns={columns}
         rows={rows}
         loading={isPending}
@@ -375,7 +320,7 @@ export default function TermsPage() {
             : {
                 icon: 'calendar',
                 title: 'No academic terms yet',
-                description: 'Create the first term and its registration, advising and schedule-swap dates.',
+                description: 'Create the first term with its term and teaching dates and its advising and swap deadlines.',
                 action: (
                   <Button size="sm" icon="plus" onClick={() => setDialog({ term: null })}>
                     New term
@@ -385,11 +330,30 @@ export default function TermsPage() {
         }
       />
 
-      <Alert tone="locked" icon="info" title="A term is active from its first window's start to its last window's end.">
-        Course offerings, schedule templates and group assignments are made per term.
+      <Alert tone="locked" icon="info" title="One term is active at a time.">
+        Setting a term active deactivates the current one. A new term starts not active. Course offerings, schedule templates and group assignments are made per term.
       </Alert>
 
       {dialog ? <TermDialog term={dialog.term} onClose={() => setDialog(null)} /> : null}
+
+      <ConfirmDialog
+        open={Boolean(switching)}
+        tone="default"
+        icon="calendar"
+        title={switching ? (switching.active ? `Deactivate ${switching.name}?` : `Set ${switching.name} as the active term?`) : ''}
+        description={
+          switching?.active
+            ? 'No term will be active until you set one.'
+            : active
+              ? `${active.name} is active now and will be deactivated.`
+              : 'No term is active now.'
+        }
+        confirmLabel={switching?.active ? 'Deactivate term' : 'Set active'}
+        loading={activate.isPending}
+        error={activate.error ? `Couldn't change the active term. ${activate.error.message}` : undefined}
+        onCancel={() => setSwitching(null)}
+        onConfirm={() => activate.mutate(switching)}
+      />
     </>
   )
 }

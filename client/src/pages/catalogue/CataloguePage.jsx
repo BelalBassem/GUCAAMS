@@ -9,139 +9,31 @@ import Button from '../../components/ui/Button.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Detail from '../../components/ui/Detail.jsx'
 import Modal from '../../components/ui/Modal.jsx'
+import { useOfferingSeasons } from '../../hooks/useOfferingSeasons.js'
 import { useToast } from '../../hooks/useToast.js'
+import { deleteCourse, getCatalogueCourses, getMajors } from '../../services/courseService.js'
 import { plural } from '../../utils/formatters.js'
-import { COURSE_TYPES } from '../../utils/statuses.js'
+import { COURSE_TYPES, TERM_SEASONS } from '../../utils/statuses.js'
 
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// The backend has GET /courses, GET /majors and DELETE /courses/:id (Belal).
-// getCatalogueCourses and getMajors already exist in courseService.js, but they
-// leave out prerequisites, and deleteCourse does not exist (frontend: Omar).
-// Once they exist, delete this block, import getCatalogueCourses, getMajors and
-// deleteCourse from '../../services/courseService.js', and change QUERY_KEY to
-// ['courses']. Nothing else changes.
-//
-// Course shape this page expects (getCatalogueCourses plus prerequisites):
-//   { id, code, name, lectureHours, tutorialHours, labHours, type ('CORE' | 'ELECTIVE' | 'HUMA'),
-//     majors: [{ id, name, code }], recommendedSemesters: [{ majorId, major (code), majorName, semester }],
-//     prerequisites: [{ id, code, name }] }
-// DELETE /courses/:id -> 204 (the course is archived); errors carry the server's reason.
-//
-// The catalogue is kept in sessionStorage under one key shared with the course
-// form and the CSV import, so all three agree while they are mocked.
-// ---------------------------------------------------------------------------
-const MOCK_KEY = 'mock.catalogue'
-const MOCK_MAJORS = [
-  { id: 'major-csen', name: 'Computer Science and Engineering', code: 'CSEN' },
-  { id: 'major-dmet', name: 'Digital Media Engineering and Technology', code: 'DMET' },
-]
-// code, name, lecture, tutorial, lab hours, type, recommended semester per major code, prerequisite codes
-const MOCK_ROWS = [
-  ['CSEN102', 'Introduction to Computer Science', 2, 2, 2, 'CORE', { CSEN: 1, DMET: 1 }, []],
-  ['MATH103', 'Maths', 4, 4, 0, 'CORE', { CSEN: 1, DMET: 1 }, []],
-  ['CSEN202', 'Introduction to Computer Programming', 2, 2, 2, 'CORE', { CSEN: 2, DMET: 2 }, ['CSEN102']],
-  ['MATH203', 'Mathematics I', 4, 4, 0, 'CORE', { CSEN: 2, DMET: 2 }, ['MATH103']],
-  ['CSEN301', 'Data Structures and Algorithms', 2, 2, 2, 'CORE', { CSEN: 3, DMET: 3 }, ['CSEN102', 'CSEN202']],
-  ['CSEN401', 'Computer Programming Lab', 2, 0, 2, 'CORE', { CSEN: 4, DMET: 4 }, ['CSEN202', 'CSEN301']],
-  ['CSEN501', 'Data Base I', 2, 2, 2, 'CORE', { CSEN: 5, DMET: 5 }, []],
-  ['CSEN502', 'Theory of Computation', 4, 2, 0, 'CORE', { CSEN: 5 }, ['CSEN202']],
-  ['DMET502', 'Computer Graphics', 2, 2, 2, 'CORE', { CSEN: 7, DMET: 5 }, ['CSEN202', 'CSEN301']],
-  ['CSEN603', 'Software Engineering', 2, 0, 2, 'CORE', { CSEN: 6 }, []],
-  ['CSEN604', 'Data Bases II', 2, 0, 2, 'CORE', { CSEN: 6 }, ['CSEN501']],
-  ['DMET601', 'Web Technologies and Usability', 2, 0, 2, 'CORE', { DMET: 6 }, ['CSEN202']],
-  ['CSEN710', 'Machine Learning', 2, 2, 0, 'ELECTIVE', { CSEN: 8, DMET: 8 }, ['CSEN301']],
-  ['HUMA601', 'Research Paper Writing', 2, 0, 0, 'HUMA', { CSEN: 6, DMET: 6 }, []],
-]
-
-function seedCatalogue() {
-  const courses = MOCK_ROWS.map(([code, name, lectureHours, tutorialHours, labHours, type, semesters]) => {
-    const majors = MOCK_MAJORS.filter((major) => semesters[major.code])
-    return {
-      id: `course-${code}`,
-      code,
-      name,
-      lectureHours,
-      tutorialHours,
-      labHours,
-      type,
-      majors,
-      recommendedSemesters: majors.map((major) => ({ majorId: major.id, major: major.code, majorName: major.name, semester: semesters[major.code] })),
-      prerequisiteIds: [],
-    }
-  })
-  MOCK_ROWS.forEach(([, , , , , , , prerequisites], index) => {
-    courses[index].prerequisiteIds = prerequisites.map((code) => `course-${code}`)
-  })
-  return courses
-}
-
-function loadMock() {
-  try {
-    const stored = sessionStorage.getItem(MOCK_KEY)
-    if (stored) return JSON.parse(stored)
-  } catch {
-    // Storage unavailable: fall back to the seed.
-  }
-  return seedCatalogue()
-}
-
-function saveMock(list) {
-  try {
-    sessionStorage.setItem(MOCK_KEY, JSON.stringify(list))
-  } catch {
-    // Storage unavailable: the change lasts until the next read.
-  }
-}
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 350))
-const refuse = (message, status) =>
-  new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(message), { status, fieldErrors: {} })), 350))
-
-// Stored courses keep prerequisite ids; the page receives { id, code, name }.
-function withPrerequisites(course, list) {
-  const { prerequisiteIds, ...rest } = course
-  return { ...rest, prerequisites: prerequisiteIds.map((id) => list.find((c) => c.id === id)).filter(Boolean).map(({ id, code, name }) => ({ id, code, name })) }
-}
-
-function getCatalogueCourses() {
-  const list = loadMock()
-  return wait({ courses: list.map((course) => withPrerequisites(course, list)).sort((a, b) => a.code.localeCompare(b.code)) })
-}
-
-function getMajors() {
-  return wait({ majors: MOCK_MAJORS })
-}
-
-function deleteCourse(id) {
-  const list = loadMock()
-  // Proposed refusal, so the page can show a server reason; the server does not refuse yet.
-  const dependents = list.filter((course) => course.prerequisiteIds.includes(id))
-  if (dependents.length) {
-    return refuse(`It is a prerequisite of ${dependents.map((course) => course.code).join(', ')}. Remove it from those courses first.`, 409)
-  }
-  saveMock(list.filter((course) => course.id !== id))
-  return wait(null)
-}
-// --------------------------- end of temporary mock ---------------------------
-
-const QUERY_KEY = ['mock', 'catalogue']
+// Shared with the course form and the offering form.
+const QUERY_KEY = ['courses']
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Course Catalogue' }]
 const PAGE_SIZE = 10
 const TYPE_LABELS = Object.fromEntries(COURSE_TYPES.map((type) => [type.value, type.label]))
 const SEMESTER_OPTIONS = Array.from({ length: 10 }, (_, index) => ({ value: String(index + 1), label: `Semester ${index + 1}` }))
 
-const totalHours = (course) => course.lectureHours + course.tutorialHours + course.labHours
+// Credit hours are the sum of the weekly lecture, tutorial and lab hours.
+const creditHours = (course) => course.lectureHours + course.tutorialHours + course.labHours
 const semestersText = (course) => course.recommendedSemesters.map((entry) => `${entry.major} ${entry.semester}`).join(' · ')
 
 const SORTERS = {
   code: (a, b) => a.code.localeCompare(b.code),
   name: (a, b) => a.name.localeCompare(b.name),
-  hours: (a, b) => totalHours(a) - totalHours(b),
+  hours: (a, b) => creditHours(a) - creditHours(b),
 }
 
 // Read-only details of one course, with Edit and Delete.
-function CourseDetails({ course, onClose, onDelete }) {
+function CourseDetails({ course, seasons, onClose, onDelete }) {
   const navigate = useNavigate()
   return (
     <Modal
@@ -167,14 +59,20 @@ function CourseDetails({ course, onClose, onDelete }) {
           {course.code}
         </Detail>
         <Detail label="Course type">{TYPE_LABELS[course.type] ?? course.type}</Detail>
-        <Detail label="Weekly hours" mono>
+        <Detail label="Credit hours" mono>
+          {creditHours(course)}
+        </Detail>
+        <Detail label="Weekly hours" mono className="sm:col-span-2">
           {course.lectureHours} lecture · {course.tutorialHours} tutorial · {course.labHours} lab
         </Detail>
-        <Detail label="Majors and recommended semester" className="sm:col-span-3">
+        <Detail label="Offering season">
+          {seasons.length ? seasons.map((season) => season.label).join(', ') : <span className="text-ink-muted">Not offered in any term yet</span>}
+        </Detail>
+        <Detail label="Faculty, majors and recommended semester" className="sm:col-span-3">
           <ul className="flex flex-col gap-1">
             {course.recommendedSemesters.map((entry) => (
               <li key={entry.majorId}>
-                {entry.majorName} <span className="text-ink-muted">({entry.major})</span>: semester <span className="font-mono">{entry.semester}</span>
+                {entry.majorName} <span className="text-ink-muted">({[entry.major, entry.faculty].filter(Boolean).join(', ')})</span>: semester <span className="font-mono">{entry.semester}</span>
               </li>
             ))}
           </ul>
@@ -211,12 +109,16 @@ export default function CataloguePage() {
   const [deleting, setDeleting] = useState(null)
 
   const { data, isPending, error, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: getCatalogueCourses })
-  const majors = useQuery({ queryKey: ['mock', 'majors'], queryFn: getMajors })
+  const majors = useQuery({ queryKey: ['majors'], queryFn: getMajors })
+  // A course's season comes from the terms it is offered in.
+  const { seasonsOf } = useOfferingSeasons()
 
   const remove = useMutation({
     mutationFn: (course) => deleteCourse(course.id),
     onSuccess: (_, course) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      // Offerings show the course's code and name.
+      queryClient.invalidateQueries({ queryKey: ['offerings'] })
       setDeleting(null)
       setViewing(null)
       toast.success('Course deleted', { description: `${course.code} ${course.name}` })
@@ -237,7 +139,7 @@ export default function CataloguePage() {
     )
 
   const search = params.get('q') ?? ''
-  const values = { type: params.get('type') ?? '', major: params.get('major') ?? '', semester: params.get('semester') ?? '' }
+  const values = { type: params.get('type') ?? '', major: params.get('major') ?? '', semester: params.get('semester') ?? '', season: params.get('season') ?? '' }
   const all = data?.courses ?? []
   const needle = search.trim().toLowerCase()
   const matching = all
@@ -245,16 +147,18 @@ export default function CataloguePage() {
     .filter((course) => !values.type || course.type === values.type)
     .filter((course) => !values.major || course.majors.some((major) => major.id === values.major))
     .filter((course) => !values.semester || course.recommendedSemesters.some((entry) => String(entry.semester) === values.semester && (!values.major || entry.majorId === values.major)))
+    .filter((course) => !values.season || seasonsOf(course.id).some((season) => season.value === values.season))
     .sort((a, b) => SORTERS[sort.key](a, b) * (sort.direction === 'asc' ? 1 : -1))
   const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
   const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  const filtered = Boolean(needle || values.type || values.major || values.semester)
+  const filtered = Boolean(needle || values.type || values.major || values.semester || values.season)
 
   const filters = [
     { key: 'type', label: 'Type', options: COURSE_TYPES },
     { key: 'major', label: 'Major', options: (majors.data?.majors ?? []).map((major) => ({ value: major.id, label: major.code })) },
     { key: 'semester', label: 'Recommended semester', options: SEMESTER_OPTIONS },
+    { key: 'season', label: 'Offering season', options: TERM_SEASONS },
   ]
 
   const clearFilters = () => setParams({}, { replace: true })
@@ -269,11 +173,15 @@ export default function CataloguePage() {
     { key: 'name', header: 'Name', sortable: true, render: (course) => <span className="text-ink-strong">{course.name}</span> },
     {
       key: 'hours',
-      header: 'Hours (lec / tut / lab)',
+      header: 'Credit hours',
       sortable: true,
       mono: true,
-      width: '170px',
-      render: (course) => `${course.lectureHours} / ${course.tutorialHours} / ${course.labHours}`,
+      width: '130px',
+      render: (course) => (
+        <span title="Lecture / tutorial / lab hours">
+          {creditHours(course)} <span className="text-ink-muted">({course.lectureHours} / {course.tutorialHours} / {course.labHours})</span>
+        </span>
+      ),
     },
     {
       key: 'type',
@@ -286,6 +194,14 @@ export default function CataloguePage() {
       ),
     },
     { key: 'semesters', header: 'Major and semester', mono: true, render: semestersText },
+    {
+      key: 'season',
+      header: 'Offering season',
+      render: (course) => {
+        const seasons = seasonsOf(course.id)
+        return seasons.length ? seasons.map((season) => season.label).join(', ') : <span className="text-ink-muted">Not offered</span>
+      },
+    },
     {
       key: 'prerequisites',
       header: 'Prerequisites',
@@ -377,7 +293,7 @@ export default function CataloguePage() {
         }
       />
 
-      {viewing && !deleting ? <CourseDetails course={viewing} onClose={() => setViewing(null)} onDelete={() => openDelete(viewing)} /> : null}
+      {viewing && !deleting ? <CourseDetails course={viewing} seasons={seasonsOf(viewing.id)} onClose={() => setViewing(null)} onDelete={() => openDelete(viewing)} /> : null}
 
       <ConfirmDialog
         open={Boolean(deleting)}

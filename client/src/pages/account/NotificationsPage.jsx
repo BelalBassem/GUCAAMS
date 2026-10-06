@@ -10,72 +10,10 @@ import Skeleton from '../../components/ui/Skeleton.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { getNotifications, markAllNotificationsRead, markNotificationRead } from '../../services/notificationService.js'
 import { cn } from '../../utils/cn.js'
 import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
 import { landingPathFor } from '../../utils/roles.js'
-
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// There is no notifications endpoint yet (backend: Karam) and no
-// notificationService.js (frontend: Omar). Once they exist, delete this block
-// and import getNotifications, markNotificationRead and markAllNotificationsRead
-// from '../../services/notificationService.js'. Nothing else in this file changes.
-//
-// Proposed contract (not agreed yet):
-//   GET   /notifications                -> { items: [{ id, title, message, createdAt, read }], unreadCount }
-//   PATCH /notifications/:id/read       -> 204
-//   PATCH /notifications/read-all       -> 204
-//
-// The list is kept in sessionStorage under the same key as the bell's mock, so
-// the bell and this page agree while both are mocked.
-// ---------------------------------------------------------------------------
-const MOCK_KEY = 'mock.notifications'
-const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString()
-
-const MOCK_SEED = [
-  { id: 'n1', title: 'Schedule ready for review', message: 'Your advisor prepared your schedule. Review it before the advising deadline.', createdAt: minutesAgo(12), read: false },
-  { id: 'n2', title: 'Advisor assigned', message: 'Dr. Mona Khalil is now your advisor.', createdAt: minutesAgo(190), read: false },
-  { id: 'n3', title: 'Preferences saved', message: 'Your scheduling preferences were submitted.', createdAt: minutesAgo(26 * 60), read: false },
-  { id: 'n4', title: 'Password changed', message: 'Your password was reset. You were signed out on other devices.', createdAt: minutesAgo(3 * 24 * 60), read: true },
-  { id: 'n5', title: 'Welcome to GUC Schedules', message: 'Your account is active.', createdAt: minutesAgo(9 * 24 * 60), read: true },
-  { id: 'n6', title: 'Term dates published', message: 'The Winter 2026 registration and advising dates are now available.', createdAt: minutesAgo(12 * 24 * 60), read: true },
-]
-
-function loadMock() {
-  try {
-    const stored = sessionStorage.getItem(MOCK_KEY)
-    if (stored) return JSON.parse(stored)
-  } catch {
-    // Storage unavailable: fall back to the seed.
-  }
-  return MOCK_SEED
-}
-
-function saveMock(list) {
-  try {
-    sessionStorage.setItem(MOCK_KEY, JSON.stringify(list))
-  } catch {
-    // Storage unavailable: the change lasts until the next read.
-  }
-}
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 350))
-
-function getNotifications() {
-  const items = loadMock()
-  return wait({ items, unreadCount: items.filter((n) => !n.read).length })
-}
-
-function markNotificationRead(id) {
-  saveMock(loadMock().map((n) => (n.id === id ? { ...n, read: true } : n)))
-  return wait(null)
-}
-
-function markAllNotificationsRead() {
-  saveMock(loadMock().map((n) => ({ ...n, read: true })))
-  return wait(null)
-}
-// --------------------------- end of temporary mock ---------------------------
 
 const QUERY_KEY = ['notifications']
 const VIEWS = { ALL: 'all', UNREAD: 'unread' }

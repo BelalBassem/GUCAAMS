@@ -9,164 +9,19 @@ import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Checkbox from '../../components/ui/Checkbox.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
+import Detail from '../../components/ui/Detail.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Input from '../../components/ui/Input.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
+import { useOfferingSeasons } from '../../hooks/useOfferingSeasons.js'
 import { useToast } from '../../hooks/useToast.js'
+import { createCourse, deleteCourse, getCatalogueCourses, getMajors, updateCourse } from '../../services/courseService.js'
 import { cn } from '../../utils/cn.js'
 import { COURSE_TYPES } from '../../utils/statuses.js'
 
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// The backend has GET /courses, GET /majors, POST /courses, PATCH /courses/:id
-// and DELETE /courses/:id (Belal). getCatalogueCourses and getMajors exist in
-// courseService.js (without prerequisites); createCourse, updateCourse and
-// deleteCourse do not (frontend: Omar). Once they exist, delete this block,
-// import them from '../../services/courseService.js', and change QUERY_KEY to
-// ['courses']. Nothing else changes.
-//
-// createCourse(values) / updateCourse(id, values), values in the page's shape:
-//   { code, name, lectureHours, tutorialHours, labHours, type, recommendedSemesters: [{ majorId, semester }], prerequisiteIds }
-// The service sends the server's shape:
-//   { code, name, lectureHours, tutorialHours, labHours, courseType, majors: [majorId],
-//     recommendedSemesters: [{ major: majorId, semester }], prerequisites: [courseId] }
-// Errors: 400 with the reason (for example "A course cannot be its own prerequisite");
-//         409 "A course with this code already exists".
-// The offering season is not a catalogue field: the team removed it on 5 Oct 2026,
-// and an offering takes its season from its term.
-//
-// Shares the 'mock.catalogue' sessionStorage key with the catalogue list and the import.
-// ---------------------------------------------------------------------------
-const MOCK_KEY = 'mock.catalogue'
-const MOCK_MAJORS = [
-  { id: 'major-csen', name: 'Computer Science and Engineering', code: 'CSEN' },
-  { id: 'major-dmet', name: 'Digital Media Engineering and Technology', code: 'DMET' },
-]
-// The same seed as the catalogue list's mock.
-const MOCK_ROWS = [
-  ['CSEN102', 'Introduction to Computer Science', 2, 2, 2, 'CORE', { CSEN: 1, DMET: 1 }, []],
-  ['MATH103', 'Maths', 4, 4, 0, 'CORE', { CSEN: 1, DMET: 1 }, []],
-  ['CSEN202', 'Introduction to Computer Programming', 2, 2, 2, 'CORE', { CSEN: 2, DMET: 2 }, ['CSEN102']],
-  ['MATH203', 'Mathematics I', 4, 4, 0, 'CORE', { CSEN: 2, DMET: 2 }, ['MATH103']],
-  ['CSEN301', 'Data Structures and Algorithms', 2, 2, 2, 'CORE', { CSEN: 3, DMET: 3 }, ['CSEN102', 'CSEN202']],
-  ['CSEN401', 'Computer Programming Lab', 2, 0, 2, 'CORE', { CSEN: 4, DMET: 4 }, ['CSEN202', 'CSEN301']],
-  ['CSEN501', 'Data Base I', 2, 2, 2, 'CORE', { CSEN: 5, DMET: 5 }, []],
-  ['CSEN502', 'Theory of Computation', 4, 2, 0, 'CORE', { CSEN: 5 }, ['CSEN202']],
-  ['DMET502', 'Computer Graphics', 2, 2, 2, 'CORE', { CSEN: 7, DMET: 5 }, ['CSEN202', 'CSEN301']],
-  ['CSEN603', 'Software Engineering', 2, 0, 2, 'CORE', { CSEN: 6 }, []],
-  ['CSEN604', 'Data Bases II', 2, 0, 2, 'CORE', { CSEN: 6 }, ['CSEN501']],
-  ['DMET601', 'Web Technologies and Usability', 2, 0, 2, 'CORE', { DMET: 6 }, ['CSEN202']],
-  ['CSEN710', 'Machine Learning', 2, 2, 0, 'ELECTIVE', { CSEN: 8, DMET: 8 }, ['CSEN301']],
-  ['HUMA601', 'Research Paper Writing', 2, 0, 0, 'HUMA', { CSEN: 6, DMET: 6 }, []],
-]
-
-function seedCatalogue() {
-  const courses = MOCK_ROWS.map(([code, name, lectureHours, tutorialHours, labHours, type, semesters]) => {
-    const majors = MOCK_MAJORS.filter((major) => semesters[major.code])
-    return {
-      id: `course-${code}`,
-      code,
-      name,
-      lectureHours,
-      tutorialHours,
-      labHours,
-      type,
-      majors,
-      recommendedSemesters: majors.map((major) => ({ majorId: major.id, major: major.code, majorName: major.name, semester: semesters[major.code] })),
-      prerequisiteIds: [],
-    }
-  })
-  MOCK_ROWS.forEach(([, , , , , , , prerequisites], index) => {
-    courses[index].prerequisiteIds = prerequisites.map((code) => `course-${code}`)
-  })
-  return courses
-}
-
-function loadMock() {
-  try {
-    const stored = sessionStorage.getItem(MOCK_KEY)
-    if (stored) return JSON.parse(stored)
-  } catch {
-    // Storage unavailable: fall back to the seed.
-  }
-  return seedCatalogue()
-}
-
-function saveMock(list) {
-  try {
-    sessionStorage.setItem(MOCK_KEY, JSON.stringify(list))
-  } catch {
-    // Storage unavailable: the change lasts until the next read.
-  }
-}
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 350))
-const refuse = (message, status) =>
-  new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(message), { status, fieldErrors: {} })), 350))
-
-function withPrerequisites(course, list) {
-  const { prerequisiteIds, ...rest } = course
-  return { ...rest, prerequisites: prerequisiteIds.map((id) => list.find((c) => c.id === id)).filter(Boolean).map(({ id, code, name }) => ({ id, code, name })) }
-}
-
-function getCatalogueCourses() {
-  const list = loadMock()
-  return wait({ courses: list.map((course) => withPrerequisites(course, list)).sort((a, b) => a.code.localeCompare(b.code)) })
-}
-
-function getMajors() {
-  return wait({ majors: MOCK_MAJORS })
-}
-
-function toStored(id, values) {
-  const recommendedSemesters = values.recommendedSemesters.map(({ majorId, semester }) => {
-    const major = MOCK_MAJORS.find((m) => m.id === majorId)
-    return { majorId, major: major.code, majorName: major.name, semester }
-  })
-  return {
-    id,
-    code: values.code,
-    name: values.name,
-    lectureHours: values.lectureHours,
-    tutorialHours: values.tutorialHours,
-    labHours: values.labHours,
-    type: values.type,
-    majors: MOCK_MAJORS.filter((major) => recommendedSemesters.some((entry) => entry.majorId === major.id)),
-    recommendedSemesters,
-    prerequisiteIds: values.prerequisiteIds,
-  }
-}
-
-function createCourse(values) {
-  const list = loadMock()
-  if (list.some((course) => course.code === values.code)) return refuse('A course with this code already exists', 409)
-  const course = toStored(`course-${values.code}-${Date.now()}`, values)
-  saveMock([...list, course])
-  return wait({ course: withPrerequisites(course, [...list, course]) })
-}
-
-function updateCourse(id, values) {
-  const list = loadMock()
-  if (list.some((course) => course.id !== id && course.code === values.code)) return refuse('A course with this code already exists', 409)
-  if (values.prerequisiteIds.includes(id)) return refuse('A course cannot be its own prerequisite', 400)
-  const next = list.map((course) => (course.id === id ? toStored(id, values) : course))
-  saveMock(next)
-  return wait({ course: withPrerequisites(next.find((course) => course.id === id), next) })
-}
-
-function deleteCourse(id) {
-  const list = loadMock()
-  const dependents = list.filter((course) => course.prerequisiteIds.includes(id))
-  if (dependents.length) {
-    return refuse(`It is a prerequisite of ${dependents.map((course) => course.code).join(', ')}. Remove it from those courses first.`, 409)
-  }
-  saveMock(list.filter((course) => course.id !== id))
-  return wait(null)
-}
-// --------------------------- end of temporary mock ---------------------------
-
-const QUERY_KEY = ['mock', 'catalogue']
+// Shared with the catalogue list and the offering form.
+const QUERY_KEY = ['courses']
 const FORM_ID = 'course-form'
 const BACK = { label: 'Course Catalogue', to: '/catalogue' }
 const HOURS = [
@@ -176,7 +31,11 @@ const HOURS = [
 ]
 const MAX_HOURS = 10
 const MAX_SEMESTER = 10
-const CODE_PATTERN = /^[A-Z]{2,6} ?\d{3}[A-Z]?$/
+// Letters then 3 or 4 digits: CSEN501, AS102, CHEMP102, HUMA1001.
+const CODE_PATTERN = /^[A-Z]{2,6}\d{3,4}[A-Z]?$/
+
+// Codes are stored without spaces, so "csen 501" and "CSEN501" are one course.
+const normalCode = (code) => code.replace(/\s+/g, '').toUpperCase()
 
 const EMPTY_FORM = { code: '', name: '', lectureHours: '', tutorialHours: '', labHours: '', type: '', semesters: {}, prerequisiteIds: [] }
 
@@ -199,9 +58,9 @@ const isWhole = (value) => /^\d+$/.test(value)
 // Inline checks before anything is sent. Returns { field: 'message' }.
 function validate(form) {
   const errors = {}
-  const code = form.code.trim().toUpperCase()
+  const code = normalCode(form.code)
   if (!code) errors.code = 'Enter the course code.'
-  else if (!CODE_PATTERN.test(code)) errors.code = 'Use the letters of the code, then 3 digits, for example CSEN501.'
+  else if (!CODE_PATTERN.test(code)) errors.code = 'Use 2 to 6 letters, then 3 or 4 digits, for example CSEN501 or HUMA1001.'
   if (!form.name.trim()) errors.name = 'Enter the course name.'
   for (const { key } of HOURS) {
     if (form[key] === '') errors[key] = 'Enter a whole number, 0 if there are none.'
@@ -241,11 +100,17 @@ function CourseForm({ course, majors, catalogue }) {
   const [touched, setTouched] = useState({})
   const [prerequisiteSearch, setPrerequisiteSearch] = useState('')
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const { seasonsOf } = useOfferingSeasons()
+  const seasons = course ? seasonsOf(course.id) : []
+  // Credit hours are the sum of the three weekly hours.
+  const creditHours = HOURS.reduce((sum, { key }) => sum + (isWhole(form[key]) ? Number(form[key]) : 0), 0)
 
   const save = useMutation({
     mutationFn: (values) => (editing ? updateCourse(course.id, values) : createCourse(values)),
     onSuccess: ({ course: saved }) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      // Offerings show the course's code and name.
+      queryClient.invalidateQueries({ queryKey: ['offerings'] })
       toast.success(editing ? 'Course saved' : 'Course added', { description: `${saved.code} ${saved.name}` })
       navigate('/catalogue')
     },
@@ -254,6 +119,8 @@ function CourseForm({ course, majors, catalogue }) {
     mutationFn: () => deleteCourse(course.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEY })
+      // Offerings show the course's code and name.
+      queryClient.invalidateQueries({ queryKey: ['offerings'] })
       toast.success('Course deleted', { description: `${course.code} ${course.name}` })
       navigate('/catalogue')
     },
@@ -294,7 +161,7 @@ function CourseForm({ course, majors, catalogue }) {
     })
     if (Object.keys(errors).length > 0) return
     save.mutate({
-      code: form.code.trim().toUpperCase(),
+      code: normalCode(form.code),
       name: form.name.trim(),
       lectureHours: Number(form.lectureHours),
       tutorialHours: Number(form.tutorialHours),
@@ -353,10 +220,10 @@ function CourseForm({ course, majors, catalogue }) {
 
       <form id={FORM_ID} noValidate onSubmit={submit} className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Card>
-          <Card.Header title="Course details" description="Code, name, type and weekly hours." />
+          <Card.Header title="Course details" description="Code, name, type, hours and season." />
           <Card.Body className="flex flex-col gap-4">
             <div className="grid gap-4 sm:grid-cols-[180px_minmax(0,1fr)]">
-              <Field label="Code" required error={shown('code') ?? (duplicateCode ? `${save.error.message}. Use a different code, or edit the existing course.` : undefined)}>
+              <Field label="Code" required error={shown('code') ?? (duplicateCode ? save.error.message : undefined)}>
                 {(props) => <Input {...props} mono placeholder="CSEN501" value={form.code} onChange={change('code')} onBlur={blur('code')} />}
               </Field>
               <Field label="Name" required error={shown('name')}>
@@ -373,13 +240,23 @@ function CourseForm({ course, majors, catalogue }) {
                 </Field>
               ))}
             </div>
-            <p className="text-small text-ink-muted">Weekly contact hours. A course needs at least one lecture, tutorial or lab hour.</p>
+            <dl className="grid gap-4 rounded-md border border-line bg-surface-sunken px-3.5 py-3 sm:grid-cols-2">
+              <Detail label="Credit hours" mono>
+                {creditHours}
+              </Detail>
+              <Detail label="Offering season">
+                {seasons.length ? seasons.map((season) => season.label).join(', ') : <span className="text-ink-muted">Not offered in any term yet</span>}
+              </Detail>
+            </dl>
+            <p className="text-small text-ink-muted">
+              Credit hours are the lecture, tutorial and lab hours added together; a course needs at least one. The offering season comes from the terms the course is offered in, on the Course Offerings page.
+            </p>
           </Card.Body>
         </Card>
 
         <div className="flex flex-col gap-5">
           <Card>
-            <Card.Header title="Majors and recommended semester" description="Tick each major that takes the course, then its semester." />
+            <Card.Header title="Faculty, majors and recommended semester" description="Tick each major that takes the course, then its semester." />
             <Card.Body className="flex flex-col gap-3">
               {majors.map((major) => {
                 const checked = major.id in form.semesters
@@ -387,7 +264,7 @@ function CourseForm({ course, majors, catalogue }) {
                 return (
                   <div key={major.id} className={cn('flex flex-wrap items-start justify-between gap-3 rounded-md border px-3.5 py-3', checked ? 'border-line-control' : 'border-line')}>
                     <Checkbox checked={checked} onChange={(event) => toggleMajor(major.id, event.target.checked)}>
-                      {major.name} <span className="text-ink-muted">({major.code})</span>
+                      {major.name} <span className="text-ink-muted">({[major.code, major.faculty].filter(Boolean).join(', ')})</span>
                     </Checkbox>
                     {checked ? (
                       <Field label="Recommended semester" required error={shown(field)} className="w-44">
@@ -450,7 +327,7 @@ function CourseForm({ course, majors, catalogue }) {
 export default function CourseFormPage() {
   const { courseId } = useParams()
   const catalogue = useQuery({ queryKey: QUERY_KEY, queryFn: getCatalogueCourses })
-  const majors = useQuery({ queryKey: ['mock', 'majors'], queryFn: getMajors })
+  const majors = useQuery({ queryKey: ['majors'], queryFn: getMajors })
   const title = courseId ? 'Edit course' : 'Add course'
 
   if (catalogue.isPending || majors.isPending) return <LoadingForm title={title} />

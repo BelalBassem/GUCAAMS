@@ -1,136 +1,104 @@
-import { MOCK_GROUP_CAPACITY, MOCK_NORMAL_STUDENTS } from '../mocks/groupAssignments.js'
-import { MOCK_OFFERINGS, MOCK_TERMS } from '../mocks/offerings.js'
-import { MOCK_TEMPLATES } from '../mocks/templates.js'
-import { PUBLICATION_STATUS, TEMPLATE_STATUS } from '../utils/statuses.js'
+import { majorCode } from '../utils/formatters.js'
+import { STUDENT_TYPES } from '../utils/roles.js'
+import { ACCOUNT_STATUS } from '../utils/statuses.js'
 import { DAYS } from '../utils/timetable.js'
-import apiClient, { USE_MOCKS, mockError, mockResponse } from './apiClient.js'
+import apiClient, { ApiError } from './apiClient.js'
+import { getTemplates } from './templateService.js'
 
-// Not integrated yet (req 30). The server can assign a student to a group
-// (POST /schedule-assignments) and report who is in which group
-// (GET /schedule-assignments?termId=), but nothing lists the students
-// themselves; that is Karam's student directory (BACKEND_QUESTIONS.txt 3.1).
-// Until then this page runs on its own fixtures: terms, templates and students.
-// Contract status for every function in this file: proposed.
+// Contract status for every function in this file: agreed with Mazen (read
+// from server/controllers/standardScheduleAssignmentController.js) and Karam
+// (the student list, server/controllers/userController.js). Every function
+// calls the server. All endpoints here are open to coordinators.
+//
+//   group (the study group of one schedule template):
+//     { templateId, major (code), semester, group ('T7'), status ('DRAFT' | 'PUBLISHED'),
+//       assigned,           students whose schedule comes from its template
+//       capacity,           seats in all: assigned plus what its fullest lecture,
+//                           tutorial or lab group has left; null until the
+//                           template is published, when no seats can be counted
+//       daysOff: ['TUE'] }  days with no session
+//   student:
+//     { id (User id), fullName, email, studentId, major (code), semester,
+//       group }             'T7', or null when not assigned in this term
 
-export async function getTerms() {
-  if (USE_MOCKS) return mockResponse({ terms: MOCK_TERMS })
-  const { data } = await apiClient.get('/schedule-templates/options')
-  return { terms: data.terms.map((term) => ({ id: term._id, name: term.name, active: false })) }
+// GET /users/students
+// Every student, both types and active or not. Assigning needs an active
+// normal student, so only those are returned.
+// Server:   [{ id, fullName, email, studentId, studentType ('NORMAL' | 'ADVISING'), major (name),
+//             majorId, currentSemester, accountStatus ('ACTIVE' | 'INACTIVE'), ... }]
+async function getNormalStudents() {
+  const { data } = await apiClient.get('/users/students')
+  return data.filter((student) => student.studentType === STUDENT_TYPES.NORMAL && student.accountStatus === ACCOUNT_STATUS.ACTIVE)
 }
 
-// Mock mode keeps templates in memory, so changes survive moving between pages
-// (not a browser refresh).
-const mockStore = structuredClone(MOCK_TEMPLATES)
-
-// The template fixtures are built on offering fixtures in the earlier
-// one-slot-per-row shape. The offerings pages no longer use them.
-const mockOfferingStore = structuredClone(MOCK_OFFERINGS)
-
-// ---- Mock-only helpers, standing in for the server.
-
-// Published offerings a major and semester may take in a term.
-const mockEligibleOfferings = (template) =>
-  mockOfferingStore.filter(
-    (offering) =>
-      offering.termId === template.termId &&
-      offering.status === PUBLICATION_STATUS.PUBLISHED &&
-      offering.eligibleGroups.some((group) => group.major === template.major && group.semester === template.semester),
-  )
-
-const mockSession = (offering, slot) => ({
-  id: slot.id,
-  day: slot.day,
-  slot: slot.slot,
-  code: offering.course.code,
-  name: offering.course.name,
-  type: slot.type,
-  group: slot.group,
-  room: slot.room,
-  remaining: slot.capacity - slot.assigned,
-})
-
-// The template as the API returns it: its placed sessions, and how many
-// sessions it needs (one per lecture, tutorial and lab of every eligible course).
-function mockView(template) {
-  const offerings = mockEligibleOfferings(template)
-  const sessions = offerings.flatMap((offering) => offering.slots.filter((slot) => template.slotIds.includes(slot.id)).map((slot) => mockSession(offering, slot)))
-  const requiredCount = offerings.reduce((total, offering) => total + new Set(offering.slots.map((slot) => slot.type)).size, 0)
-  const { slotIds: _slotIds, missing: _missing, ...rest } = template
-  return { ...rest, sessions, requiredCount }
+// GET /schedule-assignments?termId=
+// Who is in which group in a term.
+// Server:   { templates: [...], assignments: [{ scheduleId, studentId (User id), templateId, studyGroupNumber, status }] }
+// Returns:  the study group number by student id
+async function getGroupNumbers(termId) {
+  const { data } = await apiClient.get('/schedule-assignments', { params: { termId } })
+  return new Map(data.assignments.map((assignment) => [String(assignment.studentId), assignment.studyGroupNumber]))
 }
 
-
-
-// The usual slots of a study group: the first lecture, and the tutorial and
-// lab that carry the group's number.
-function mockGroupSlotIds(template) {
-  const number = template.group.slice(1)
-  return mockEligibleOfferings(template).flatMap((offering) =>
-    offering.slots.filter((slot) => slot.group === 'L1' || slot.group === `T${number}` || slot.group === `P${number}`).map((slot) => slot.id),
-  )
-}
-
-// Fixture templates start with their group's slots; `missing` leaves some out.
-for (const template of mockStore) {
-  if (!template.slotIds) template.slotIds = mockGroupSlotIds(template).slice(0, template.missing ? -template.missing : undefined)
-}
-
-// ---- Group assignments (req 30)
-
-const mockStudents = structuredClone(MOCK_NORMAL_STUDENTS)
-
-const mockGroupView = (template) => ({
+const toGroup = (template) => ({
   templateId: template.id,
   major: template.major,
   semester: template.semester,
   group: template.group,
   status: template.status,
-  capacity: MOCK_GROUP_CAPACITY,
   assigned: template.assignedStudents,
-  daysOff: DAYS.map((day) => day.key).filter((day) => !mockView(template).sessions.some((session) => session.day === day)),
+  capacity: template.remainingSeats === null ? null : template.assignedStudents + template.remainingSeats,
+  daysOff: DAYS.map((day) => day.key).filter((day) => !template.sessions.some((session) => session.day === day)),
 })
 
-// GET /group-assignments?termId=
-// Normal students and the standard schedule groups of a term.
-// Response: {
-//   groups: [{ templateId, major, semester, group, status ('DRAFT' | 'PUBLISHED'), capacity, assigned, daysOff: ['TUE'] }],
-//   students: [{ id, fullName, email, studentId, major, semester, group }],   group is null when not assigned
-// }
+// The normal students and the standard schedule groups of a term (req 30).
+// Reads the term's templates (templateService.getTemplates), GET /users/students
+// and GET /schedule-assignments?termId=.
+// Returns:  { groups: [group], students: [student] }
 export async function getGroupAssignments(termId) {
-  if (USE_MOCKS) {
-    return mockResponse({ groups: mockStore.filter((template) => template.termId === termId).map(mockGroupView), students: mockStudents })
+  const [{ templates }, students, groupNumbers] = await Promise.all([getTemplates(termId), getNormalStudents(), getGroupNumbers(termId)])
+  return {
+    groups: templates.map(toGroup),
+    students: students.map((student) => {
+      const number = groupNumbers.get(String(student.id))
+      return {
+        id: student.id,
+        fullName: student.fullName,
+        email: student.email,
+        studentId: student.studentId,
+        major: majorCode(student.major),
+        semester: student.currentSemester,
+        group: number ? `T${number}` : null,
+      }
+    }),
   }
-  const { data } = await apiClient.get('/group-assignments', { params: { termId } })
-  return data
 }
 
-// POST /group-assignments
-// Assigns or reassigns normal students to a standard schedule group. Their
-// processed schedule then comes from that group's published template.
-// Request:  { templateId, studentIds }
-// Response: same as getGroupAssignments
-// Errors:   409 the group's template is not published, the group has too few
-//           seats left, or a student's major or semester doesn't match. The
-//           message says which.
-export async function assignStudentsToGroup({ templateId, studentIds }) {
-  if (USE_MOCKS) {
-    const template = mockStore.find((item) => item.id === templateId)
-    const students = mockStudents.filter((student) => studentIds.includes(student.id))
-    const joining = students.filter((student) => student.group !== template.group)
-    if (template.status !== TEMPLATE_STATUS.PUBLISHED) return mockError(`The template of group ${template.group} is not published yet, so students can't be assigned to it.`, 409)
-    if (students.some((student) => student.major !== template.major || student.semester !== template.semester)) {
-      return mockError(`Group ${template.group} is for ${template.major} semester ${template.semester} students only.`, 409)
+// POST /schedule-assignments   { studentId (User id), templateId }
+// Assigns or reassigns normal students to a standard schedule group (req 30).
+// Each student's processed schedule then comes from that group's published
+// template. The server takes one student at a time, so one request is sent
+// per student, in order.
+// Takes:    { termId, templateId, students: [{ id, fullName }] }
+// Server:   201 { schedule, unchanged: false } for a first assignment, 200 for a move
+// Returns:  the term's groups and students (as getGroupAssignments)
+// Errors:   409 the template is not published or not complete, a group it holds
+//           has no seat left, or the student's major or semester doesn't match;
+//           404 the student doesn't exist. When some students are refused the
+//           others stay assigned, and the message names each one refused and why.
+export async function assignStudentsToGroup({ termId, templateId, students }) {
+  const refused = []
+  for (const student of students) {
+    try {
+      await apiClient.post('/schedule-assignments', { studentId: student.id, templateId })
+    } catch (error) {
+      refused.push({ student, error })
     }
-    const left = MOCK_GROUP_CAPACITY - template.assignedStudents
-    if (joining.length > left) return mockError(`Group ${template.group} has only ${left} seats left.`, 409)
-    for (const student of joining) {
-      const previous = mockStore.find((item) => item.termId === template.termId && item.major === student.major && item.semester === student.semester && item.group === student.group)
-      if (previous) previous.assignedStudents -= 1
-      student.group = template.group
-    }
-    template.assignedStudents += joining.length
-    return mockResponse({ groups: mockStore.filter((item) => item.termId === template.termId).map(mockGroupView), students: mockStudents })
   }
-  const { data } = await apiClient.post('/group-assignments', { templateId, studentIds })
-  return data
+  if (refused.length) {
+    const reasons = refused.map(({ student, error }) => `${student.fullName}: ${error.message}`).join('; ')
+    const message = students.length === 1 ? refused[0].error.message : `${students.length - refused.length} of ${students.length} were assigned. Not assigned: ${reasons}.`
+    throw new ApiError({ message, status: refused[0].error.status, cause: refused[0].error })
+  }
+  return getGroupAssignments(termId)
 }

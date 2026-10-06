@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -7,20 +8,24 @@ import Detail from '../../components/ui/Detail.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
+import { getAcademicHistory } from '../../services/academicHistoryService.js'
+import { majorCode, plural } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 import { SEASONS } from '../../utils/statuses.js'
 
 const BASE_COLUMNS = [
   { key: 'code', header: 'Course code', mono: true },
   { key: 'name', header: 'Course name' },
-  { key: 'creditHours', header: 'Credit hours', align: 'right', mono: true, render: (course) => course.creditHours ?? '—' },
 ]
+const TERM_COLUMN = { key: 'term', header: 'Term', render: (course) => course.term ?? '—' }
 const COLUMNS = {
-  completed: [...BASE_COLUMNS, { key: 'grade', header: 'Grade', mono: true, render: (course) => course.grade ?? '—' }],
-  current: BASE_COLUMNS,
+  completed: [...BASE_COLUMNS, TERM_COLUMN, { key: 'grade', header: 'Grade', mono: true, render: (course) => course.grade ?? '—' }],
+  current: [...BASE_COLUMNS, TERM_COLUMN],
   remaining: [
     ...BASE_COLUMNS,
-    { key: 'prerequisites', header: 'Prerequisites', render: (course) => Array.isArray(course.prerequisites) ? (course.prerequisites.length ? <span className="font-mono">{course.prerequisites.join(', ')}</span> : 'None') : '—' },
+    { key: 'creditHours', header: 'Credit hours', align: 'right', mono: true, render: (course) => course.creditHours ?? '—' },
+    // The codes are missing when the server sent course ids only; the number of prerequisites is still known.
+    { key: 'prerequisites', header: 'Prerequisites', render: (course) => Array.isArray(course.prerequisites) ? (course.prerequisites.length ? <span className="font-mono">{course.prerequisites.join(', ')}</span> : 'None') : course.prerequisiteCount ? plural(course.prerequisiteCount, 'course') : '—' },
     { key: 'offeringSeasons', header: 'Offering season', render: (course) => Array.isArray(course.offeringSeasons) ? (course.offeringSeasons.length ? course.offeringSeasons.map((season) => SEASONS.find((option) => option.value === season)?.label ?? season).join(', ') : 'Not offered') : '—' },
   ],
 }
@@ -30,14 +35,10 @@ const SECTIONS = [
   { key: 'remaining', label: 'Remaining', empty: 'No remaining courses', description: 'No remaining courses were returned in the academic record.' },
 ]
 
-// Req 54, shared between the student's page and the staff detail-hub tab.
-// Provisional presentation data; service integration remains deferred.
-// history: { studentId, advisor: { fullName, email } | null, major, gpa,
-//   completedHours, currentSemester, completed: [], current: [], remaining: [] }.
-// Courses: { id, code, name, creditHours, grade? }; remaining courses include
-// prerequisites: [course codes], offeringSeasons: [season values].
-// null is unconnected; empty arrays mean the lists were loaded successfully.
-export default function AcademicHistoryPage({ student, history = student?.academicHistory ?? null, loading = false, error = null, onRetry }) {
+// Req 54, shared between the student's page and the staff detail-hub tab. The
+// hub passes the student; on /academic-history the student is the signed-in
+// user. The history's shape is in academicHistoryService.js.
+export default function AcademicHistoryPage({ student }) {
   const { user } = useAuth()
   const [active, setActive] = useState('completed')
   const embedded = Boolean(student)
@@ -45,6 +46,11 @@ export default function AcademicHistoryPage({ student, history = student?.academ
   const staff = user?.role === ROLES.ADVISOR || user?.role === ROLES.COORDINATOR
   const subject = student ?? (self ? user : null)
   const permitted = subject?.studentType === STUDENT_TYPES.ADVISING && (self ? subject.id === user.id : staff && embedded)
+  const query = useQuery({ queryKey: ['academic-history', subject?.id], queryFn: () => getAcademicHistory(subject.id), enabled: Boolean(permitted) })
+  const history = query.data ?? null
+  const loading = permitted && query.isPending
+  const error = query.error
+  const onRetry = query.refetch
   // Never render records identified as belonging to a different student.
   const mismatched = history != null && history.studentId !== subject?.id
   const section = SECTIONS.find((item) => item.key === active)
@@ -65,8 +71,8 @@ export default function AcademicHistoryPage({ student, history = student?.academ
             {loading ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5" aria-busy="true" aria-label="Loading academic summary">{Array.from({ length: 5 }, (_, index) => <Skeleton key={index} className="h-10 w-full" />)}</div> : (
               <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <Detail label="Advisor">{ready ? (history.advisor?.fullName ?? 'Not assigned') : '—'}{ready && history.advisor?.email ? <p className="break-words text-caption text-ink-muted">{history.advisor.email}</p> : null}</Detail>
-                <Detail label="Major">{ready ? (history.major ?? '—') : '—'}</Detail>
-                <Detail label="GPA" mono>{ready ? (history.gpa ?? '—') : '—'}</Detail>
+                <Detail label="Major">{subject.major ? majorCode(subject.major) : '—'}</Detail>
+                <Detail label="GPA" mono={ready && history.gpa != null}>{ready ? (history.gpa ?? 'Not available yet') : '—'}</Detail>
                 <Detail label="Completed credit hours" mono>{ready ? (history.completedHours ?? '—') : '—'}</Detail>
                 <Detail label="Current semester" mono>{ready ? (history.currentSemester ?? '—') : '—'}</Detail>
               </dl>
@@ -78,7 +84,7 @@ export default function AcademicHistoryPage({ student, history = student?.academ
           <DataTable
             columns={COLUMNS[active]}
             rows={ready ? history[active] : []}
-            rowKey={(course) => course.id ?? course.code}
+            rowKey={(course) => `${course.code} ${course.term ?? ''}`}
             loading={loading}
             error={error}
             onRetry={onRetry}

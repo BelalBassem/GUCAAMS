@@ -1,10 +1,11 @@
 import { majorCode } from '../utils/formatters.js'
-import { PUBLICATION_STATUS } from '../utils/statuses.js'
+import { PUBLICATION_STATUS, TERM_SEASONS } from '../utils/statuses.js'
 import { WEEK_PATTERNS, dayKey, dayLabel } from '../utils/timetable.js'
 import apiClient, { ApiError } from './apiClient.js'
 
-// Contract status for every function in this file: agreed with Mazen (terms:
-// Belal), read from server/controllers. Every function calls the server; the
+// Contract status for every function in this file: agreed with Mazen, read
+// from server/controllers. The term shape is Belal's, from his handoff of
+// 6 Oct 2026 (see termService.js). Every function calls the server; the
 // functions turn the server's shape into the one the pages use, and back.
 // All offering endpoints are for administrators only.
 
@@ -17,24 +18,25 @@ const emailsByName = (instructors) => Object.fromEntries(instructors.filter((ins
 // Instructors as the server takes them; a known email goes back with its name.
 const toServerInstructors = (names, emails = {}) => names.map((name) => (emails[name] ? { name, email: emails[name] } : { name }))
 
-// A term counts as active from the first day of its earliest window to the
-// last day of its latest one. The server stores the windows, not a flag.
+export const TERM_DATE_FIELDS = ['termStart', 'termEnd', 'teachingStart', 'teachingEnd', 'advisingStart', 'advisingEnd', 'scheduleSwapStart', 'scheduleSwapEnd']
+
+// The active term is the one an administrator switched on (isActive); the
+// server allows one at most, and none is possible.
 export function toTerm(term) {
-  const starts = [term.registrationStart, term.advisingStart, term.scheduleSwapStart].map((date) => new Date(date).getTime())
-  const ends = [term.registrationEnd, term.advisingEnd, term.scheduleSwapEnd].map((date) => new Date(date).getTime())
-  const now = Date.now()
+  // "Summer Round 1 2027": one of TERM_SEASONS, then the year.
+  const [, label = '', year = ''] = /^(.*) (\d{4})$/.exec(term.name) ?? []
   return {
     id: term._id,
     name: term.name,
-    active: now >= Math.min(...starts) && now <= Math.max(...ends),
-    registrationStart: term.registrationStart,
-    registrationEnd: term.registrationEnd,
-    advisingStart: term.advisingStart,
-    advisingEnd: term.advisingEnd,
-    scheduleSwapStart: term.scheduleSwapStart,
-    scheduleSwapEnd: term.scheduleSwapEnd,
+    season: TERM_SEASONS.find((item) => item.label === label)?.value ?? '',
+    year,
+    active: Boolean(term.isActive),
+    ...Object.fromEntries(TERM_DATE_FIELDS.map((field) => [field, term[field] ?? null])),
   }
 }
+
+// Newest term first; by name when the dates are equal or missing.
+export const byNewestTerm = (a, b) => new Date(b.termStart) - new Date(a.termStart) || a.name.localeCompare(b.name)
 
 // The offering as the pages use it, from the server's
 // { ...offering, warnings, teachingIssues }.
@@ -98,14 +100,13 @@ function toOffering({ warnings = [], teachingIssues = [], ...offering }) {
   }
 }
 
-// GET /terms   (Administrator only)
-// Server:   { terms: [{ _id, name ('Winter 2026'), registrationStart, registrationEnd, advisingStart,
-//             advisingEnd, scheduleSwapStart, scheduleSwapEnd, isArchived }] }, archived terms left out
-// Returns:  { terms: [{ id, name, active, ...the six dates }] }, newest first
+// GET /terms   (every signed-in role)
+// Server:   { terms: [{ _id, name ('Winter 2026'), termStart, termEnd, teachingStart, teachingEnd, advisingStart,
+//             advisingEnd, scheduleSwapStart, scheduleSwapEnd, isActive, isArchived }] }, archived terms left out
+// Returns:  { terms: [{ id, name, season ('SUMMER_ROUND_1'), year, active, ...the eight dates }] }, newest first
 export async function getTerms() {
   const { data } = await apiClient.get('/terms')
-  const terms = data.terms.map(toTerm).sort((a, b) => new Date(b.registrationStart) - new Date(a.registrationStart) || a.name.localeCompare(b.name))
-  return { terms }
+  return { terms: data.terms.map(toTerm).sort(byNewestTerm) }
 }
 
 // GET /offerings?termId=   (Administrator only)

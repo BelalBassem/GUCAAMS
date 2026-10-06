@@ -14,7 +14,7 @@ import { SESSION_TYPE_LABELS } from '../../utils/timetable.js'
  *
  * slot: the placed group
  * alternatives: every group of the same course and type, this one included
- * readOnly: the template is published, so it only shows the details
+ * readOnly: the template is published and not being edited, so it only shows the details
  * onSwitch(slot), onRemove(), onClose()
  */
 export default function TemplateSessionDialog({ slot, alternatives, readOnly = false, onSwitch, onRemove, onClose }) {

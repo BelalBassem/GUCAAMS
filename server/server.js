@@ -10,6 +10,7 @@ import courseRoutes from './routes/courseRoutes.js';
 import facultyRoutes from './routes/facultyRoutes.js';
 import majorRoutes from './routes/majorRoutes.js';
 import userRoutes from './routes/userRoutes.js';
+import academicRecordRoutes from './routes/academicRecordRoutes.js';
 import walletRoutes from './routes/walletRoutes.js';
 import courseOfferingRoutes from './routes/courseOfferingRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
@@ -30,13 +31,17 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+//Reference model registration for scheduling
+registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
+
 //Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/terms', authenticate, requireAdmin, termRoutes);
+app.use('/api/terms', authenticate, termRoutes);
 app.use('/api/courses', authenticate, requireAdmin, courseRoutes);
 app.use('/api/faculties', authenticate, requireAdmin, facultyRoutes);
 app.use('/api/majors', authenticate, requireAdmin, majorRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/academic-history', academicRecordRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/offerings', courseOfferingRoutes);
 app.use('/api/notifications', notificationRoutes);

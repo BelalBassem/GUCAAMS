@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
@@ -8,8 +9,9 @@ import Avatar from '../../components/ui/Avatar.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
+import { getStudents } from '../../services/studentService.js'
 import { STUDENT_TYPES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
-import { ACCOUNT_STATUS, ACADEMIC_STANDING, ADVISING_STATUS, NORMAL_STATUS, MAJORS, SEMESTERS, statusOptions } from '../../utils/statuses.js'
+import { ACCOUNT_STATUS, ACADEMIC_STANDING, ADVISING_STATUS, NORMAL_STATUS, SEMESTERS, statusLabel, statusOptions } from '../../utils/statuses.js'
 
 const BREADCRUMBS = [{ label: 'Students' }]
 const PAGE_SIZES = [10, 25, 50]
@@ -19,14 +21,15 @@ const EMPTY_ROWS = []
 const NONE = '__none__'
 const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', currentSemester: 'semester', updatedAt: 'last update' }
 
-// Frontend-first presentation for requirements 6-9; no API or fixture is owned here.
-// Provisional view model: id, fullName, email, studentId, studentType, major,
-// currentSemester, academicStanding, assignedAdvisor: { id, fullName } | null,
-// workflowStatus, blockingStep: string | null, accountStatus, updatedAt (ISO).
-// `students` must be the complete collection for the local filtering/paging below.
-// Omar's service integration will supply data and loading/error/retry state later.
-// null means not connected; [] means a successfully loaded, empty directory.
-export default function StudentsPage({ students = null, loading = false, error = null, onRetry, advisorOptions, blockingStepOptions }) {
+// All students for coordinators and administrators (reqs 6-9). The whole list
+// is read once (studentService.getStudents) and searched, filtered, sorted and
+// paged here, in the browser. A student row: see studentService.js.
+export default function StudentsPage() {
+  const query = useQuery({ queryKey: ['students'], queryFn: getStudents })
+  const students = query.data ?? null
+  const loading = query.isPending
+  const error = query.error
+  const onRetry = query.refetch
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -53,14 +56,16 @@ export default function StudentsPage({ students = null, loading = false, error =
   }, { replace: true })
 
   const clearFilters = () => updateParams(Object.fromEntries(['q', ...FILTER_KEYS].map((key) => [key, ''])))
-  const advisors = advisorOptions ?? [...new Map(records.filter((row) => row.assignedAdvisor).map((row) => [row.assignedAdvisor.id, {
+  const advisors = [...new Map(records.filter((row) => row.assignedAdvisor).map((row) => [row.assignedAdvisor.id, {
     value: row.assignedAdvisor.id, label: row.assignedAdvisor.fullName,
   }])).values()].sort((a, b) => a.label.localeCompare(b.label))
-  const blockingSteps = blockingStepOptions ?? [...new Set(records.map((row) => row.blockingStep).filter(Boolean))]
+  const blockingSteps = [...new Set(records.map((row) => row.blockingStep).filter(Boolean))]
     .sort().map((value) => ({ value, label: value }))
+  // Majors come from the records, as the server names them.
+  const majors = [...new Set(records.map((row) => row.major).filter(Boolean))].sort().map((value) => ({ value, label: value }))
   const filters = [
     { key: 'studentType', label: 'Type', options: Object.values(STUDENT_TYPES).map((value) => ({ value, label: STUDENT_TYPE_LABELS[value] })) },
-    { key: 'major', label: 'Major', options: MAJORS },
+    { key: 'major', label: 'Major', options: majors },
     { key: 'workflowStatus', label: 'Workflow status', options: statusOptions({ ...NORMAL_STATUS, ...ADVISING_STATUS }) },
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned (advising students)' }, ...advisors] },
     { key: 'currentSemester', label: 'Semester', options: SEMESTERS.map((value) => ({ value, label: `Semester ${value}` })) },
@@ -108,7 +113,7 @@ export default function StudentsPage({ students = null, loading = false, error =
     const content = [header, ...matching.map((row) => [
       row.fullName, row.email, row.studentId, STUDENT_TYPE_LABELS[row.studentType], row.major, row.currentSemester,
       row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned',
-      statusOptions({ ...NORMAL_STATUS, ...ADVISING_STATUS }).find((option) => option.value === row.workflowStatus)?.label ?? row.workflowStatus,
+      row.workflowStatus ? statusLabel(row.workflowStatus) : 'No schedule yet',
       row.blockingStep || 'None', row.updatedAt ? formatDateTime(row.updatedAt) : '',
     ])].map((row) => row.map(cell).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8;' }))
@@ -135,7 +140,7 @@ export default function StudentsPage({ students = null, loading = false, error =
     { key: 'major', header: 'Major' },
     { key: 'currentSemester', header: 'Sem', mono: true, sortable: true },
     { key: 'advisor', header: 'Advisor', render: (row) => row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned' },
-    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <StatusBadge status={row.workflowStatus} /> },
+    { key: 'workflowStatus', header: 'Workflow status', render: (row) => row.workflowStatus ? <StatusBadge status={row.workflowStatus} /> : <span className="text-ink-muted">No schedule yet</span> },
     { key: 'blockingStep', header: 'Blocking step', render: (row) => row.blockingStep || 'None' },
     { key: 'updatedAt', header: 'Last update', sortable: true, render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
   ]

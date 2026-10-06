@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import EmptyState from '../../components/EmptyState.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
@@ -11,6 +12,7 @@ import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { assignAdvisor, getAdvisors } from '../../services/advisorService.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
 
@@ -20,13 +22,13 @@ const AccountStatusAction = lazy(() => import('../account/AccountStatusAction.js
   default: module.default ?? (() => <p className="text-small text-ink-muted">Account controls are not available yet.</p>),
 })))
 
-// Overview for requirements 9, 53 and 14. Advisors/options and the asynchronous
-// assignment callback will be supplied by the later shared-service integration.
-// onAssignAdvisor({ studentId, advisorId }) must reject on failure and update
-// or invalidate the student/list data before resolving. No pretend save here.
-export default function StudentOverviewTab({ student, advisors = [], advisorsLoading = false, advisorsError = null, onRetryAdvisors, onAssignAdvisor }) {
+// Overview for requirements 9, 53 and 14. The student comes from the hub; a
+// coordinator can assign or reassign an advising student's advisor, chosen
+// from the advisors in the advising system (advisorService.js).
+export default function StudentOverviewTab({ student }) {
   const { user } = useAuth()
   const toast = useToast()
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const [advisorId, setAdvisorId] = useState('')
   const [touched, setTouched] = useState(false)
@@ -34,13 +36,19 @@ export default function StudentOverviewTab({ student, advisors = [], advisorsLoa
   const [saveError, setSaveError] = useState(null)
   const advising = student?.studentType === STUDENT_TYPES.ADVISING
   const canAssign = user?.role === ROLES.COORDINATOR && advising
+  // Only coordinators may read the advisor list, and only they need it.
+  const advisorsQuery = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors, enabled: canAssign })
+  const advisors = advisorsQuery.data ?? []
+  const advisorsLoading = advisorsQuery.isPending
+  const advisorsError = advisorsQuery.error
+  const onRetryAdvisors = advisorsQuery.refetch
   const currentAdvisor = student?.assignedAdvisor
   const reassigning = Boolean(currentAdvisor)
   const eligibleAdvisors = advisors.filter((advisor) => advisor.isActive !== false && advisor.isMember !== false)
   const selected = eligibleAdvisors.find((advisor) => String(advisor.id) === advisorId)
   const unchanged = Boolean(advisorId && advisorId === String(currentAdvisor?.id))
   const validation = !advisorId ? 'Choose an advisor.' : !selected ? 'Choose an available advisor.' : unchanged ? 'Choose a different advisor to reassign this student.' : null
-  const unavailable = advisorsLoading ? 'Wait for advisors to load' : advisorsError ? 'Reload the advisor list first' : !onAssignAdvisor ? 'Advisor assignment is not available yet' : !eligibleAdvisors.length ? 'No available advisors to choose from' : undefined
+  const unavailable = advisorsLoading ? 'Wait for advisors to load' : advisorsError ? 'Reload the advisor list first' : !eligibleAdvisors.length ? 'No available advisors to choose from' : undefined
 
   if (!student) return <Card><EmptyState icon="user" title="Student information is unavailable" description="Choose a student from the list to view their overview." /></Card>
 
@@ -60,7 +68,10 @@ export default function StudentOverviewTab({ student, advisors = [], advisorsLoa
     setSaving(true)
     setSaveError(null)
     try {
-      await onAssignAdvisor({ studentId: student.id, advisorId: selected.id })
+      await assignAdvisor({ studentId: student.id, advisorId: selected.id })
+      // The hub and the Students list read the same query; wait for it so the
+      // card shows the new advisor before the dialog closes.
+      await queryClient.invalidateQueries({ queryKey: ['students'] })
       toast.success(reassigning ? 'Advisor reassigned' : 'Advisor assigned', { description: `${selected.fullName} is now assigned to ${student.fullName}.` })
       setOpen(false)
     } catch (error) {
