@@ -153,7 +153,7 @@ export async function standardScheduleTemplateOptions(req, res, next) {
   const { error, value } = schema.validate(req.query);
   if (error) return res.status(400).json({ error: error.details[0].message });
   try {
-    const terms = await AcademicTerm.find({ isArchived: false }).select('_id name registrationStart registrationEnd advisingStart advisingEnd scheduleSwapStart scheduleSwapEnd').sort({ name: 1 });
+    const terms = await AcademicTerm.find({ isArchived: false }).select('_id name termStart termEnd teachingStart teachingEnd advisingStart advisingEnd scheduleSwapStart scheduleSwapEnd isActive isArchived').sort({ name: 1 });
     const majors = await Major.find().select('_id name').sort({ name: 1 });
     if (!value.termId) return res.json({ terms, majors, offerings: [] });
     if (!terms.some((term) => String(term._id) === value.termId)) return res.status(404).json({ error: 'Term not found or archived' });
