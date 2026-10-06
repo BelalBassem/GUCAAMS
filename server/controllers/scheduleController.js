@@ -2,6 +2,7 @@ import Schedule from '../models/scheduleModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import AcademicTerm from '../models/termModel.js';
 import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
+import User from '../models/userModel.js';
 
 export async function getMyRegisteredCourses(req, res, next) {
   try {
@@ -144,6 +145,97 @@ export async function getSwapEligibleGroups(req, res, next) {
     }
 
     return res.json({ eligibleGroups });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function getStudentSchedule(req, res, next) {
+  try {
+    const viewerId = req.user._id;
+    const viewerRole = req.user.role;
+    const targetStudentId = req.params.studentId;
+
+    // 1. Find current term
+    const currentTerm = await AcademicTerm.findOne({ isActive: true });
+    if (!currentTerm) return res.status(404).json({ error: 'No active academic term found' });
+
+    // 2. Role-Based Access & Visibility Logic
+    const targetStudent = await User.findById(targetStudentId);
+    if (!targetStudent) return res.status(404).json({ error: 'Student not found' });
+
+    let allowedStatuses = [];
+
+    if (viewerRole === 'administrator') {
+      // Admin sees everything
+      allowedStatuses = ['draft', 'Ready for Student Review', 'processed'];
+    } else if (viewerRole === 'coordinator' || viewerRole === 'advisor') {
+      // Staff see all advising student schedules
+      if (targetStudent.role !== 'advising_student') {
+        return res.status(403).json({ error: 'Access denied: this student is not an advising student' });
+      }
+      allowedStatuses = ['draft', 'Ready for Student Review', 'processed'];
+    } else if (viewerRole === 'normal_student' || viewerRole === 'advising_student') {
+      // Students see only their own
+      if (String(viewerId) !== String(targetStudentId)) {
+        return res.status(403).json({ error: 'Access denied: you can only view your own schedule' });
+      }
+
+      if (viewerRole === 'normal_student') {
+        allowedStatuses = ['processed'];
+      } else {
+        // Advising students see processed or Review-Ready
+        allowedStatuses = ['Ready for Student Review', 'processed'];
+      }
+    } else {
+      return res.status(403).json({ error: 'Access denied: unauthorized role' });
+    }
+
+    // 3. Fetch Schedule
+    const schedule = await Schedule.findOne({
+      student: targetStudentId,
+      term: currentTerm._id,
+      status: { $in: allowedStatuses }
+    }).populate('template');
+
+    if (!schedule) return res.status(404).json({ error: 'No viewable schedule found for this student in the current term' });
+
+    // 4. Resolve Timetable
+    const timetable = [];
+    for (const selection of schedule.courses) {
+      const offering = await CourseOffering.findById(selection.offeringId).populate('course');
+      if (!offering || !offering.course) continue;
+
+      const courseSlots = [];
+      for (const group of offering.groups) {
+        if (selection.groupIds.includes(group._id)) {
+          courseSlots.push({
+            type: group.type,
+            day: group.meetings[0]?.day,
+            slot: group.meetings[0]?.slot,
+            room: group.meetings[0]?.room,
+            weekPattern: group.meetings[0]?.weekPattern,
+          });
+        }
+      }
+
+      timetable.push({
+        courseCode: offering.course.code,
+        courseName: offering.course.name,
+        slots: courseSlots
+      });
+    }
+
+    return res.json({
+      student: {
+        fullName: targetStudent.fullName,
+        studentId: targetStudent.studentId,
+        major: targetStudent.major,
+        semester: targetStudent.currentSemester
+      },
+      status: schedule.status,
+      timetable
+    });
   } catch (error) {
     return next(error);
   }
