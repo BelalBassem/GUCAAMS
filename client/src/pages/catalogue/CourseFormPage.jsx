@@ -9,10 +9,12 @@ import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Checkbox from '../../components/ui/Checkbox.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
+import Detail from '../../components/ui/Detail.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Input from '../../components/ui/Input.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
+import { useOfferingSeasons } from '../../hooks/useOfferingSeasons.js'
 import { useToast } from '../../hooks/useToast.js'
 import { createCourse, deleteCourse, getCatalogueCourses, getMajors, updateCourse } from '../../services/courseService.js'
 import { cn } from '../../utils/cn.js'
@@ -98,6 +100,10 @@ function CourseForm({ course, majors, catalogue }) {
   const [touched, setTouched] = useState({})
   const [prerequisiteSearch, setPrerequisiteSearch] = useState('')
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const { seasonsOf } = useOfferingSeasons()
+  const seasons = course ? seasonsOf(course.id) : []
+  // Credit hours are the sum of the three weekly hours.
+  const creditHours = HOURS.reduce((sum, { key }) => sum + (isWhole(form[key]) ? Number(form[key]) : 0), 0)
 
   const save = useMutation({
     mutationFn: (values) => (editing ? updateCourse(course.id, values) : createCourse(values)),
@@ -214,7 +220,7 @@ function CourseForm({ course, majors, catalogue }) {
 
       <form id={FORM_ID} noValidate onSubmit={submit} className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Card>
-          <Card.Header title="Course details" description="Code, name, type and weekly hours." />
+          <Card.Header title="Course details" description="Code, name, type, hours and season." />
           <Card.Body className="flex flex-col gap-4">
             <div className="grid gap-4 sm:grid-cols-[180px_minmax(0,1fr)]">
               <Field label="Code" required error={shown('code') ?? (duplicateCode ? save.error.message : undefined)}>
@@ -234,7 +240,17 @@ function CourseForm({ course, majors, catalogue }) {
                 </Field>
               ))}
             </div>
-            <p className="text-small text-ink-muted">Weekly contact hours. A course needs at least one lecture, tutorial or lab hour.</p>
+            <dl className="grid gap-4 rounded-md border border-line bg-surface-sunken px-3.5 py-3 sm:grid-cols-2">
+              <Detail label="Credit hours" mono>
+                {creditHours}
+              </Detail>
+              <Detail label="Offering season">
+                {seasons.length ? seasons.map((season) => season.label).join(', ') : <span className="text-ink-muted">Not offered in any term yet</span>}
+              </Detail>
+            </dl>
+            <p className="text-small text-ink-muted">
+              Credit hours are the lecture, tutorial and lab hours added together; a course needs at least one. The offering season comes from the terms the course is offered in, on the Course Offerings page.
+            </p>
           </Card.Body>
         </Card>
 

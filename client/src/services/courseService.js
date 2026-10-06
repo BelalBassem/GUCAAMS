@@ -3,6 +3,7 @@ import apiClient, { ApiError } from './apiClient.js'
 
 // Contract status for every function in this file: agreed with Belal (read
 // from server/controllers/courseController.js and majorController.js).
+// The import contract is from Belal's handoff of 6 Oct 2026.
 // Every endpoint is for administrators only.
 
 const toMajor = (major) => ({ id: major._id, name: major.name, code: majorCode(major.name), faculty: major.faculty?.name ?? '' })
@@ -103,6 +104,29 @@ export function updateCourse(id, values) {
 // Errors:   404 it was already deleted
 export async function deleteCourse(id) {
   await apiClient.delete(`/courses/${id}`)
+}
+
+// POST /courses/import
+// Imports a CSV of courses (req 128). Every row is checked first; one invalid
+// row and nothing is imported. An existing code is updated, never duplicated.
+// Takes:    the File (UTF-8 CSV, 2 MB at most)
+// Request:  multipart/form-data, field "file"
+// Server:   200 { created, updated }
+// Returns:  { created, updated }
+// Errors:   400 { error, rowErrors: [{ row, message }] }, kept on the error as rowErrors;
+//           413 the file is larger than 2 MB
+export async function importCourses(file) {
+  const body = new FormData()
+  body.append('file', file)
+  try {
+    const { data } = await apiClient.post('/courses/import', body)
+    return { created: data.created, updated: data.updated }
+  } catch (error) {
+    const message = error.status === 413 ? 'The file is larger than 2 MB. Split it into smaller files.' : error.message
+    const failure = new ApiError({ message, status: error.status, cause: error.cause })
+    failure.rowErrors = error.cause?.response?.data?.rowErrors ?? []
+    throw failure
+  }
 }
 
 // GET /majors

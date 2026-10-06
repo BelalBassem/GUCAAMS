@@ -2,7 +2,7 @@ import { majorCode } from '../utils/formatters.js'
 import { TEMPLATE_STATUS } from '../utils/statuses.js'
 import { WEEK_PATTERNS, dayKey } from '../utils/timetable.js'
 import apiClient, { ApiError } from './apiClient.js'
-import { toTerm } from './offeringService.js'
+import { byNewestTerm, toTerm } from './offeringService.js'
 
 // Contract status for every function in this file: agreed with Mazen, read
 // from server/controllers/standardScheduleTemplateController.js. Every function
@@ -116,11 +116,11 @@ async function getSummaries(termId) {
 // GET /schedule-templates/options
 // What the template pages choose from. GET /terms and GET /majors are for
 // administrators only, so coordinators read them here.
-// Server:   { terms: [{ _id, name, ...the six term dates }], majors: [{ _id, name }], offerings: [] }
+// Server:   { terms: [{ _id, name, isActive, ...the term dates }], majors: [{ _id, name }], offerings: [] }
 // Returns:  { terms: [{ id, name, active, ...dates }], majors: [{ id, name, code }] }, terms newest first
 export async function getTemplateOptions() {
   const { data } = await apiClient.get('/schedule-templates/options')
-  const terms = data.terms.map(toTerm).sort((a, b) => new Date(b.registrationStart) - new Date(a.registrationStart) || a.name.localeCompare(b.name))
+  const terms = data.terms.map(toTerm).sort(byNewestTerm)
   return { terms, majors: data.majors.map(toMajor) }
 }
 

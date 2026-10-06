@@ -9,139 +9,13 @@ import Card from '../../components/ui/Card.jsx'
 import Checkbox from '../../components/ui/Checkbox.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import { useToast } from '../../hooks/useToast.js'
+import { getCatalogueCourses, getMajors, importCourses } from '../../services/courseService.js'
 import { cn } from '../../utils/cn.js'
 import { plural } from '../../utils/formatters.js'
 import { COURSE_TYPES } from '../../utils/statuses.js'
 
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// There is no import endpoint yet (backend: Belal) and no importCourses in
-// courseService.js (frontend: Omar). Once they exist, delete this block, import
-// getCatalogueCourses and importCourses from '../../services/courseService.js',
-// and change QUERY_KEY to ['courses']. Nothing else changes.
-//
-// Proposed contract (not agreed yet):
-//   POST /courses/import   multipart/form-data, field "file" (the CSV)
-//   200 -> { created, updated }
-//   400 -> { error, rowErrors: [{ row, message }] }  and nothing is imported
-// importCourses(file) resolves to { created, updated }, or rejects with an
-// error whose rowErrors lists every invalid row.
-//
-// Shares the 'mock.catalogue' sessionStorage key with the catalogue list and form.
-// ---------------------------------------------------------------------------
-const MOCK_KEY = 'mock.catalogue'
-const MOCK_MAJORS = [
-  { id: 'major-csen', name: 'Computer Science and Engineering', code: 'CSEN' },
-  { id: 'major-dmet', name: 'Digital Media Engineering and Technology', code: 'DMET' },
-]
-// The same seed as the catalogue list's mock.
-const MOCK_ROWS = [
-  ['CSEN102', 'Introduction to Computer Science', 2, 2, 2, 'CORE', { CSEN: 1, DMET: 1 }, []],
-  ['MATH103', 'Maths', 4, 4, 0, 'CORE', { CSEN: 1, DMET: 1 }, []],
-  ['CSEN202', 'Introduction to Computer Programming', 2, 2, 2, 'CORE', { CSEN: 2, DMET: 2 }, ['CSEN102']],
-  ['MATH203', 'Mathematics I', 4, 4, 0, 'CORE', { CSEN: 2, DMET: 2 }, ['MATH103']],
-  ['CSEN301', 'Data Structures and Algorithms', 2, 2, 2, 'CORE', { CSEN: 3, DMET: 3 }, ['CSEN102', 'CSEN202']],
-  ['CSEN401', 'Computer Programming Lab', 2, 0, 2, 'CORE', { CSEN: 4, DMET: 4 }, ['CSEN202', 'CSEN301']],
-  ['CSEN501', 'Data Base I', 2, 2, 2, 'CORE', { CSEN: 5, DMET: 5 }, []],
-  ['CSEN502', 'Theory of Computation', 4, 2, 0, 'CORE', { CSEN: 5 }, ['CSEN202']],
-  ['DMET502', 'Computer Graphics', 2, 2, 2, 'CORE', { CSEN: 7, DMET: 5 }, ['CSEN202', 'CSEN301']],
-  ['CSEN603', 'Software Engineering', 2, 0, 2, 'CORE', { CSEN: 6 }, []],
-  ['CSEN604', 'Data Bases II', 2, 0, 2, 'CORE', { CSEN: 6 }, ['CSEN501']],
-  ['DMET601', 'Web Technologies and Usability', 2, 0, 2, 'CORE', { DMET: 6 }, ['CSEN202']],
-  ['CSEN710', 'Machine Learning', 2, 2, 0, 'ELECTIVE', { CSEN: 8, DMET: 8 }, ['CSEN301']],
-  ['HUMA601', 'Research Paper Writing', 2, 0, 0, 'HUMA', { CSEN: 6, DMET: 6 }, []],
-]
-
-function seedCatalogue() {
-  const courses = MOCK_ROWS.map(([code, name, lectureHours, tutorialHours, labHours, type, semesters]) => {
-    const majors = MOCK_MAJORS.filter((major) => semesters[major.code])
-    return {
-      id: `course-${code}`,
-      code,
-      name,
-      lectureHours,
-      tutorialHours,
-      labHours,
-      type,
-      majors,
-      recommendedSemesters: majors.map((major) => ({ majorId: major.id, major: major.code, majorName: major.name, semester: semesters[major.code] })),
-      prerequisiteIds: [],
-    }
-  })
-  MOCK_ROWS.forEach(([, , , , , , , prerequisites], index) => {
-    courses[index].prerequisiteIds = prerequisites.map((code) => `course-${code}`)
-  })
-  return courses
-}
-
-function loadMock() {
-  try {
-    const stored = sessionStorage.getItem(MOCK_KEY)
-    if (stored) return JSON.parse(stored)
-  } catch {
-    // Storage unavailable: fall back to the seed.
-  }
-  return seedCatalogue()
-}
-
-function saveMock(list) {
-  try {
-    sessionStorage.setItem(MOCK_KEY, JSON.stringify(list))
-  } catch {
-    // Storage unavailable: the change lasts until the next read.
-  }
-}
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 600))
-
-function getCatalogueCourses() {
-  const list = loadMock()
-  return wait({ courses: list.map(({ id, code, name }) => ({ id, code, name })) })
-}
-
-// The server checks the file again and imports all rows or none.
-async function importCourses(file) {
-  const list = loadMock()
-  const rows = checkRows(parseCsv(await file.text()), list)
-  const rowErrors = rows.flatMap((row) => row.errors.map((message) => ({ row: row.row, message })))
-  if (rowErrors.length) {
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    throw Object.assign(new Error('Nothing was imported because some rows are invalid.'), { status: 400, rowErrors, fieldErrors: {} })
-  }
-  const byCode = new Map(list.map((course) => [course.code, course]))
-  let created = 0
-  let updated = 0
-  for (const row of rows) {
-    const existing = byCode.get(row.code)
-    if (existing) updated += 1
-    else created += 1
-    const majors = row.semesters.map((entry) => MOCK_MAJORS.find((m) => m.id === entry.majorId))
-    byCode.set(row.code, {
-      id: existing?.id ?? `course-${row.code}`,
-      code: row.code,
-      name: row.name,
-      lectureHours: row.lectureHours,
-      tutorialHours: row.tutorialHours,
-      labHours: row.labHours,
-      type: row.type,
-      majors,
-      recommendedSemesters: row.semesters.map((entry, index) => ({ majorId: entry.majorId, major: majors[index].code, majorName: majors[index].name, semester: entry.semester })),
-      prerequisiteCodes: row.prerequisites,
-    })
-  }
-  const courses = [...byCode.values()]
-  const idOf = new Map(courses.map((course) => [course.code, course.id]))
-  saveMock(
-    courses.map(({ prerequisiteCodes, ...course }) => ({
-      ...course,
-      prerequisiteIds: prerequisiteCodes ? prerequisiteCodes.map((code) => idOf.get(code)) : course.prerequisiteIds,
-    })),
-  )
-  return wait({ created, updated })
-}
-// --------------------------- end of temporary mock ---------------------------
-
-const QUERY_KEY = ['mock', 'catalogue']
+// Shared with the catalogue list and the course form.
+const QUERY_KEY = ['courses']
 const BACK = { label: 'Course Catalogue', to: '/catalogue' }
 const COLUMNS = ['Semester', 'Major', 'Name', 'Code', 'LectureHours', 'TutorialHours', 'LabHours', 'Type', 'Prerequisite1', 'Prerequisite2', 'Prerequisite3']
 const REQUIRED_COLUMNS = COLUMNS.slice(0, 8)
@@ -186,7 +60,8 @@ const whole = (value) => /^\d+$/.test(value.trim())
 // Turns parsed rows into courses and lists what is wrong with each row.
 // catalogue: existing courses ({ code }), to know new from updated codes and
 // to accept prerequisites that are already in the catalogue.
-function checkRows(cells, catalogue) {
+// majorList: the majors from the server ({ id, name, code }); a row names them in full.
+function checkRows(cells, catalogue, majorList) {
   if (cells.length === 0) return []
   const header = cells[0].map((name) => name.trim())
   const missing = REQUIRED_COLUMNS.filter((name) => !header.includes(name))
@@ -218,7 +93,7 @@ function checkRows(cells, catalogue) {
     if (Object.values(hours).every((value) => whole(value) && Number(value) === 0)) errors.push('At least one of LectureHours, TutorialHours or LabHours must be more than 0.')
     if (!TYPES.includes(type)) errors.push(`Type must be ${TYPES.join(', ')}, not "${at(rowCells, 'Type')}".`)
 
-    const majors = majorNames.map((majorName) => MOCK_MAJORS.find((major) => major.name.toLowerCase() === majorName.toLowerCase()))
+    const majors = majorNames.map((majorName) => majorList.find((major) => major.name.toLowerCase() === majorName.toLowerCase()))
     if (majorNames.length === 0) errors.push('Major is empty.')
     majorNames.forEach((majorName, i) => {
       if (!majors[i]) errors.push(`Unknown major "${majorName}". Use the full major name, for example Computer Science and Engineering.`)
@@ -262,6 +137,8 @@ export default function CatalogueImportPage() {
   const [result, setResult] = useState(null)
 
   const catalogue = useQuery({ queryKey: QUERY_KEY, queryFn: getCatalogueCourses })
+  const majors = useQuery({ queryKey: ['majors'], queryFn: getMajors })
+  const lookupsReady = Boolean(catalogue.data && majors.data)
 
   const upload = useMutation({
     mutationFn: importCourses,
@@ -280,6 +157,10 @@ export default function CatalogueImportPage() {
     setRows([])
     setFile(chosen ?? null)
     if (!chosen) return
+    if (!lookupsReady) {
+      setFileError("The catalogue and majors haven't loaded yet, so the file can't be checked. Try again in a moment.")
+      return
+    }
     if (!/\.csv$/i.test(chosen.name)) {
       setFileError(`${chosen.name} is not a CSV file. Choose a file ending in .csv.`)
       return
@@ -288,7 +169,7 @@ export default function CatalogueImportPage() {
       setFileError('The file is larger than 2 MB. Split it into smaller files.')
       return
     }
-    const parsed = checkRows(parseCsv(await chosen.text()), catalogue.data?.courses ?? [])
+    const parsed = checkRows(parseCsv(await chosen.text()), catalogue.data.courses, majors.data.majors)
     if (parsed.length === 0) setFileError('The file is empty. Add a header row and at least one course.')
     setRows(parsed)
   }
@@ -299,6 +180,8 @@ export default function CatalogueImportPage() {
     const fromServer = serverErrors.filter((e) => e.row === row.row).map((e) => e.message)
     return { ...row, errors: [...new Set([...row.errors, ...fromServer])] }
   })
+  // An error about the header or the whole file has no row in the preview.
+  const fileLevelErrors = serverErrors.filter((e) => !rows.some((row) => row.row === e.row))
   const invalid = shownRows.filter((row) => row.errors.length)
   const toCreate = shownRows.filter((row) => !row.errors.length && !row.exists).length
   const toUpdate = shownRows.filter((row) => !row.errors.length && row.exists).length
@@ -312,7 +195,7 @@ export default function CatalogueImportPage() {
         ? `Fix ${plural(invalid.length, 'invalid row')} first; nothing is imported while any row is invalid.`
         : result
           ? 'This file was already imported.'
-          : catalogue.isPending
+          : !lookupsReady
             ? 'Loading the catalogue.'
             : undefined
 
@@ -391,7 +274,11 @@ export default function CatalogueImportPage() {
 
       {upload.error ? (
         <Alert tone="danger" title="Nothing was imported.">
-          {serverErrors.length ? `${plural(new Set(serverErrors.map((e) => e.row)).size, 'row')} failed the server's checks; see the rows below.` : upload.error.message}
+          {fileLevelErrors.length
+            ? fileLevelErrors.map((e) => e.message).join(' ')
+            : serverErrors.length
+              ? `${plural(new Set(serverErrors.map((e) => e.row)).size, 'row')} failed the server's checks; see the rows below.`
+              : upload.error.message}
         </Alert>
       ) : null}
 
