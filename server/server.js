@@ -20,6 +20,7 @@ import StandardScheduleTemplate from './models/standardScheduleTemplateModel.js'
 import { registerOfferingReferenceModels } from './config/offeringReferences.js';
 
 registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
+import scheduleRoutes from './routes/scheduleRoutes.js';
 import advisorRoutes from './routes/advisorRoutes.js';
 import advisingStudentRoutes from './routes/advisingStudentRoutes.js';
 
@@ -41,6 +42,7 @@ app.use('/api/offerings', courseOfferingRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/schedule-templates', standardScheduleTemplateRoutes);
 app.use('/api/schedule-assignments', standardScheduleAssignmentRoutes);
+app.use('/api/schedule', scheduleRoutes);
 app.use('/api/advisors', advisorRoutes);
 app.use('/api/advising-students', advisingStudentRoutes);
 
