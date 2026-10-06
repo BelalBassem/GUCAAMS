@@ -1,5 +1,5 @@
 import { cn } from '../utils/cn.js'
-import { DAYS, SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, SLOTS, cellSignature, groupByCell } from '../utils/timetable.js'
+import { DAYS, SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, SLOTS, WEEK_PATTERNS, WEEK_PATTERN_LABELS, cellClashes, cellSignature, groupByCell, isAlternating } from '../utils/timetable.js'
 import Icon from './ui/Icon.jsx'
 
 // In print the type is told apart by border style, not colour.
@@ -66,9 +66,18 @@ function SessionBlock({ session, time, compact, print, clash, different, editabl
         </span>
       </span>
       <span className="line-clamp-2 text-caption font-medium text-ink-strong">{session.name}</span>
-      <span className="mt-auto flex items-center justify-between gap-1.5 whitespace-nowrap font-mono text-[11.5px] leading-3.5">
-        <span className="truncate">
+      {/* The seats pill drops to its own line when the block is too narrow for both. */}
+      <span className="mt-auto flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 whitespace-nowrap font-mono text-[11.5px] leading-3.5">
+        <span className={capacity ? undefined : 'truncate'}>
           {session.group} · {session.room}
+          {isAlternating(session) ? (
+            <>
+              {' · '}
+              <abbr title={WEEK_PATTERN_LABELS[session.weekPattern]} className="no-underline">
+                {session.weekPattern === WEEK_PATTERNS.ODD_WEEKS ? 'odd' : 'even'}
+              </abbr>
+            </>
+          ) : null}
         </span>
         {capacity ?? <span className="hidden @[190px]:inline">{time}</span>}
       </span>
@@ -110,6 +119,7 @@ function Legend({ showClash, showDifferent }) {
  *   type (SESSION_TYPES.LECTURE | TUTORIAL | LAB),
  *   group ('T7'), room ('C7.201'),
  *   remaining?   seats left; shown in edit mode
+ *   weekPattern? 'ODD_WEEKS' | 'EVEN_WEEKS' for a session held every other week
  * }]
  *
  * mode:
@@ -127,7 +137,8 @@ function Legend({ showClash, showDifferent }) {
  * showLegend: defaults to true (false in print)
  * label: accessible name ("Schedule for group T7")
  *
- * Two or more sessions in one cell are a clash: the cell turns red and is
+ * Two or more sessions in one cell are a clash, unless they are held in
+ * different weeks (odd and even): the cell turns red and is
  * labelled. Use findClashes() from utils/timetable.js to list them in a message.
  */
 export default function WeeklyTimetable({
@@ -150,7 +161,7 @@ export default function WeeklyTimetable({
   const otherCells = mode === 'compare' && compareWith ? groupByCell(compareWith) : null
   const used = new Set(sessions.map((s) => s.day))
   const off = new Set(daysOffProp ?? DAYS.filter((d) => !used.has(d.key)).map((d) => d.key))
-  const hasClash = [...cells.values()].some((list) => list.length > 1)
+  const hasClash = [...cells.values()].some(cellClashes)
 
   const grid = compact ? 'grid-cols-[64px_repeat(6,minmax(0,1fr))]' : 'grid-cols-[84px_repeat(6,minmax(0,1fr))]'
   const rule = print ? 'border-ink-strong' : 'border-line'
@@ -192,7 +203,7 @@ export default function WeeklyTimetable({
               {DAYS.map((day) => {
                 const key = `${day.key}-${slot.slot}`
                 const list = cells.get(key) ?? []
-                const clash = list.length > 1
+                const clash = cellClashes(list)
                 const isOff = off.has(day.key)
                 const isDrop = editable && dropTarget?.day === day.key && dropTarget?.slot === slot.slot
                 const different = otherCells ? list.length > 0 && cellSignature(list) !== cellSignature(otherCells.get(key)) : false

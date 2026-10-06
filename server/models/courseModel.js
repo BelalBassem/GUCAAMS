@@ -1,7 +1,5 @@
 import mongoose from 'mongoose';
 
-export const OFFERING_SEASONS = ['Winter', 'Spring', 'Summer'];
-
 function hoursField(label) {
   return {
     type: Number,
@@ -45,16 +43,6 @@ const courseSchema = new mongoose.Schema(
           entries.length > 0 &&
           new Set(entries.map((entry) => String(entry.major))).size === entries.length,
         message: 'Select one recommended semester per unique major',
-      },
-    },
-    offeringSeasons: {
-      type: [{ type: String, enum: OFFERING_SEASONS }],
-      default: undefined,
-      validate: {
-        validator: (seasons) =>
-          seasons === undefined ||
-          (Array.isArray(seasons) && seasons.length > 0 && new Set(seasons).size === seasons.length),
-        message: 'Select one or more unique offering seasons',
       },
     },
     majors: {

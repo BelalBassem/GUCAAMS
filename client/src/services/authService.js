@@ -1,67 +1,73 @@
-import { MOCK_USERS } from '../mocks/users.js'
-import apiClient, { USE_MOCKS, mockError, mockResponse } from './apiClient.js'
+import { ROLES, STUDENT_TYPES } from '../utils/roles.js'
+import apiClient from './apiClient.js'
 
-// Contract status for every function in this file: proposed (Karam).
+// Contract status for every function in this file: agreed with Karam (read
+// from server/controllers/authController.js and userController.js).
+
+// The server names roles in lower case ('normal_student'); the app's ROLES are upper case.
+const toRole = (role) => ROLES[String(role).toUpperCase()] ?? role
+
+// The user as the app holds it. Login answers with the first four fields only;
+// GET /users/me adds the student fields.
+function toUser(user) {
+  const role = toRole(user.role)
+  const next = { id: user.id, fullName: user.fullName, email: user.email, role }
+  if (user.studentId === undefined) return next
+  return {
+    ...next,
+    studentId: user.studentId,
+    studentType: role === ROLES.ADVISING_STUDENT ? STUDENT_TYPES.ADVISING : STUDENT_TYPES.NORMAL,
+    major: user.major,
+    majorId: user.majorId,
+    semester: user.currentSemester,
+    academicStanding: user.academicStanding,
+    scheduleStatus: user.scheduleStatus,
+    advisor: user.assignedAdvisor ?? null,
+  }
+}
 
 // POST /auth/login
 // Request:  { email, password }
-// Response: { token, user: { id, fullName, email, role, ...student fields } }
-// Errors:   401 wrong email or password; 403 account inactive
+// Response: { token, user: { id, fullName, email, role } }
+// Errors:   400 not a GUC email; 401 wrong email or password; 403 account deactivated
 export async function login({ email, password }) {
-  if (USE_MOCKS) {
-    const user = MOCK_USERS.find((u) => u.email.toLowerCase() === email.trim().toLowerCase())
-    if (!user || !password) return mockError('Email or password is incorrect.', 401)
-    return mockResponse({ token: `mock-token-${user.id}`, user })
-  }
   const { data } = await apiClient.post('/auth/login', { email, password })
-  return data
+  return { token: data.token, user: toUser(data.user) }
 }
 
-// GET /auth/me
-// Response: { user }
+// GET /users/me
+// Response: { id, fullName, email, role } plus, for students,
+//   { studentId, studentType, major (name), majorId, currentSemester, academicStanding,
+//     scheduleStatus, assignedAdvisor: { fullName, email } | null (advising students only) }
+// Returns { user } in the app's shape.
 export async function getCurrentUser() {
-  if (USE_MOCKS) {
-    return mockResponse({ user: null }, 0)
-  }
-  const { data } = await apiClient.get('/auth/me')
-  return data
+  const { data } = await apiClient.get('/users/me')
+  return { user: toUser(data) }
 }
 
 // POST /auth/logout
-// Response: 204
+// Signs the account out on every device.
+// Response: { message }
 export async function logout() {
-  if (USE_MOCKS) return mockResponse(null, 0)
   await apiClient.post('/auth/logout')
   return null
 }
 
-// POST /auth/password-reset/request
+// POST /auth/forgot-password
 // Request:  { email }
-// Response: 204 (a one-time code is emailed)
+// Response: { message }, the same whether or not the account exists. A 6-digit
+//           code is emailed; it lasts 10 minutes and can be re-sent after 60 seconds.
 export async function requestPasswordReset({ email }) {
-  if (USE_MOCKS) return mockResponse(null)
-  await apiClient.post('/auth/password-reset/request', { email })
+  await apiClient.post('/auth/forgot-password', { email })
   return null
 }
 
-// POST /auth/password-reset/verify
-// Request:  { email, code }
-// Response: { resetToken }
-// Errors:   400 wrong or expired code
-export async function verifyResetCode({ email, code }) {
-  if (USE_MOCKS) {
-    if (code !== '481516') return mockError('That code is wrong or has expired. Request a new one.', 400)
-    return mockResponse({ resetToken: 'mock-reset-token' })
-  }
-  const { data } = await apiClient.post('/auth/password-reset/verify', { email, code })
-  return data
-}
-
-// POST /auth/password-reset/confirm
-// Request:  { resetToken, password }
-// Response: 204
-export async function resetPassword({ resetToken, password }) {
-  if (USE_MOCKS) return mockResponse(null)
-  await apiClient.post('/auth/password-reset/confirm', { resetToken, password })
+// POST /auth/reset-password
+// Request:  { email, otp (6 digits), newPassword (8 characters or more) }
+// Response: { message }
+// Errors:   400 wrong or expired code. The code is checked here, together with
+//           the new password; there is no separate "verify code" request.
+export async function resetPassword({ email, otp, newPassword }) {
+  await apiClient.post('/auth/reset-password', { email, otp, newPassword })
   return null
 }

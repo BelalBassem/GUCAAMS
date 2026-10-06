@@ -59,6 +59,19 @@ export const SCHEDULE_T9 = [
   s('WED', 4, 'DMET 502', LAB, 'P9', 'D4.101'),
 ]
 
+// Group T11: same courses, days off Tuesday and Wednesday.
+export const SCHEDULE_T11 = [
+  ...LECTURES,
+  s('SAT', 2, 'MATH 501', TUTORIAL, 'T11', 'C5.116'),
+  s('SUN', 3, 'CSEN 501', TUTORIAL, 'T11', 'C7.207'),
+  s('SUN', 4, 'DMET 502', TUTORIAL, 'T11', 'C7.108'),
+  s('MON', 1, 'CSEN 502', TUTORIAL, 'T11', 'C6.203'),
+  s('MON', 3, 'CSEN 503', TUTORIAL, 'T11', 'C3.114'),
+  s('THU', 1, 'CSEN 501', LAB, 'P11', 'C7.02'),
+  s('THU', 2, 'CSEN 503', LAB, 'P11', 'C6.110'),
+  s('THU', 3, 'DMET 502', LAB, 'P11', 'D4.101'),
+]
+
 // A draft with one clash (Sunday, slot 4) and remaining capacities, for edit mode.
 export const SCHEDULE_DRAFT = [
   s('SAT', 1, 'CSEN 501', LECTURE, 'L1', 'H13'),

@@ -46,6 +46,12 @@ export const PUBLICATION_STATUS = {
   UNPUBLISHED: 'UNPUBLISHED',
 }
 
+// A standard schedule template for a study group.
+export const TEMPLATE_STATUS = {
+  DRAFT: 'DRAFT',
+  PUBLISHED: 'PUBLISHED',
+}
+
 // Sprint 2 request decisions; listed now so the dictionary stays in one place.
 export const REQUEST_STATUS = {
   PENDING: 'PENDING',
@@ -139,3 +145,6 @@ export const SEASONS = [
   { value: 'SPRING', label: 'Spring' },
   { value: 'SUMMER', label: 'Summer' },
 ]
+
+// Semesters of the MET programmes.
+export const SEMESTERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]

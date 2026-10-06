@@ -110,6 +110,7 @@ function Pager({ page, pageSize, total, onPageChange, onPageSizeChange, pageSize
  * selectedKey: highlights one row
  * rowTone(row): 'danger' | 'warning' to tint a row (for example CSV errors)
  * toolbar: node shown above the header row (result count, bulk actions)
+ * footer: node shown under the rows (a total); label on the left, value on the right
  * caption: accessible description of the table
  */
 export default function DataTable({
@@ -134,6 +135,7 @@ export default function DataTable({
   selectedKey,
   rowTone,
   toolbar,
+  footer,
   caption,
   dense = false,
   skeletonRows = 6,
@@ -234,6 +236,10 @@ export default function DataTable({
           </table>
         </div>
       )}
+
+      {footer && !loading && !error && rows.length > 0 ? (
+        <div className="flex min-h-row items-center justify-between gap-3 border-t border-line bg-surface-sunken px-5 text-body font-medium text-ink-strong">{footer}</div>
+      ) : null}
 
       {showPager ? (
         <Pager page={page} pageSize={pageSize} total={total} onPageChange={onPageChange} onPageSizeChange={onPageSizeChange} pageSizeOptions={pageSizeOptions} />
