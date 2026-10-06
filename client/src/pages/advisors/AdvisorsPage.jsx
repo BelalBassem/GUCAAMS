@@ -1,3 +1,4 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -12,14 +13,20 @@ import Input from '../../components/ui/Input.jsx'
 import Modal from '../../components/ui/Modal.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { addAdvisor, getAdvisors, lookupAdvisor, removeAdvisor } from '../../services/advisorService.js'
+import { plural } from '../../utils/formatters.js'
 import { isStaffEmail, ROLES } from '../../utils/roles.js'
 
-// Provisional presentation interface; shared service integration comes later.
-// advisors: null (not connected), or [{ id, fullName, email }].
-// onLookupAdvisor({ email }) returns a verified { id, fullName, email }.
-// onAddAdvisor({ advisorId, email }) and onRemoveAdvisor({ advisorId }) must
-// refresh the supplied list before resolving and reject on server refusal.
-export default function AdvisorsPage({ advisors = null, loading = false, error = null, onRetry, onLookupAdvisor, onAddAdvisor, onRemoveAdvisor }) {
+// Advisors in the advising system (reqs 11, 12): list, add by GUC email after
+// confirming the full name, and remove. Coordinators only. An advisor row:
+// see advisorService.js.
+export default function AdvisorsPage() {
+  const queryClient = useQueryClient()
+  const query = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors })
+  const advisors = query.data ?? null
+  const loading = query.isPending
+  const error = query.error
+  const onRetry = query.refetch
   const { user } = useAuth()
   const toast = useToast()
   const [open, setOpen] = useState(false)
@@ -34,7 +41,7 @@ export default function AdvisorsPage({ advisors = null, loading = false, error =
   const duplicate = rows.some((advisor) => advisor.email?.toLowerCase() === normalizedEmail)
   const emailError = !normalizedEmail ? 'Enter the advisor’s GUC email.' : !isStaffEmail(normalizedEmail) ? 'Use a staff email ending in @guc.edu.eg.' : duplicate ? 'This advisor is already listed.' : null
   const ready = Array.isArray(advisors) && !loading && !error
-  const unavailable = !ready ? 'The advisor list must be loaded before adding an advisor.' : !onLookupAdvisor || !onAddAdvisor ? 'Adding advisors will be available once the service is connected.' : null
+  const unavailable = !ready ? 'The advisor list must be loaded before adding an advisor.' : null
 
   const startAdd = () => {
     setEmail(''); setTouched(false); setCandidate(null); setActionError(null); setOpen(true)
@@ -47,15 +54,16 @@ export default function AdvisorsPage({ advisors = null, loading = false, error =
     setBusy(true); setActionError(null)
     try {
       if (!candidate) {
-        const found = await onLookupAdvisor({ email: normalizedEmail })
+        const found = await lookupAdvisor(normalizedEmail)
         if (!found?.id || !found.fullName || found.email?.trim().toLowerCase() !== normalizedEmail) {
           throw new Error('No matching advisor was found. Check the email and try again.')
         }
         if (rows.some((advisor) => advisor.id === found.id)) throw new Error('This advisor is already listed.')
         setCandidate(found)
       } else {
-        await onAddAdvisor({ advisorId: candidate.id, email: normalizedEmail })
-        toast.success(`${candidate.fullName} added as an advisor`)
+        const { emailSent } = await addAdvisor(normalizedEmail)
+        await queryClient.invalidateQueries({ queryKey: ['advisors'] })
+        toast.success(`${candidate.fullName} added as an advisor`, { description: emailSent ? 'They have been notified by email.' : 'The notification email could not be sent. Let them know yourself.' })
         setOpen(false)
       }
     } catch (failure) {
@@ -63,11 +71,13 @@ export default function AdvisorsPage({ advisors = null, loading = false, error =
     } finally { setBusy(false) }
   }
   const remove = async () => {
-    if (busy || !removing || !onRemoveAdvisor || user?.role !== ROLES.COORDINATOR) return
+    if (busy || !removing || user?.role !== ROLES.COORDINATOR) return
     setBusy(true); setActionError(null)
     try {
-      await onRemoveAdvisor({ advisorId: removing.id })
-      toast.success(`${removing.fullName} removed from the advisor list`)
+      const { unassignedStudents } = await removeAdvisor(removing.email)
+      // Their students lose their advisor, so the student lists change too.
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['advisors'] }), queryClient.invalidateQueries({ queryKey: ['students'] })])
+      toast.success(`${removing.fullName} removed from the advisor list`, { description: unassignedStudents.length ? `${plural(unassignedStudents.length, 'student')} now ${unassignedStudents.length === 1 ? 'has' : 'have'} no advisor. Assign a new one from the Students page.` : undefined })
       setRemoving(null)
     } catch (failure) {
       setActionError(failure?.message || 'Could not remove the advisor. Try again.')
@@ -79,12 +89,12 @@ export default function AdvisorsPage({ advisors = null, loading = false, error =
   const columns = [
     { key: 'fullName', header: 'Advisor', render: (advisor) => <div className="flex items-center gap-3"><Avatar name={advisor.fullName} /><span className="font-medium text-ink-strong">{advisor.fullName}</span></div> },
     { key: 'email', header: 'GUC email' },
-    { key: 'actions', header: 'Actions', align: 'right', render: (advisor) => <Button size="sm" variant="danger-quiet" disabledReason={!onRemoveAdvisor ? 'Removal will be available once the service is connected.' : null} onClick={() => { setActionError(null); setRemoving(advisor) }} aria-label={`Remove ${advisor.fullName}`}>Remove</Button> },
+    { key: 'actions', header: 'Actions', align: 'right', render: (advisor) => <Button size="sm" variant="danger-quiet" onClick={() => { setActionError(null); setRemoving(advisor) }} aria-label={`Remove ${advisor.fullName}`}>Remove</Button> },
   ]
 
   return (
     <>
-      <PageHeader title="Advisors" breadcrumbs={[{ label: 'Setup' }, { label: 'Advisors' }]} back={{ label: 'Back to Students', to: '/students' }} meta={ready ? [`${rows.length} ${rows.length === 1 ? 'advisor' : 'advisors'}`] : []} actions={<Button variant="primary" icon="plus" onClick={startAdd}>Add advisor</Button>} />
+      <PageHeader title="Advisors" breadcrumbs={[{ label: 'Setup' }, { label: 'Advisors' }]} back={{ label: 'Back to Students', to: '/students' }} meta={ready ? [plural(rows.length, 'advisor')] : []} actions={<Button variant="primary" icon="plus" onClick={startAdd}>Add advisor</Button>} />
       <DataTable columns={columns} rows={rows} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load advisors" caption="Advisors" empty={!ready ? { title: 'Advisor data is not available yet', description: 'Advisors will appear here once records are connected.' } : { title: 'No advisors added', description: 'Add an advisor using their GUC email.', action: <Button onClick={startAdd}>Add advisor</Button> }} />
       <Modal open={open} onClose={closeAdd} busy={busy} title="Add advisor" description="Find the advisor by GUC email, then confirm their full name." footer={<><Button variant="ghost" onClick={closeAdd} disabled={busy}>Cancel</Button><Button variant="primary" type="submit" form="add-advisor" loading={busy} disabledReason={unavailable}>{candidate ? 'Confirm add advisor' : 'Find advisor'}</Button></>}>
         {unavailable ? <Alert title="Not available yet.">{unavailable}</Alert> : null}
@@ -96,7 +106,7 @@ export default function AdvisorsPage({ advisors = null, loading = false, error =
           {actionError ? <Alert tone="danger">{actionError}</Alert> : null}
         </form>
       </Modal>
-      <ConfirmDialog open={Boolean(removing)} onCancel={() => { if (!busy) setRemoving(null) }} onConfirm={remove} loading={busy} title={`Remove ${removing?.fullName ?? 'advisor'}?`} description="Remove this person from the advisor list. The server will check whether removal is allowed." confirmLabel="Remove advisor" error={actionError} confirmDisabledReason={!onRemoveAdvisor ? 'Removal will be available once the service is connected.' : null} />
+      <ConfirmDialog open={Boolean(removing)} onCancel={() => { if (!busy) setRemoving(null) }} onConfirm={remove} loading={busy} title={`Remove ${removing?.fullName ?? 'advisor'}?`} description={`${removing?.email ?? 'This advisor'} will no longer advise students, and their current students will have no advisor until you assign a new one. Their past actions stay in the history.`} confirmLabel="Remove advisor" error={actionError} />
     </>
   )
 }

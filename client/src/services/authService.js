@@ -12,7 +12,7 @@ const toRole = (role) => ROLES[String(role).toUpperCase()] ?? role
 // Standing', 'Swap Request Open'); the app's statuses are constants
 // ('GOOD_STANDING'). Text that names no known status is kept as written, and
 // StatusBadge shows it as it is.
-function toStatus(text) {
+export function toStatus(text) {
   if (!text) return null
   const key = String(text).trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_')
   return key in STATUS_META ? key : text

@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
@@ -11,15 +12,23 @@ import Skeleton from '../../components/ui/Skeleton.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { DEFAULT_STUDENT_TAB, studentTabsFor } from '../../routes/studentTabs.js'
+import { getStudents } from '../../services/studentService.js'
 import { ROLES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
 
-// Staff detail hub for requirements 9 and 53. Student loading belongs to the
-// later service integration. Expected student: id, fullName, studentId, email,
-// studentType, major, currentSemester, workflowStatus; passed to shared tabs.
+// Staff detail hub for requirements 9 and 53. The server has no endpoint for
+// one student, so the student is found in the list the Students page reads
+// (same query, so opening a row needs no second request). The student is
+// passed to every tab; its shape is in studentService.js.
 // Never use a list's navigation state as authoritative student/permission data.
-export default function StudentDetailPage({ student = null, loading = false, error = null, onRetry, notFound = false }) {
+export default function StudentDetailPage() {
   const { studentId, tab } = useParams()
   const { user } = useAuth()
+  const query = useQuery({ queryKey: ['students'], queryFn: getStudents })
+  const student = query.data?.find((item) => item.id === studentId) ?? null
+  const loading = query.isPending
+  const error = query.error
+  const onRetry = query.refetch
+  const notFound = query.isSuccess && !student
   const location = useLocation()
   const [params] = useSearchParams()
   const defaultList = user?.role === ROLES.ADVISOR ? '/advising-students' : '/students'
