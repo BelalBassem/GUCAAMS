@@ -1,5 +1,5 @@
 import CourseOffering, { COMPONENT_TYPES } from '../models/courseOfferingModel.js';
-import { groupTeachingIssues, meetingsOverlap, serializeGroup } from '../config/teachingTimetable.js';
+import { groupTeachingIssues, meetingsOverlap, serializeGroup, groupInstructorRosterIssues } from '../config/teachingTimetable.js';
 import Course from '../models/courseModel.js';
 import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
@@ -45,7 +45,7 @@ export async function evaluateTemplate(template, session, { strict = true } = {}
       if (hours === 0 && group) problem(400, 'Selected group belongs to a component not taught by this course');
       if (hours > 0 && !group) issues.push(`${course.code}: select a ${type} group before publication`);
       if (group) {
-        const groupIssues = groupTeachingIssues(group, hours);
+        const groupIssues = [...groupTeachingIssues(group, hours), ...groupInstructorRosterIssues(group, offering.instructors)];
         if (groupIssues.length) problem(409, groupIssues.join('; '));
       }
     }

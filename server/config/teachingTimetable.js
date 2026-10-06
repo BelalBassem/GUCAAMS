@@ -8,6 +8,16 @@ export const TEACHING_SLOTS = [
   { slot: 5, startTime: '15:45', endTime: '17:15' },
 ];
 const plain = (entry) => entry.toObject ? entry.toObject() : { ...entry };
+const normalized = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+export const instructorMatches = (first, second) => first.email && second.email
+  ? normalized(first.email) === normalized(second.email)
+  : Boolean(normalized(first.name)) && normalized(first.name) === normalized(second.name);
+
+export function groupInstructorRosterIssues(group, roster) {
+  return (group.instructors ?? []).filter((teacher) => !(roster ?? []).some((staff) => instructorMatches(teacher, staff)))
+    .map((teacher) => `${group.type} group ${group.groupNumber}: instructor ${teacher.name} must be in the offering staff roster`);
+}
+
 export const weekPattern = (meeting) => meeting.weekPattern ?? 'EVERY_WEEK';
 export const occursInTeachingWeek = (meeting, week) => weekPattern(meeting) === 'EVERY_WEEK' || weekPattern(meeting) === (week % 2 ? 'ODD_WEEKS' : 'EVEN_WEEKS');
 

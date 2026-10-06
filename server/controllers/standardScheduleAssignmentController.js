@@ -1,20 +1,17 @@
 import Joi from 'joi';
 import Schedule from '../models/scheduleModel.js';
 import User from '../models/userModel.js';
-import CourseOffering from '../models/courseOfferingModel.js';
 import { withPublishedTemplateReferences } from '../config/offeringReferences.js';
 import { evaluateTemplate } from './standardScheduleTemplateValidation.js';
 import { resolveNormalStudentMajor } from './normalStudentMajor.js';
 import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
 import AcademicTerm from '../models/termModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { applySelectionCapacityChanges, sameSelections } from '../config/scheduleSelections.js';
 
 const id = Joi.string().hex().length(24).lowercase().required();
 const schema = Joi.object({ studentId: id, templateId: id }).required();
 const fail = (message) => { throw Object.assign(new Error(message), { status: 409 }); };
-const selectedGroups = (courses) => new Map(courses.flatMap((course) => course.groupIds.map((groupId) => [
-  `${course.offeringId}:${groupId}`, { offeringId: course.offeringId, groupId },
-])));
 
 export async function assignStandardSchedule(req, res, next) {
   const { error, value } = schema.validate(req.body);
@@ -36,36 +33,10 @@ export async function assignStandardSchedule(req, res, next) {
       const existing = await Schedule.findOne({ student: student._id, term: template.term }).session(session);
       if (existing && existing.status !== 'processed') fail('The existing schedule is not a processed standard schedule');
       const courses = template.courses.map((course) => ({ offeringId: course.offeringId, groupIds: [...course.groupIds] }));
-      const before = selectedGroups(existing?.courses ?? []);
-      const after = selectedGroups(courses);
-      if (existing && String(existing.template) === String(template._id) && before.size === after.size && [...before.keys()].every((key) => after.has(key))) {
+      if (existing && String(existing.template) === String(template._id) && sameSelections(existing.courses, courses)) {
         return { schedule: existing.toObject(), unchanged: true, created: false };
       }
-      const changedOfferingIds = [...new Set([...before.values(), ...after.values()].map((entry) => String(entry.offeringId)))];
-      for (const offeringId of changedOfferingIds) {
-        const offering = await CourseOffering.findById(offeringId).session(session);
-        if (!offering || String(offering.term) !== String(template.term)) fail('An assigned offering is missing or belongs to another term');
-        // Count-only writes keep untouched legacy meetings available for audit.
-        const deltas = new Map();
-        for (const [key, entry] of before) {
-          if (String(entry.offeringId) !== offeringId || after.has(key)) continue;
-          const group = offering.groups.id(entry.groupId);
-          if (!group || group.assignedStudentCount < 1) fail('Existing group capacity counts are inconsistent');
-          deltas.set(String(group._id), -1);
-        }
-        for (const [key, entry] of after) {
-          if (String(entry.offeringId) !== offeringId || before.has(key)) continue;
-          const group = offering.groups.id(entry.groupId);
-          if (!group || group.assignedStudentCount >= group.maximumCapacity) fail('A selected group has no remaining capacity');
-          deltas.set(String(group._id), 1);
-        }
-        for (const [groupId, delta] of deltas) {
-          const group = offering.groups.id(groupId);
-          const updated = await CourseOffering.updateOne({ _id: offering._id, groups: { $elemMatch: { _id: group._id, assignedStudentCount: group.assignedStudentCount, maximumCapacity: group.maximumCapacity } } },
-            { $inc: { 'groups.$.assignedStudentCount': delta, __v: 1 } }, { session });
-          if (!updated.matchedCount) fail('Group capacity changed; reload and try again');
-        }
-      }
+      await applySelectionCapacityChanges([{ before: existing?.courses ?? [], after: courses }], template.term, session);
       const schedule = existing ?? new Schedule({ student: student._id, term: template.term });
       schedule.set({ template: template._id, major: template.major, semester: template.semester,
         studyGroupNumber: template.studyGroupNumber, status: 'processed', courses, assignedBy: req.user._id });
