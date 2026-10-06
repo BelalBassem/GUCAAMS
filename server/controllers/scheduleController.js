@@ -1,6 +1,5 @@
 import Schedule from '../models/scheduleModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
-import Course from '../models/courseModel.js';
 import AcademicTerm from '../models/termModel.js';
 
 export async function getMyRegisteredCourses(req, res, next) {
@@ -8,14 +7,14 @@ export async function getMyRegisteredCourses(req, res, next) {
     const userId = req.user._id;
 
     // 1. Find the current active term
-    const currentTerm = await AcademicTerm.findOne({ isCurrent: true });
+    const currentTerm = await AcademicTerm.findOne({ isActive: true });
     if (!currentTerm) return res.status(404).json({ error: 'No active academic term found' });
 
     // 2. Find the student's schedule for the current term
     const schedule = await Schedule.findOne({
       student: userId,
       term: currentTerm._id,
-      status: { $in: ['active', 'processed'] }
+      status: 'processed'
     })
     .populate('template');
 
