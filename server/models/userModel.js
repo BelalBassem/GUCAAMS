@@ -9,6 +9,13 @@ export const STUDENT_EMAIL_DOMAIN = '@student.guc.edu.eg';
 
 export const ADVISOR_END_REASONS = ['reassigned', 'advisor_removed'];
 
+// Stored categories used by the #52 filters. Sprint 1 has no workflow that sets them; they hold
+// recorded values (see seedAdvisingFilterData.js) until the Sprint 2 requirements produce them.
+export const ADVISING_REASONS = ['PROBATION', 'FAILED_COURSES', 'UNATTENDED_COURSES', 'UNDECLARED_MAJOR', 'TRANSFER'];
+export const PENDING_REQUEST_TYPES = ['SLOT_CHANGE', 'MANDATORY_COURSE_REMOVAL', 'EXTRA_HOURS', 'EXIT_EXAM', 'NONE'];
+
+const isUnique = (values) => values === undefined || new Set(values).size === values.length;
+
 // Advisor participation in the advising system (#11, #12). Separate from isActive, which is the
 // whole account (#10): a removed advisor can still log in but is no longer an advising-system member.
 const advisingMembershipSchema = new mongoose.Schema(
@@ -70,6 +77,23 @@ const userSchema = new mongoose.Schema(
     // Current advisor, set by advisor assignment (#14); only applies to advising students
     assignedAdvisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     advisorHistory: { type: [advisorHistoryEntrySchema], default: undefined },
+    // Only apply to advising students (#52)
+    advisingReasons: {
+      type: [{ type: String, enum: ADVISING_REASONS }],
+      default: undefined,
+      validate: { validator: isUnique, message: 'Advising reasons must be unique' },
+    },
+    pendingRequestTypes: {
+      type: [{ type: String, enum: PENDING_REQUEST_TYPES }],
+      default: undefined,
+      validate: [
+        { validator: isUnique, message: 'Pending request types must be unique' },
+        {
+          validator: (types) => types === undefined || !types.includes('NONE') || types.length === 1,
+          message: 'NONE cannot be combined with another pending request type',
+        },
+      ],
+    },
     scheduleStatus: { type: String, trim: true },
     // Bumped on logout and password reset; tokens carrying an older version are rejected
     tokenVersion: { type: Number, default: 0, select: false },
@@ -96,6 +120,11 @@ userSchema.pre('validate', function () {
     (this.isModified('advisorHistory') && this.advisorHistory?.length);
   if (advisingChanged && this.role !== 'advising_student') {
     this.invalidate('assignedAdvisor', 'Only advising students can be assigned an advisor');
+  }
+  for (const path of ['advisingReasons', 'pendingRequestTypes']) {
+    if (this.isModified(path) && this[path]?.length && this.role !== 'advising_student') {
+      this.invalidate(path, `Only advising students can have ${path}`);
+    }
   }
 });
 
