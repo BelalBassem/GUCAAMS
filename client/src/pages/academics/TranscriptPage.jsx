@@ -69,7 +69,15 @@ export default function TranscriptPage({ student, onDownloadPdf }) {
     if (downloading || downloadDisabled || !permitted) return
     setDownloading(true); setDownloadError(null)
     try {
-      await onDownloadPdf({ studentId: subjectId, academicYearId: selected.id })
+      const blob = await academicService.downloadTranscriptPdf(subjectId, selected.id)
+      const url = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.setAttribute('download', `transcript_${subjectId}_${selected.id.replace('/', '_')}.pdf`)
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.URL.revokeObjectURL(url)
       toast.success(`Transcript downloaded for ${selected.label}`)
     } catch (failure) {
       setDownloadError(failure?.message || 'Could not download the transcript. Try again.')
