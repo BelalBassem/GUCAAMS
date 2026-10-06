@@ -12,103 +12,13 @@ import Input from '../../components/ui/Input.jsx'
 import Modal from '../../components/ui/Modal.jsx'
 import Select from '../../components/ui/Select.jsx'
 import { useToast } from '../../hooks/useToast.js'
+import { getTerms } from '../../services/offeringService.js'
+import { createTerm, updateTerm } from '../../services/termService.js'
 import { formatDate, plural } from '../../utils/formatters.js'
 import { SEASONS, TERM_STATUS, statusOptions } from '../../utils/statuses.js'
 
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// The backend has GET/POST /terms and PATCH /terms/:id (Belal). getTerms
-// already exists in offeringService.js; createTerm and updateTerm do not
-// (frontend: Omar). Once they exist, delete this block, import getTerms,
-// createTerm and updateTerm from the service, and change QUERY_KEY to ['terms']
-// so the offering and template pages refresh too. Nothing else changes.
-//
-// Server: POST /terms, PATCH /terms/:id
-//   Request:  { name ('Winter 2026'), registrationStart, registrationEnd, advisingStart,
-//               advisingEnd, scheduleSwapStart, scheduleSwapEnd } (dates as YYYY-MM-DD)
-//   Response: { term }
-//   Errors:   400 a window ends before it starts (message names the window); 409 a term with this name already exists
-// Shape this page expects (same as getTerms): { id, name, active, ...the six dates }
-// ---------------------------------------------------------------------------
-const MOCK_KEY = 'mock.terms'
-
-const MOCK_SEED = [
-  { id: 'term-w26', name: 'Winter 2026', registrationStart: '2026-09-20', registrationEnd: '2026-10-10', advisingStart: '2026-09-27', advisingEnd: '2026-10-22', scheduleSwapStart: '2026-10-11', scheduleSwapEnd: '2026-10-25' },
-  { id: 'term-sp27', name: 'Spring 2027', registrationStart: '2027-01-24', registrationEnd: '2027-02-12', advisingStart: '2027-01-31', advisingEnd: '2027-02-19', scheduleSwapStart: '2027-02-13', scheduleSwapEnd: '2027-02-26' },
-  { id: 'term-su26', name: 'Summer 2026', registrationStart: '2026-06-14', registrationEnd: '2026-06-25', advisingStart: '2026-06-16', advisingEnd: '2026-06-28', scheduleSwapStart: '2026-06-26', scheduleSwapEnd: '2026-07-02' },
-  { id: 'term-sp26', name: 'Spring 2026', registrationStart: '2026-01-25', registrationEnd: '2026-02-13', advisingStart: '2026-02-01', advisingEnd: '2026-02-20', scheduleSwapStart: '2026-02-14', scheduleSwapEnd: '2026-02-27' },
-]
-
-function loadMock() {
-  try {
-    const stored = sessionStorage.getItem(MOCK_KEY)
-    if (stored) return JSON.parse(stored)
-  } catch {
-    // Storage unavailable: fall back to the seed.
-  }
-  return MOCK_SEED
-}
-
-function saveMock(list) {
-  try {
-    sessionStorage.setItem(MOCK_KEY, JSON.stringify(list))
-  } catch {
-    // Storage unavailable: the change lasts until the next read.
-  }
-}
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 350))
-const refuse = (message, status) =>
-  new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error(message), { status, fieldErrors: {} })), 350))
-
-// The same "active" rule as offeringService's toTerm.
-function withActive(term) {
-  const starts = [term.registrationStart, term.advisingStart, term.scheduleSwapStart].map((d) => new Date(d).getTime())
-  const ends = [term.registrationEnd, term.advisingEnd, term.scheduleSwapEnd].map((d) => new Date(`${d}T23:59:59`).getTime())
-  const now = Date.now()
-  return { ...term, active: now >= Math.min(...starts) && now <= Math.max(...ends) }
-}
-
-function getTerms() {
-  const terms = loadMock()
-    .map(withActive)
-    .sort((a, b) => new Date(b.registrationStart) - new Date(a.registrationStart))
-  return wait({ terms })
-}
-
-function checkWindows(values) {
-  for (const [start, end, label] of [
-    ['registrationStart', 'registrationEnd', 'Registration'],
-    ['advisingStart', 'advisingEnd', 'Advising'],
-    ['scheduleSwapStart', 'scheduleSwapEnd', 'Schedule swap'],
-  ]) {
-    if (values[start] > values[end]) return `${label} end must be on or after its start`
-  }
-  return null
-}
-
-function createTerm(values) {
-  const list = loadMock()
-  if (list.some((term) => term.name === values.name)) return refuse('A term with this name already exists', 409)
-  const invalid = checkWindows(values)
-  if (invalid) return refuse(invalid, 400)
-  const term = { id: `term-${Date.now()}`, ...values }
-  saveMock([...list, term])
-  return wait({ term: withActive(term) })
-}
-
-function updateTerm(id, values) {
-  const list = loadMock()
-  if (list.some((term) => term.id !== id && term.name === values.name)) return refuse('A term with this name already exists', 409)
-  const invalid = checkWindows(values)
-  if (invalid) return refuse(invalid, 400)
-  const next = list.map((term) => (term.id === id ? { ...term, ...values } : term))
-  saveMock(next)
-  return wait({ term: withActive(next.find((term) => term.id === id)) })
-}
-// --------------------------- end of temporary mock ---------------------------
-
-const QUERY_KEY = ['mock', 'terms']
+// Shared with the offering and template pages, so they refresh after a save.
+const QUERY_KEY = ['terms']
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Academic Terms' }]
 const PAGE_SIZE = 10
 
@@ -183,7 +93,8 @@ function TermDialog({ term, onClose }) {
   })
 
   const errors = validate(form)
-  const shown = (field) => (touched[field] ? errors[field] : undefined)
+  // The server's rejection of a date shows next to that date.
+  const shown = (field) => (touched[field] ? errors[field] : undefined) ?? save.error?.fieldErrors?.[field]
   const change = (field) => (event) => {
     setForm((current) => ({ ...current, [field]: event.target.value }))
     save.reset()
@@ -199,6 +110,7 @@ function TermDialog({ term, onClose }) {
 
   // A duplicate name belongs next to the season and year.
   const duplicate = save.error?.status === 409
+  const onField = DATE_FIELDS.some((field) => save.error?.fieldErrors?.[field])
 
   return (
     <Modal
@@ -220,14 +132,14 @@ function TermDialog({ term, onClose }) {
       }
     >
       <form id="term-form" noValidate className="flex flex-col gap-5" onSubmit={submit}>
-        {save.error && !duplicate ? (
+        {save.error && !duplicate && !onField ? (
           <Alert tone="danger" title={term ? "Couldn't save the term." : "Couldn't create the term."}>
             {save.error.message}
           </Alert>
         ) : null}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Season" required error={shown('season') ?? (duplicate ? save.error.message : undefined)}>
+          <Field label="Season" required error={shown('season') ?? (duplicate ? `${save.error.message}. Choose another season or year, or edit that term.` : undefined)}>
             {(props) => <Select {...props} placeholder="Choose a season" options={SEASONS} value={form.season} onChange={change('season')} onBlur={blur('season')} />}
           </Field>
           <Field label="Academic year" required help={termName(form) ? `The term will be called ${termName(form)}.` : undefined} error={shown('year')}>

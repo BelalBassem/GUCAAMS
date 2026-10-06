@@ -10,6 +10,8 @@ import apiClient, { ApiError } from './apiClient.js'
 
 const TYPE_PREFIX = { LECTURE: 'L', TUTORIAL: 'T', LAB: 'P' }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+
 const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1)
 
 const emailsByName = (instructors) => Object.fromEntries(instructors.filter((instructor) => instructor.email).map((instructor) => [instructor.name, instructor.email]))
@@ -21,7 +23,8 @@ const toServerInstructors = (names, emails = {}) => names.map((name) => (emails[
 // last day of its latest one. The server stores the windows, not a flag.
 export function toTerm(term) {
   const starts = [term.registrationStart, term.advisingStart, term.scheduleSwapStart].map((date) => new Date(date).getTime())
-  const ends = [term.registrationEnd, term.advisingEnd, term.scheduleSwapEnd].map((date) => new Date(date).getTime())
+  // The server stores a date as its first instant, and the last day counts in full.
+  const ends = [term.registrationEnd, term.advisingEnd, term.scheduleSwapEnd].map((date) => new Date(date).getTime() + DAY_MS - 1)
   const now = Date.now()
   return {
     id: term._id,
