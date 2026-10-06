@@ -6,6 +6,15 @@ const assignAdvisorSchema = Joi.object({
   advisorId: Joi.string().hex().length(24).required(),
 });
 
+// Other query parameters are ignored, as before #51
+const listQuerySchema = Joi.object({
+  search: Joi.string().trim().allow('').max(100),
+}).unknown(true);
+
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function serializePerson(user) {
   return user ? { id: user._id, fullName: user.fullName, email: user.email } : null;
 }
@@ -85,9 +94,19 @@ export async function assignAdvisor(req, res, next) {
 }
 
 // #50 - View a list of all advising students, including students assigned to other advisors
+// #51 - ?search= matches part of the student ID, full name or GUC email, ignoring case
 export async function listAdvisingStudents(req, res, next) {
+  const { error, value } = listQuerySchema.validate(req.query);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+
+  const filter = { role: 'advising_student' };
+  if (value.search) {
+    const pattern = new RegExp(escapeRegex(value.search), 'i');
+    filter.$or = [{ studentId: pattern }, { fullName: pattern }, { email: pattern }];
+  }
+
   try {
-    const students = await User.find({ role: 'advising_student' })
+    const students = await User.find(filter)
       .select('fullName email studentId major currentSemester scheduleStatus assignedAdvisor updatedAt')
       .populate('assignedAdvisor', 'fullName email')
       .sort({ fullName: 1 });
@@ -105,8 +124,8 @@ export async function listAdvisingStudents(req, res, next) {
         updatedAt: student.updatedAt,
       })),
     });
-  } catch (error) {
-    return next(error);
+  } catch (listError) {
+    return next(listError);
   }
 }
 
