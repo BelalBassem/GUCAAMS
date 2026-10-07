@@ -1,7 +1,10 @@
-// The five application roles. Never type a role string inline; import from here.
+// The six application roles. Never type a role string inline; import from here.
+// STAFF is a staff account outside the advising system: a Coordinator adding it
+// makes it an ADVISOR, and removing or deactivating it makes it STAFF again.
 export const ROLES = {
   NORMAL_STUDENT: 'NORMAL_STUDENT',
   ADVISING_STUDENT: 'ADVISING_STUDENT',
+  STAFF: 'STAFF',
   ADVISOR: 'ADVISOR',
   COORDINATOR: 'COORDINATOR',
   ADMINISTRATOR: 'ADMINISTRATOR',
@@ -10,20 +13,24 @@ export const ROLES = {
 export const ROLE_LABELS = {
   [ROLES.NORMAL_STUDENT]: 'Normal student',
   [ROLES.ADVISING_STUDENT]: 'Advising student',
+  [ROLES.STAFF]: 'Staff',
   [ROLES.ADVISOR]: 'Advisor',
   [ROLES.COORDINATOR]: 'Coordinator',
   [ROLES.ADMINISTRATOR]: 'Administrator',
 }
 
 export const STUDENT_ROLES = [ROLES.NORMAL_STUDENT, ROLES.ADVISING_STUDENT]
+// The roles that work on students. STAFF is left out on purpose: it gets the
+// account pages only.
 export const STAFF_ROLES = [ROLES.ADVISOR, ROLES.COORDINATOR, ROLES.ADMINISTRATOR]
-export const ALL_ROLES = [...STUDENT_ROLES, ...STAFF_ROLES]
+export const ALL_ROLES = [...STUDENT_ROLES, ROLES.STAFF, ...STAFF_ROLES]
 
 // Where each role lands after signing in, and where it is sent when it opens
 // a route it may not access.
 export const LANDING_PATHS = {
   [ROLES.NORMAL_STUDENT]: '/schedule',
   [ROLES.ADVISING_STUDENT]: '/schedule',
+  [ROLES.STAFF]: '/profile',
   [ROLES.ADVISOR]: '/advising-students',
   [ROLES.COORDINATOR]: '/students',
   [ROLES.ADMINISTRATOR]: '/students',
