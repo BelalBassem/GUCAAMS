@@ -1,6 +1,6 @@
 import { majorCode } from '../utils/formatters.js'
 import { STUDENT_TYPES } from '../utils/roles.js'
-import { ACCOUNT_STATUS } from '../utils/statuses.js'
+import { ACCOUNT_STATUS, statusLabel } from '../utils/statuses.js'
 import apiClient from './apiClient.js'
 import { toStatus } from './authService.js'
 
@@ -63,9 +63,6 @@ export async function getStudent(studentId) {
   return { ...toStudent(data), advisorHistory: data.advisorHistory ?? [], schedule: data.schedule ?? null }
 }
 
-// The server's "no pending requests" marker; the app shows an empty list instead.
-const NO_PENDING_REQUEST = 'NONE'
-
 // GET /advising-students
 // Every advising student, including those assigned to other advisors
 // (reqs 50-53). Advisors who are members of the advising system only. The
@@ -75,7 +72,11 @@ const NO_PENDING_REQUEST = 'NONE'
 // Server:   { students: [{ id, fullName, email, studentId, major (name), majorId, currentSemester,
 //             scheduleStatus (free text), assignedAdvisor, advisingReasons, pendingRequestTypes,
 //             workflowStatus, blockingStep, updatedAt }] }
-// Returns:  [student, plus advisingReasons (ADVISING_REASONS values) and pendingRequestTypes]
+// Returns:  [student, plus
+//             advisingReasons (ADVISING_REASONS values),
+//             pendingRequestTypes (values from the filter options; ['NONE'] when nothing is pending),
+//             scheduleStatus (the stored text, 'Draft', or the workflow status's name when none is stored;
+//               what the Schedule status filter matches)]
 //           academicStanding and accountStatus are null: this list does not carry them.
 // Errors:   403 not an advisor, or an advisor removed from the advising system
 export async function getAdvisingStudents() {
@@ -83,21 +84,26 @@ export async function getAdvisingStudents() {
   return data.students.map((student) => ({
     ...toStudent({ ...student, studentType: STUDENT_TYPES.ADVISING, academicStanding: null, accountStatus: null }),
     advisingReasons: student.advisingReasons ?? [],
-    pendingRequestTypes: (student.pendingRequestTypes ?? []).filter((type) => type !== NO_PENDING_REQUEST),
+    pendingRequestTypes: student.pendingRequestTypes ?? [],
+    // A student with no stored status is filtered by the calculated one ('Not Started').
+    scheduleStatus: student.scheduleStatus ?? (student.workflowStatus ? statusLabel(student.workflowStatus) : null),
   }))
 }
 
 // GET /advising-students/filter-options
-// The advisors and request types the Advising Students filters offer (req 52).
+// What the Advising Students filters offer (req 52), each as FilterBar options.
 // Server:   { advisors: [{ id, fullName, email }], majors: [{ id, name }], advisingReasons: [{ value, label }],
 //             scheduleStatuses: [text], pendingRequestTypes: [{ value, label }] }
-// Returns:  { advisors: [{ value (User id), label }], pendingRequestTypes: [{ value, label }] }
+// Returns:  { advisors (by User id), majors (by Major id, the programme code as label),
+//             scheduleStatuses (by the server's text), pendingRequestTypes ('NONE' included) }, each [{ value, label }]
 // Errors:   as getAdvisingStudents
 export async function getAdvisingFilterOptions() {
   const { data } = await apiClient.get('/advising-students/filter-options')
   return {
     advisors: data.advisors.map((advisor) => ({ value: String(advisor.id), label: advisor.fullName })),
-    pendingRequestTypes: data.pendingRequestTypes.filter((type) => type.value !== NO_PENDING_REQUEST),
+    majors: data.majors.map((major) => ({ value: String(major.id), label: majorCode(major.name) })),
+    scheduleStatuses: data.scheduleStatuses.map((status) => ({ value: status, label: status })),
+    pendingRequestTypes: data.pendingRequestTypes,
   }
 }
 
