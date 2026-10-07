@@ -1,37 +1,34 @@
+import { useQuery } from '@tanstack/react-query'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Card from '../../components/ui/Card.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
+import { getMandatoryCourses } from '../../services/academicHistoryService.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 
 const COLUMNS = [
-  { key: 'code', header: 'Course code', mono: true },
+  { key: 'code', header: 'Course code', mono: true, width: '160px' },
   { key: 'name', header: 'Course name' },
-  { key: 'creditHours', header: 'Credit hours', mono: true, align: 'right', render: (course) => course.creditHours ?? '—' },
 ]
 
-const FAILED_COLUMNS = [
-  ...COLUMNS,
-  { key: 'grade', header: 'Last grade', mono: true, render: (course) => course.grade ?? '—' },
-]
+const FAILED_COLUMNS = [...COLUMNS, { key: 'grade', header: 'Grade', mono: true, width: '120px' }]
 
-// Provisional presentation props for req 61; API integration is deferred.
-// Each course: { id, code, name, creditHours }; failed courses may include grade.
-// null means not connected; [] means loaded with no candidates. The hub may
-// provide these lists on student.mandatoryCourses, or integration may pass props.
-// These are candidates supplied by the backend, never inferred from grades here.
-export default function MandatoryCoursesTab({
-  student,
-  failedCourses = student?.mandatoryCourses?.failedCourses ?? null,
-  unattendedCourses = student?.mandatoryCourses?.unattendedCourses ?? null,
-  loading = false,
-  error = null,
-  onRetry,
-}) {
+// Mandatory Courses tab of the student detail hub (req 61): the failed and
+// unattended courses the server names as mandatory-course candidates, never
+// inferred from grades here. Read-only in Sprint 1.
+//
+// student: { id, fullName, studentType }
+export default function MandatoryCoursesTab({ student }) {
   const { user } = useAuth()
   const permitted = user?.role === ROLES.ADVISOR || user?.role === ROLES.COORDINATOR
+  const advising = student?.studentType === STUDENT_TYPES.ADVISING
+  const { data, isPending, error, refetch } = useQuery({
+    queryKey: ['mandatory-courses', student?.id],
+    queryFn: () => getMandatoryCourses(student.id),
+    enabled: Boolean(permitted && advising),
+  })
 
   if (!permitted) {
     return <Card><EmptyState icon="lock" title="Mandatory courses are not available for your role" description="Only Advisors and Coordinators can view mandatory-course candidates." /></Card>
@@ -41,14 +38,13 @@ export default function MandatoryCoursesTab({
     return <Card><EmptyState title="Student information is not available" description="Return to the student list and open a student to view their mandatory courses." /></Card>
   }
 
-  if (student.studentType !== STUDENT_TYPES.ADVISING) {
+  if (!advising) {
     return <Card><EmptyState title="Mandatory courses apply to advising students" description="Choose another tab to view this student's information." /></Card>
   }
 
-  const ready = !loading && !error && Array.isArray(failedCourses) && Array.isArray(unattendedCourses)
   const sections = [
-    { key: 'failed', title: 'Failed courses', rows: failedCourses, columns: FAILED_COLUMNS, description: 'Courses the student has failed.', empty: 'No failed courses', emptyDescription: 'No failed courses were returned as mandatory-course candidates.' },
-    { key: 'unattended', title: 'Unattended courses', rows: unattendedCourses, columns: COLUMNS, description: 'Required courses the student has not attended.', empty: 'No unattended courses', emptyDescription: 'No unattended courses were returned as mandatory-course candidates.' },
+    { key: 'failed', title: 'Failed courses', rows: data?.failedCourses, columns: FAILED_COLUMNS, description: 'Courses the student has failed.', empty: 'No failed courses', emptyDescription: 'No failed courses were returned as mandatory-course candidates.' },
+    { key: 'unattended', title: 'Unattended courses', rows: data?.unattendedCourses, columns: COLUMNS, description: 'Required courses the student has not attended.', empty: 'No unattended courses', emptyDescription: 'No unattended courses were returned as mandatory-course candidates.' },
   ]
 
   return (
@@ -63,10 +59,8 @@ export default function MandatoryCoursesTab({
       <Alert tone="locked" title="Read-only in Sprint 1.">
         Mandatory-course candidates can be reviewed here. Removal requests are not available in this sprint.
       </Alert>
-      {loading || error ? (
-        <DataTable columns={COLUMNS} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load mandatory courses" caption="Mandatory-course candidates" />
-      ) : !ready ? (
-        <Card><EmptyState title="Mandatory-course data is not available yet" description="Failed and unattended courses will appear here once student records are connected." /></Card>
+      {isPending || error ? (
+        <DataTable columns={COLUMNS} loading={isPending} error={error} onRetry={refetch} errorTitle="Couldn't load mandatory courses" caption="Mandatory-course candidates" />
       ) : (
         sections.map((section) => (
           <section key={section.key} aria-labelledby={`${section.key}-courses-title`} className="flex flex-col gap-3">

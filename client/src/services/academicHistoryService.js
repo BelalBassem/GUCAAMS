@@ -102,3 +102,17 @@ export async function downloadTranscriptPdf(studentId, academicYear) {
     throw error
   }
 }
+
+// GET /students/:studentId/mandatory-courses   (User id)
+// An advising student's mandatory-course candidates (req 61): the courses of
+// their major recommended up to their current semester that they failed, or
+// never attended, and have not passed since. Advisors in the advising system
+// and coordinators only.
+// Server:   { failedCourses: [{ id, code, name, grade ('F') }], unattendedCourses: [{ id, code, name }] }
+// Returns:  the same; the server sends no credit hours
+// Errors:   400 not an advising student; 403 a role that may not read it; 404 no such student;
+//           409 the student's major, semester or a completed record's grade is missing or invalid
+export async function getMandatoryCourses(studentId) {
+  const { data } = await apiClient.get(`/students/${studentId}/mandatory-courses`)
+  return { failedCourses: data.failedCourses ?? [], unattendedCourses: data.unattendedCourses ?? [] }
+}
