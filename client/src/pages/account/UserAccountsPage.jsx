@@ -11,77 +11,14 @@ import Button from '../../components/ui/Button.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { getUsers, setAccountStatus } from '../../services/studentService.js'
 import { plural } from '../../utils/formatters.js'
 import { ROLES, ROLE_LABELS, isStudent } from '../../utils/roles.js'
 import { ACCOUNT_STATUS, statusOptions } from '../../utils/statuses.js'
 
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// Requirement 10 covers every user account (confirmed by Karam, 5 Oct 2026).
-// There is no user list or activation endpoint yet (backend: Karam) and no
-// service for them (frontend: Omar). Once they exist, delete this block, import
-// getUsers and setAccountStatus from the service, and change QUERY_KEY to
-// ['users']. Nothing else changes.
-//
-// Proposed contract (not agreed yet), Administrator only:
-//   GET   /users                -> { users: [{ _id, fullName, email, role, studentId?, isActive }] }
-//   PATCH /users/:id/status     { isActive: true | false } -> { id, isActive }
-//   Errors carry the server's reason (for example, an administrator can't deactivate themselves).
-// Shape this page expects:
-//   getUsers()                       -> { users: [{ id, fullName, email, role (ROLES), studentId, accountStatus (ACCOUNT_STATUS) }] }
-//   setAccountStatus(userId, status) -> { id, accountStatus }
-// ---------------------------------------------------------------------------
-const MOCK_KEY = 'mock.users'
 const { ACTIVE, INACTIVE } = ACCOUNT_STATUS
 
-const MOCK_SEED = [
-  ['u-admin', 'Hana Mostafa', 'hana.mostafa@guc.edu.eg', ROLES.ADMINISTRATOR, null, ACTIVE],
-  ['u-admin-2', 'Tarek Said', 'tarek.said@guc.edu.eg', ROLES.ADMINISTRATOR, null, ACTIVE],
-  ['u-coordinator', 'Dr. Karim Nabil', 'karim.nabil@guc.edu.eg', ROLES.COORDINATOR, null, ACTIVE],
-  ['u-advisor', 'Dr. Mona Khalil', 'mona.khalil@guc.edu.eg', ROLES.ADVISOR, null, ACTIVE],
-  ['u-advisor-2', 'Dr. Ahmed Fathy', 'ahmed.fathy@guc.edu.eg', ROLES.ADVISOR, null, ACTIVE],
-  ['u-advisor-3', 'Dr. Laila Hassan', 'laila.hassan@guc.edu.eg', ROLES.ADVISOR, null, INACTIVE],
-  ['u-advising', 'Youssef Adel', 'youssef.adel@student.guc.edu.eg', ROLES.ADVISING_STUDENT, '61-10233', ACTIVE],
-  ['u-advising-2', 'Nour Ibrahim', 'nour.ibrahim@student.guc.edu.eg', ROLES.ADVISING_STUDENT, '60-8812', ACTIVE],
-  ['u-advising-3', 'Omar Sherif', 'omar.sherif@student.guc.edu.eg', ROLES.ADVISING_STUDENT, '62-3390', INACTIVE],
-  ['u-student', 'Salma Farouk', 'salma.farouk@student.guc.edu.eg', ROLES.NORMAL_STUDENT, '64-12345', ACTIVE],
-  ['u-student-2', 'Mariam Gamal', 'mariam.gamal@student.guc.edu.eg', ROLES.NORMAL_STUDENT, '64-10872', ACTIVE],
-  ['u-student-3', 'Ali Hamdy', 'ali.hamdy@student.guc.edu.eg', ROLES.NORMAL_STUDENT, '63-5521', ACTIVE],
-  ['u-student-4', 'Farida Nabil', 'farida.nabil@student.guc.edu.eg', ROLES.NORMAL_STUDENT, '64-11906', ACTIVE],
-  ['u-student-5', 'Hassan Tawfik', 'hassan.tawfik@student.guc.edu.eg', ROLES.NORMAL_STUDENT, '63-7745', INACTIVE],
-].map(([id, fullName, email, role, studentId, accountStatus]) => ({ id, fullName, email, role, studentId, accountStatus }))
-
-function loadMock() {
-  try {
-    const stored = sessionStorage.getItem(MOCK_KEY)
-    if (stored) return JSON.parse(stored)
-  } catch {
-    // Storage unavailable: fall back to the seed.
-  }
-  return MOCK_SEED
-}
-
-function saveMock(list) {
-  try {
-    sessionStorage.setItem(MOCK_KEY, JSON.stringify(list))
-  } catch {
-    // Storage unavailable: the change lasts until the next read.
-  }
-}
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 350))
-
-function getUsers() {
-  return wait({ users: loadMock() })
-}
-
-function setAccountStatus(userId, status) {
-  saveMock(loadMock().map((u) => (u.id === userId ? { ...u, accountStatus: status } : u)))
-  return wait({ id: userId, accountStatus: status })
-}
-// --------------------------- end of temporary mock ---------------------------
-
-const QUERY_KEY = ['mock', 'users']
+const QUERY_KEY = ['users']
 const BREADCRUMBS = [{ label: 'Students' }, { label: 'User Accounts' }]
 const PAGE_SIZE = 10
 const ROLE_OPTIONS = Object.values(ROLES).map((role) => ({ value: role, label: ROLE_LABELS[role] }))
@@ -111,6 +48,7 @@ export default function UserAccountsPage() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEY })
       // Student lists and details show the account status too.
       queryClient.invalidateQueries({ queryKey: ['students'] })
+      queryClient.invalidateQueries({ queryKey: ['student', account.id] })
       setPending(null)
       toast.success(accountStatus === ACTIVE ? 'Account activated' : 'Account deactivated', {
         description: accountStatus === ACTIVE ? `${account.fullName} can sign in again.` : `${account.fullName} can no longer sign in. Their history is kept.`,
@@ -133,7 +71,7 @@ export default function UserAccountsPage() {
 
   const search = params.get('q') ?? ''
   const values = { role: params.get('role') ?? '', status: params.get('status') ?? '' }
-  const all = data?.users ?? []
+  const all = data ?? []
   const needle = search.trim().toLowerCase()
   const matching = all
     .filter((u) => !needle || `${u.fullName} ${u.email} ${u.studentId ?? ''}`.toLowerCase().includes(needle))

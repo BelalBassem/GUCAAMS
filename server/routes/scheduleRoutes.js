@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
-import { getMyRegisteredCourses, getSwapEligibleGroups, getStudentSchedule } from '../controllers/scheduleController.js';
+import { groupSchedulingUnavailable } from '../middleware/groupSchedulingUnavailable.js';
 
 const router = Router();
 
@@ -11,7 +11,7 @@ router.get('/my-courses', requireAuth, (req, res, next) => {
     return res.status(403).json({ error: 'Access denied: only students can view registered courses' });
   }
   return next();
-}, getMyRegisteredCourses);
+}, groupSchedulingUnavailable);
 
 // Eligible groups for whole-schedule swap (#34)
 router.get('/swap-eligible-groups', requireAuth, (req, res, next) => {
@@ -20,9 +20,9 @@ router.get('/swap-eligible-groups', requireAuth, (req, res, next) => {
     return res.status(403).json({ error: 'Access denied: only normal students can view swap eligible groups' });
   }
   return next();
-}, getSwapEligibleGroups);
+}, groupSchedulingUnavailable);
 
 // View a student's current weekly schedule (#31)
-router.get('/view/:studentId', requireAuth, getStudentSchedule);
+router.get('/view/:studentId', requireAuth, groupSchedulingUnavailable);
 
 export default router;
