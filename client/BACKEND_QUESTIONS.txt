@@ -1,14 +1,15 @@
 ACL ADVISING SYSTEM - QUESTIONS FROM THE FRONTEND TO THE BACKEND TEAM
-Updated: 6 Oct 2026, from the code on main. Sprint 1 deadline: Sat 10 Oct 2026.
+Updated: 7 Oct 2026, from the code on main. Sprint 1 deadline: Sat 10 Oct 2026.
 
 These are the points the frontend could not settle by reading server/. Each
 section is for one backend owner. If something listed as "not on main" is
 already on your branch, just say when it will be merged and what the path and
 response look like.
 
-Most urgent: Mariam 6.1 and Habiba 7.1.
-They block the most pages. Mazen's blockers from 5 Oct are solved; his
-section now holds follow-ups only.
+Most urgent: Karam 3.2 (no list of user accounts, req 10), Habiba 7.4 (no
+mandatory-course endpoint, req 61) and Mariam 6.1 (what the schedule
+responses leave out, req 33). Every other Sprint 1 page now runs on the real
+API.
 
 CONTENTS
   1. Everyone
@@ -112,9 +113,20 @@ STILL OPEN
     semester yet; the Students pages (reqs 6-8) will filter in the browser
     unless you add them.
 
-3.2 Activate/deactivate account (req 10)
-    Not on main. What are the path and the request and response shapes?
-    (Notifications, req 5, are on main and integrated since 6 Oct.)
+3.2 Activate/deactivate account (req 10)  (PARTLY ANSWERED, 7 Oct)
+    PATCH /users/:id/status is on main and integrated: an administrator
+    activates or deactivates a student from the student's Overview tab.
+    STILL OPEN: there is no GET /users, so the User Accounts page cannot list
+    coordinators, advisors and administrators, and their accounts cannot be
+    reached. Needed: GET /users (administrator only) answering
+    [{ id, fullName, email, role, studentId, accountStatus }].
+
+3.6 One student's details (req 9)  (ANSWERED, 7 Oct)
+    GET /users/students/:id is on main and integrated for coordinators and
+    administrators. Advisors get 403, so for an advisor the student hub takes
+    the student from Menna's list, which has no academic standing and no
+    account status: both show "Not available" to an advisor. Is that intended
+    for req 53?
 
 3.3 Profile values
     academicStanding and scheduleStatus are free text in the User model (the
@@ -170,62 +182,104 @@ STILL OPEN
 5. MENNA (reqs 11-15, 50-53)
 ==============================================================================
 
-5.1 Advising-student list for advisors (reqs 50-53)
-    Not on main. What are the path, the filters and the fields per student?
+5.1 Advising-student list for advisors (reqs 50-53)  (ANSWERED, 7 Oct)
+    GET /advising-students and /advising-students/filter-options are on main
+    and integrated. The page reads the whole list once and searches and
+    filters in the browser.
 
-5.2 Assigning an advisor (req 14)
-    PUT /advising-students/:id/advisor needs the student's User _id. Which
-    list does the coordinator pick the student from: yours, or Karam's
-    student directory?
+5.2 Assigning an advisor (req 14)  (ANSWERED)
+    The coordinator picks the student from Karam's student directory.
 
 5.3 Advisor history
-    advisorHistory is stored on the student but no endpoint returns it. Does
-    any Sprint 1 screen need to show it?
+    GET /users/students/:id now returns advisorHistory. No Sprint 1 screen
+    shows it yet. Should the Overview tab list it?
+
+5.4 Workflow status of an advising student  (OPEN, with Karam)
+    workflowStatus is always NOT_STARTED for an advising student, even when a
+    processed schedule exists, and the scheduleStatus filter reads a separate
+    free-text field that nothing sets. The list and the hub header therefore
+    say "Not Started" while the Schedule tab says "Processed". Which one is
+    the status of reqs 6 and 52?
 
 
 ==============================================================================
 6. MARIAM (reqs 31-34, 49, 89)
 ==============================================================================
 
-6.1 Schedule endpoints (BLOCKER for reqs 31-34, 49)
-    There are no schedule routes on main. The frontend proposed these in
-    client/src/services/scheduleService.js, with the response shapes written
-    above each function:
-      GET /schedules/me
-      GET /schedules/me/swap-groups
-      GET /students/:studentId/schedule
-    Please confirm or correct the paths and shapes.
+The three schedule endpoints are on main and integrated (7 Oct):
+  GET /schedule/view/:studentId, /schedule/my-courses,
+  /schedule/swap-eligible-groups
 
-6.2 Advising students' schedules
-    Mazen's Schedule model covers normal students only (it requires a
-    template). Where does an advising student's schedule come from in
-    Sprint 1?
+6.1 What the responses leave out  (OPEN)
+    a. No group number per lecture, tutorial or lab. The timetable shows the
+       course, type and room only.
+    b. No instructors. Req 33 lists them; the offering's groups have them.
+    c. Only the first meeting of each group (group.meetings[0]). A lecture
+       with two sessions a week, or a weekly and an alternate-week session,
+       shows once.
+    d. No term, no study group number and no "last updated" time. The
+       frontend reads the term from GET /terms.
+    e. my-courses answers only for a processed schedule, so an advising
+       student reviewing a schedule has no credit hours (req 32).
 
-6.3 Download and print (req 49)
-    Does the server produce a PDF, or does the browser print the page?
+6.2 Advising students' schedules  (OPEN)
+    The Schedule model still requires a template and its status is active,
+    processed or archived; getStudentSchedule asks for 'draft' and 'Ready for
+    Student Review', which can never be stored. So an advising student has
+    no schedule in Sprint 1. Is that Sprint 2 work?
+
+6.3 Download and print (req 49)  (ANSWERED by the code)
+    The browser prints the page; "Download PDF" opens the print window with
+    "Save as PDF". No server work is needed.
 
 6.4 Wallet (req 89)
     The wallet routes accept any signed-in user. Should they be limited to
     advising students, as the page is?
+
+6.5 Who may see a normal student's schedule  (OPEN)
+    Coordinators and advisors get 403 on a normal student's schedule; only an
+    administrator may read it. A coordinator assigns those schedules (req
+    30). Intended?
+
+6.6 The student's own group in the swap list  (OPEN)
+    swap-eligible-groups includes the student's own group. The frontend
+    removes the group whose week is identical to the student's. Please leave
+    it out on the server, or send the student's studyGroupNumber.
 
 
 ==============================================================================
 7. HABIBA (reqs 54-58, 61)
 ==============================================================================
 
-7.1 Endpoints
-    No routes for academic history, transcript, transcript PDF, preferences
-    or mandatory-course candidates are on main. When will they be merged,
-    and what are the paths?
+On main and integrated (7 Oct): academic history, transcript and its PDF,
+preferences (GET and PUT /preferences/me, GET /students/:id/preferences).
 
-7.2 Preferences shape (reqs 57, 58)
-    The frontend proposed a shape in client/src/services/preferencesService.js:
-    day preferences, time ranges, ranked groups, a note and a priority order,
-    with GET /preferences/me, PUT /preferences/me and
-    GET /students/:studentId/preferences. Please confirm it or send yours.
+7.1 Your change to the transcript page
+    client/ had three faults after PRs #72 and #76: it compared the student
+    with user._id (the app's user has id), so an advising student never saw
+    their own transcript; Download PDF stayed disabled; and
+    services/academicService.js repeated academicHistoryService.js. They are
+    fixed and the two services are one. Please send client/ changes through
+    Omar, as the rest of the team does.
 
-7.3 Preferences deadline
-    Is the deadline for submitting preferences the term's advisingEnd?
+7.2 Preferences shape (reqs 57, 58)  (ANSWERED)
+    As proposed, with the request wrapped as { preferences } and group
+    numbers as numbers.
+
+7.3 Preferences deadline  (ANSWERED)
+    The term's advisingEnd.
+
+7.4 Mandatory-course candidates (req 61)  (OPEN, BLOCKER)
+    No endpoint. Needed for an advising student: failed courses and
+    unattended courses, each { id, code, name, creditHours, grade }.
+
+7.5 Transcript periods
+    Every year answers with all six periods, empty or not. The page shows
+    only those with results.
+
+7.6 PDF download errors
+    downloadTranscriptPdf calls doc.pipe(res) twice. It works, but please
+    remove the second call.
 
 
 ==============================================================================
@@ -236,8 +290,12 @@ Working against the real API, with no mock data:
   - Login, reset password and log out (reqs 1, 2, 3)
   - Profile, with the advisor card for advising students (reqs 4, 15)
   - Notification bell and Notifications page (req 5)
+  - Students list, search, filters and detail hub (reqs 6-9)
+  - Activate or deactivate a student's account (req 10, students only)
+  - Advisors: list, add by email, remove (reqs 11, 12)
+  - Assign or reassign advisor (req 14)
   - Academic Terms: list, create, edit (reqs 16, 17)
-  - Course Catalogue: list, add, edit, delete (reqs 18-21)
+  - Course Catalogue: list, add, edit, delete, CSV import (reqs 18-21, 128)
   - Course Offerings list with publish and unpublish (reqs 23, 27)
   - Add offering, with or without its groups (req 22)
   - Offering page: edit instructors and eligible groups; add, edit and delete
@@ -246,21 +304,14 @@ Working against the real API, with no mock data:
   - Schedule Templates: list, create, place groups on the timetable, save,
     publish, unpublish and edit a published template (reqs 28, 29)
   - Group Assignments: list students and groups, assign and move (req 30)
-
-Page built, endpoint on main, not connected yet (frontend work, Omar):
-  - Students list, search, filters and detail hub (reqs 6-9): GET /users/students
-  - Advisors: list, add by email, remove (reqs 11, 12): /advisors
-  - Assign or reassign advisor (req 14): PUT /advising-students/:id/advisor
-  - Academic History (req 54): GET /academic-history/:studentId
-  - Wallet (req 89): GET /wallet/balance, GET /wallet/transactions
+  - My Schedule, My Courses, Schedule Swap, the student Schedule tab,
+    download and print (reqs 31-34, 49), within the limits in 6.1
+  - Advising Students list, search and filters (reqs 50-53)
+  - Academic History (req 54)
+  - Transcript and its PDF (reqs 55, 56)
+  - Preferences and the Preferences tab (reqs 57, 58)
+  - Wallet (req 89)
 
 Page built, waiting for the backend:
-  - Activate or deactivate an account (req 10): no endpoint (3.2)
-  - Advising Students list for advisors (reqs 50-53): GET /users/students is
-    for coordinators and administrators only
-  - Transcript and its PDF (reqs 55, 56): no endpoint
-  - Mandatory Courses tab (req 61): no endpoint
-  - Catalogue CSV import (req 128): no endpoint
-  - My Schedule, My Courses, Schedule Swap, student Schedule tab, download
-    and print (reqs 31-34, 49): no /schedules endpoints (6.1)
-  - Preferences and the Preferences tab (reqs 57, 58): no endpoints (7.1, 7.2)
+  - User Accounts page (req 10, accounts that are not students): no GET /users (3.2)
+  - Mandatory Courses tab (req 61): no endpoint (7.4)
