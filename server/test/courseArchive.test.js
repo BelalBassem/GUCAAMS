@@ -3,6 +3,8 @@ import test from 'node:test';
 import mongoose from 'mongoose';
 import Course from '../models/courseModel.js';
 import { archiveCourse } from '../controllers/courseController.js';
+import OfferingTermLock from '../models/offeringTermLockModel.js';
+import CourseOffering from '../models/courseOfferingModel.js';
 
 function response() {
   return {
@@ -14,6 +16,9 @@ function response() {
 }
 const unexpected = (error) => { throw error; };
 function mockSession(t) {
+  t.mock.method(OfferingTermLock, 'init', async () => {});
+  t.mock.method(OfferingTermLock, 'updateOne', async () => {});
+  t.mock.method(CourseOffering, 'find', () => ({ select() { return this; }, session: async () => [] }));
   const session = {
     withTransaction: t.mock.fn(async (work, options) => {
       assert.deepEqual(options, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
