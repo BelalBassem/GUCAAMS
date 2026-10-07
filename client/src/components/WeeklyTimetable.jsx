@@ -1,5 +1,5 @@
 import { cn } from '../utils/cn.js'
-import { DAYS, SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, SLOTS, WEEK_PATTERNS, WEEK_PATTERN_LABELS, cellClashes, cellSignature, groupByCell, isAlternating } from '../utils/timetable.js'
+import { DAYS, SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, SLOTS, WEEK_PATTERNS, WEEK_PATTERN_LABELS, cellClashes, cellSignature, groupByCell, isAlternating, sessionPlace } from '../utils/timetable.js'
 import Icon from './ui/Icon.jsx'
 
 // In print the type is told apart by border style, not colour.
@@ -47,8 +47,8 @@ function SessionBlock({ session, time, compact, print, clash, different, editabl
       <span className="truncate font-mono text-[11px] leading-3.5">
         <abbr title={SESSION_TYPE_LABELS[session.type]} className="font-semibold uppercase no-underline">
           {SHORT_LABELS[session.type]}
-        </abbr>{' '}
-        · {session.group}
+        </abbr>
+        {session.group ? ` · ${session.group}` : null}
       </span>
       <span className="truncate font-mono text-[11px] leading-3.5">{session.room}</span>
     </>
@@ -69,7 +69,7 @@ function SessionBlock({ session, time, compact, print, clash, different, editabl
       {/* The seats pill drops to its own line when the block is too narrow for both. */}
       <span className="mt-auto flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 whitespace-nowrap font-mono text-[11.5px] leading-3.5">
         <span className={capacity ? undefined : 'truncate'}>
-          {session.group} · {session.room}
+          {sessionPlace(session)}
           {isAlternating(session) ? (
             <>
               {' · '}
