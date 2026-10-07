@@ -5,9 +5,10 @@ import mongoose from 'mongoose';
 import { closedAdvisorHistory } from './models/userModel.js';
 
 // Advisors are now staff members who are currently added to the advising system (#11, #12):
-// role 'advisor' while added, 'staff' otherwise. This converts every 'advisor' account that is not
-// currently in the advising system to 'staff'. Under the old model that meant advisingMembership.isMember
-// was not true. Any student still assigned to a converted account is unassigned, as #12 would do.
+// role 'advisor' while added, 'staff' otherwise. For data written under the old model, this converts
+// every 'advisor' account whose advisingMembership says it is not in the advising system to 'staff'.
+// Accounts without an advisingMembership value were created under the new model and are left alone.
+// Any student still assigned to a converted account is unassigned, as #12 would do.
 // Running it again changes nothing. Preview by default; pass --apply to write.
 //
 // The old advisingMembership values are left in place on purpose: branches that still use them keep
@@ -18,14 +19,15 @@ dotenv.config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
 
 export async function runAdvisorRoleMigration(db, { apply = false } = {}) {
   const users = db.collection('users');
+  const oldModelNonMember = { role: 'advisor', advisingMembership: { $exists: true }, 'advisingMembership.isMember': { $ne: true } };
   const toConvert = await users
-    .find({ role: 'advisor', 'advisingMembership.isMember': { $ne: true } }, { projection: { email: 1 } })
+    .find(oldModelNonMember, { projection: { email: 1 } })
     .sort({ email: 1 })
     .toArray();
-  const staying = await users.countDocuments({ role: 'advisor', 'advisingMembership.isMember': true });
+  const staying = await users.countDocuments({ role: 'advisor' }) - toConvert.length;
 
   console.log(`Database: ${db.databaseName}`);
-  console.log(`Advisors staying advisors (currently in the advising system): ${staying}`);
+  console.log(`Advisors staying advisors: ${staying}`);
   console.log(`Advisors becoming staff (not in the advising system): ${toConvert.length}`);
   for (const user of toConvert) {
     const assigned = await users.countDocuments({ assignedAdvisor: user._id });
@@ -40,7 +42,7 @@ export async function runAdvisorRoleMigration(db, { apply = false } = {}) {
   for (const user of toConvert) {
     // Same condition as the preview, so an account added in the meantime is left alone
     const result = await users.updateOne(
-      { _id: user._id, role: 'advisor', 'advisingMembership.isMember': { $ne: true } },
+      { _id: user._id, ...oldModelNonMember },
       { $set: { role: 'staff', updatedAt: endedAt } }
     );
     if (result.modifiedCount !== 1) continue;

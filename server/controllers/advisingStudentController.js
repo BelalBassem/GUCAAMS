@@ -225,7 +225,7 @@ async function findAdvisingStudents(filter) {
 export async function getFilterOptions(req, res, next) {
   try {
     const [advisors, majors] = await Promise.all([
-      User.find({ role: 'advisor', 'advisingMembership.isMember': true }).select('fullName email').sort({ fullName: 1 }),
+      User.find({ role: 'advisor' }).select('fullName email').sort({ fullName: 1 }),
       Major.find().select('name').sort({ name: 1 }),
     ]);
     return res.json({
