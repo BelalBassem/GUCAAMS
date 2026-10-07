@@ -14,34 +14,35 @@ const emailSchema = Joi.object({
     }),
 });
 
+// Staff members who can be in the advising system: 'staff' (not an advisor now) or 'advisor' (an advisor now)
+const ADVISING_STAFF_ROLES = ['staff', 'advisor'];
+
 function serializeAdvisor(user) {
   return {
     id: user._id,
     fullName: user.fullName,
     email: user.email,
+    role: user.role,
     isActive: user.isActive,
-    isMember: user.advisingMembership?.isMember === true,
-    addedAt: user.advisingMembership?.addedAt ?? null,
-    removedAt: user.advisingMembership?.removedAt ?? null,
   };
 }
 
-// Finds an existing advisor account by email; responds and returns null when there is none
-async function findAdvisorByEmail(email, res) {
+// Finds an existing staff member by email; responds and returns null when there is none
+async function findStaffByEmail(email, res) {
   const user = await User.findOne({ email });
   if (!user) {
     res.status(404).json({ error: 'No user exists with this email' });
     return null;
   }
-  if (user.role !== 'advisor') {
-    res.status(400).json({ error: 'This user is not an advisor' });
+  if (!ADVISING_STAFF_ROLES.includes(user.role)) {
+    res.status(400).json({ error: 'This user is not a staff member' });
     return null;
   }
   return user;
 }
 
-// #13 - Tell the advisor they were added to or removed from the advising system. The membership
-// change has already been saved, so a failed email is reported to the caller instead of undoing it.
+// #13 - Tell the staff member they were added to or removed from the advising system. The change has
+// already been saved, so a failed email is reported to the caller instead of undoing it.
 async function sendMembershipEmail(advisor, added) {
   const subject = added
     ? 'ACL Advising System - You have been added as an advisor'
@@ -59,49 +60,88 @@ async function sendMembershipEmail(advisor, added) {
   }
 }
 
-// Advisors currently in the advising system (e.g. to choose one when assigning a student)
+// Takes an advisor out of the advising system: their role becomes 'staff' again (the user is never
+// deleted) and their current students become unassigned, closing each open advisorHistory entry.
+// Used by #12, and meant for account deactivation (#10) as well. Returns null when the user is not an
+// advisor, otherwise { advisor, unassignedStudents }.
+export async function endAdvising(advisorId, endedBy) {
+  const endedAt = new Date();
+  // The role changes first, so no new student can be assigned to them while the rest runs
+  const advisor = await User.findOneAndUpdate(
+    { _id: advisorId, role: 'advisor' },
+    { $set: { role: 'staff' } },
+    { returnDocument: 'after' }
+  );
+  if (!advisor) return null;
+
+  const students = await User.find({ assignedAdvisor: advisor._id })
+    .select('fullName email studentId')
+    .sort({ fullName: 1 });
+  // Each student's pointer and history change together
+  await User.collection.updateMany({ assignedAdvisor: advisor._id }, [
+    {
+      $set: {
+        advisorHistory: closedAdvisorHistory(endedAt, endedBy, 'advisor_removed'),
+        updatedAt: endedAt,
+      },
+    },
+    { $unset: 'assignedAdvisor' },
+  ]);
+
+  return {
+    advisor,
+    unassignedStudents: students.map((student) => ({
+      id: student._id,
+      fullName: student.fullName,
+      email: student.email,
+      studentId: student.studentId ?? null,
+    })),
+  };
+}
+
+// Staff members currently in the advising system (e.g. to choose one when assigning a student)
 export async function listAdvisors(req, res, next) {
   try {
-    const advisors = await User.find({ role: 'advisor', 'advisingMembership.isMember': true }).sort({ fullName: 1 });
+    const advisors = await User.find({ role: 'advisor' }).sort({ fullName: 1 });
     return res.json({ advisors: advisors.map(serializeAdvisor) });
   } catch (error) {
     return next(error);
   }
 }
 
-// #11 - Look up an advisor by GUC email so their full name can be shown before adding them
+// #11 - Look up a staff member by GUC email so their full name can be shown before adding them
 export async function lookupAdvisor(req, res, next) {
   const { error, value } = emailSchema.validate(req.query);
   if (error) return res.status(400).json({ error: error.details[0].message });
 
   try {
-    const advisor = await findAdvisorByEmail(value.email, res);
-    if (!advisor) return;
-    return res.json({ advisor: serializeAdvisor(advisor) });
+    const staff = await findStaffByEmail(value.email, res);
+    if (!staff) return;
+    return res.json({ advisor: serializeAdvisor(staff) });
   } catch (lookupError) {
     return next(lookupError);
   }
 }
 
-// #11 - Add an existing advisor account to the advising system using its GUC email
+// #11 - Add an existing staff member to the advising system using their GUC email, making them an advisor
 export async function addAdvisor(req, res, next) {
   const { error, value } = emailSchema.validate(req.body);
   if (error) return res.status(400).json({ error: error.details[0].message });
 
   try {
-    const existing = await findAdvisorByEmail(value.email, res);
+    const existing = await findStaffByEmail(value.email, res);
     if (!existing) return;
     if (!existing.isActive) {
-      return res.status(409).json({ error: 'This advisor account is deactivated' });
+      return res.status(409).json({ error: 'This staff account is deactivated' });
     }
-    if (existing.advisingMembership?.isMember) {
+    if (existing.role === 'advisor') {
       return res.status(409).json({ error: 'This advisor is already in the advising system' });
     }
 
     // The conditions are repeated so a concurrent add or deactivation cannot slip in
     const advisor = await User.findOneAndUpdate(
-      { _id: existing._id, role: 'advisor', isActive: true, 'advisingMembership.isMember': { $ne: true } },
-      { $set: { advisingMembership: { isMember: true, addedAt: new Date() } } },
+      { _id: existing._id, role: 'staff', isActive: true },
+      { $set: { role: 'advisor' } },
       { returnDocument: 'after' }
     );
     if (!advisor) {
@@ -115,50 +155,25 @@ export async function addAdvisor(req, res, next) {
   }
 }
 
-// #12 - Remove an advisor from the advising system using their GUC email. The user and their history
-// are kept; their current students become unassigned so they can be reassigned (#14).
+// #12 - Remove an advisor from the advising system using their GUC email. They stay a staff member and
+// keep their history; their current students become unassigned so they can be reassigned (#14).
 export async function removeAdvisor(req, res, next) {
   const { error, value } = emailSchema.validate({ email: req.params.email });
   if (error) return res.status(400).json({ error: error.details[0].message });
 
   try {
-    const existing = await findAdvisorByEmail(value.email, res);
+    const existing = await findStaffByEmail(value.email, res);
     if (!existing) return;
 
-    const removedAt = new Date();
-    const advisor = await User.findOneAndUpdate(
-      { _id: existing._id, role: 'advisor', 'advisingMembership.isMember': true },
-      { $set: { 'advisingMembership.isMember': false, 'advisingMembership.removedAt': removedAt } },
-      { returnDocument: 'after' }
-    );
-    if (!advisor) {
-      return res.status(409).json({ error: 'This advisor is not in the advising system' });
+    const result = await endAdvising(existing._id, req.user._id);
+    if (!result) {
+      return res.status(409).json({ error: 'This staff member is not in the advising system' });
     }
 
-    const students = await User.find({ assignedAdvisor: advisor._id })
-      .select('fullName email studentId')
-      .sort({ fullName: 1 });
-    // Each student's pointer and history change together; new assignments are already blocked
-    // because the advisor is no longer a member
-    await User.collection.updateMany({ assignedAdvisor: advisor._id }, [
-      {
-        $set: {
-          advisorHistory: closedAdvisorHistory(removedAt, req.user._id, 'advisor_removed'),
-          updatedAt: removedAt,
-        },
-      },
-      { $unset: 'assignedAdvisor' },
-    ]);
-
-    const emailSent = await sendMembershipEmail(advisor, false);
+    const emailSent = await sendMembershipEmail(result.advisor, false);
     return res.json({
-      advisor: serializeAdvisor(advisor),
-      unassignedStudents: students.map((student) => ({
-        id: student._id,
-        fullName: student.fullName,
-        email: student.email,
-        studentId: student.studentId ?? null,
-      })),
+      advisor: serializeAdvisor(result.advisor),
+      unassignedStudents: result.unassignedStudents,
       emailSent,
     });
   } catch (removeError) {
