@@ -117,11 +117,24 @@ export async function getStudentPreferences(req, res, next) {
   try {
     const studentId = req.params.studentId;
 
-    // 1. Find active term
+    // 1. Validate the target user's ID and advising-student role
+    if (!mongoose.isValidObjectId(studentId)) {
+      return res.status(400).json({ error: 'Invalid student ID' });
+    }
+
+    const student = await User.findById(studentId).select('role');
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    if (student.role !== 'advising_student') {
+      return res.status(400).json({ error: 'Target user is not an advising student' });
+    }
+
+    // 2. Find active term
     const currentTerm = await AcademicTerm.findOne({ isActive: true });
     if (!currentTerm) return res.status(404).json({ error: 'No active academic term found' });
 
-    // 2. Find preferences for the target student
+    // 3. Find preferences for the target student
     const prefDoc = await Preference.findOne({ student: studentId, term: currentTerm._id });
 
     if (!prefDoc) {
