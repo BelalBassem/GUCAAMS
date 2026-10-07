@@ -1,15 +1,13 @@
 ACL ADVISING SYSTEM - QUESTIONS FROM THE FRONTEND TO THE BACKEND TEAM
-Updated: 7 Oct 2026, from the code on main. Sprint 1 deadline: Sat 10 Oct 2026.
+Updated: 8 Oct 2026, from the code on main. Sprint 1 deadline: Sat 10 Oct 2026.
 
 These are the points the frontend could not settle by reading server/. Each
 section is for one backend owner. If something listed as "not on main" is
 already on your branch, just say when it will be merged and what the path and
 response look like.
 
-Most urgent: Karam 3.2 (no list of user accounts, req 10), Habiba 7.4 (no
-mandatory-course endpoint, req 61) and Mariam 6.1 (what the schedule
-responses leave out, req 33). Every other Sprint 1 page now runs on the real
-API.
+Most urgent: Mariam 6.1 (what the schedule responses leave out, req 33).
+Every Sprint 1 page now runs on the real API; nothing is left on mock data.
 
 CONTENTS
   1. Everyone
@@ -113,20 +111,17 @@ STILL OPEN
     semester yet; the Students pages (reqs 6-8) will filter in the browser
     unless you add them.
 
-3.2 Activate/deactivate account (req 10)  (PARTLY ANSWERED, 7 Oct)
-    PATCH /users/:id/status is on main and integrated: an administrator
-    activates or deactivates a student from the student's Overview tab.
-    STILL OPEN: there is no GET /users, so the User Accounts page cannot list
-    coordinators, advisors and administrators, and their accounts cannot be
-    reached. Needed: GET /users (administrator only) answering
-    [{ id, fullName, email, role, studentId, accountStatus }].
+3.2 Activate/deactivate account (req 10)  (ANSWERED, 8 Oct)
+    PATCH /users/:id/status and GET /users are on main and integrated: the
+    User Accounts page lists every account and an administrator activates or
+    deactivates any of them, or a student from the student's Overview tab.
 
 3.6 One student's details (req 9)  (ANSWERED, 7 Oct)
     GET /users/students/:id is on main and integrated for coordinators and
-    administrators. Advisors get 403, so for an advisor the student hub takes
-    the student from Menna's list, which has no academic standing and no
-    account status: both show "Not available" to an advisor. Is that intended
-    for req 53?
+    administrators. Advisors get 403, so for an advisor the student hub reads
+    Menna's GET /advising-students/:id (integrated 8 Oct), which has no
+    academic standing and no account status: both show "Not available" to an
+    advisor. Is that intended for req 53?
 
 3.3 Profile values
     academicStanding and scheduleStatus are free text in the User model (the
@@ -269,9 +264,15 @@ preferences (GET and PUT /preferences/me, GET /students/:id/preferences).
 7.3 Preferences deadline  (ANSWERED)
     The term's advisingEnd.
 
-7.4 Mandatory-course candidates (req 61)  (OPEN, BLOCKER)
-    No endpoint. Needed for an advising student: failed courses and
-    unattended courses, each { id, code, name, creditHours, grade }.
+7.4 Mandatory-course candidates (req 61)  (ANSWERED, 8 Oct)
+    GET /students/:studentId/mandatory-courses is on main and integrated in
+    the Mandatory Courses tab. It sends { id, code, name } and the grade F,
+    with no credit hours, so the tab shows none. Two things to confirm:
+    a. A course with no record at all counts as unattended, so a semester 5
+       student with few records gets every earlier course of the major (31
+       in our test). Intended?
+    b. A completed record with an unrecognised grade makes the whole request
+       fail with 409, and the tab shows that message instead of the lists.
 
 7.5 Transcript periods
     Every year answers with all six periods, empty or not. The page shows
@@ -291,7 +292,7 @@ Working against the real API, with no mock data:
   - Profile, with the advisor card for advising students (reqs 4, 15)
   - Notification bell and Notifications page (req 5)
   - Students list, search, filters and detail hub (reqs 6-9)
-  - Activate or deactivate a student's account (req 10, students only)
+  - User Accounts: list every account, activate or deactivate (req 10)
   - Advisors: list, add by email, remove (reqs 11, 12)
   - Assign or reassign advisor (req 14)
   - Academic Terms: list, create, edit (reqs 16, 17)
@@ -306,12 +307,11 @@ Working against the real API, with no mock data:
   - Group Assignments: list students and groups, assign and move (req 30)
   - My Schedule, My Courses, Schedule Swap, the student Schedule tab,
     download and print (reqs 31-34, 49), within the limits in 6.1
-  - Advising Students list, search and filters (reqs 50-53)
+  - Advising Students list, search, filters and details (reqs 50-53)
   - Academic History (req 54)
   - Transcript and its PDF (reqs 55, 56)
   - Preferences and the Preferences tab (reqs 57, 58)
+  - Mandatory Courses tab (req 61)
   - Wallet (req 89)
 
-Page built, waiting for the backend:
-  - User Accounts page (req 10, accounts that are not students): no GET /users (3.2)
-  - Mandatory Courses tab (req 61): no endpoint (7.4)
+Page built, waiting for the backend: none.
