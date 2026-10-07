@@ -66,6 +66,18 @@ export function formatTerm(season, year) {
   return year ? `${name} ${year}` : name
 }
 
+// The server stores a major by its full name; tables and filters show the
+// programme code. A major that is not listed here is shown by its name.
+const MAJOR_CODES = {
+  'Computer Science and Engineering': 'CSEN',
+  'Digital Media Engineering and Technology': 'DMET',
+}
+
+// "CSEN" from "Computer Science and Engineering"
+export function majorCode(name) {
+  return MAJOR_CODES[name] ?? name ?? ''
+}
+
 // "SF" from "Salma Farouk"; titles such as "Dr." are skipped.
 export function initials(name = '') {
   return name

@@ -5,12 +5,15 @@ import {
   createCourseOffering, listCourseOfferings, getCourseOffering,
   updateCourseOffering, updateOfferingGroup, updateOfferingMeeting,
   deleteCourseOffering, deleteOfferingGroup, deleteOfferingMeeting,
+  addOfferingGroup, addOfferingMeeting,
 } from '../controllers/courseOfferingController.js';
 
 const router = Router();
 router.get('/', requireAuth, requireRole('administrator'), listCourseOfferings);
 router.get('/:id', requireAuth, requireRole('administrator'), getCourseOffering);
 router.post('/', requireAuth, requireRole('administrator'), createCourseOffering);
+router.post('/:id/groups', requireAuth, requireRole('administrator'), addOfferingGroup);
+router.post('/:id/groups/:groupId/meetings', requireAuth, requireRole('administrator'), addOfferingMeeting);
 router.patch('/:id/publication', requireAuth, requireRole('administrator'), setOfferingPublication);
 router.patch('/:id', requireAuth, requireRole('administrator'), updateCourseOffering);
 router.patch('/:id/groups/:groupId', requireAuth, requireRole('administrator'), updateOfferingGroup);

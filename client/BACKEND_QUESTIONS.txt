@@ -1,0 +1,317 @@
+ACL ADVISING SYSTEM - QUESTIONS FROM THE FRONTEND TO THE BACKEND TEAM
+Updated: 7 Oct 2026, from the code on main. Sprint 1 deadline: Sat 10 Oct 2026.
+
+These are the points the frontend could not settle by reading server/. Each
+section is for one backend owner. If something listed as "not on main" is
+already on your branch, just say when it will be merged and what the path and
+response look like.
+
+Most urgent: Karam 3.2 (no list of user accounts, req 10), Habiba 7.4 (no
+mandatory-course endpoint, req 61) and Mariam 6.1 (what the schedule
+responses leave out, req 33). Every other Sprint 1 page now runs on the real
+API.
+
+CONTENTS
+  1. Everyone
+  2. Mazen   (reqs 22, 23, 25-30)
+  3. Karam   (reqs 1-10)
+  4. Belal   (reqs 16-21, 128)
+  5. Menna   (reqs 11-15, 50-53)
+  6. Mariam  (reqs 31-34, 49, 89)
+  7. Habiba  (reqs 54-58, 61)
+  8. What is already integrated
+
+
+==============================================================================
+1. EVERYONE
+==============================================================================
+
+1.1 Test accounts
+    Is there one seeded account per role (email and password) in the shared
+    database, and a seed script that creates them? The only seed scripts on
+    main are for courses, majors and wallets.
+
+1.2 Which field failed
+    Every error comes back as { error: "message" } only. Can a validation
+    failure also name the field, for example { error, field: "room" }? Then a
+    form can show the message next to the input. Today the frontend matches
+    the wording of a few messages (room double booked, group number taken,
+    capacity below assigned) to place them, which breaks if the wording changes.
+
+
+==============================================================================
+2. MAZEN (reqs 22, 23, 25-30)
+==============================================================================
+
+SOLVED BY YOUR 5 OCT CHANGES - thank you, all integrated:
+  - 90-minute slots: meetings are day + slot (1-5) + weekPattern + room
+  - odd hours as an alternate-week session (ODD_WEEKS / EVEN_WEEKS)
+  - POST /offerings/:id/groups and POST .../groups/:groupId/meetings
+  - capacity can be changed on a published or assigned offering
+  - GET /schedule-assignments?termId= (counts, remaining capacity, assignments)
+  - term dates in GET /schedule-templates/options
+
+STILL OPEN
+
+2.1 Two instructor lists  (ANSWERED by Mazen, 6 Oct)
+    Both stay. The offering's list is the whole course staff. A group's list
+    is who actually teaches it: the lecturer for a lecture, the TAs for a
+    tutorial or lab. The original question was:
+    An offering has instructors and now each group has its own, required
+    before publishing. Which list should students see on their schedule
+    (req 33)? Is the offering-level list still needed? For now the frontend
+    starts a new group with the offering's instructors and lets the
+    administrator change them.
+
+2.2 Meetings saved before slots  (ANSWERED by Mazen, 6 Oct)
+    No migration. The shared database is test data and those meetings will be
+    deleted; until then, give them a slot by editing the group. The original
+    question was:
+    A meeting saved before your change has startTime and endTime but no slot,
+    and now blocks publishing ("legacy times require correction"). Will you
+    migrate the shared database, or must an administrator open and re-save
+    every such group? The frontend shows these with their old times and asks
+    for a slot when the group is edited.
+
+2.3 Deleting a template  (ANSWERED by Mazen, 6 Oct)
+    Final: a template is never deleted. The original question was:
+    There is still no delete or archive endpoint for a schedule template. The
+    Delete button has been removed from the Schedule Templates page. Is that
+    final for Sprint 1?
+
+2.4 Editing a published template  (ANSWERED, 6 Oct)
+    PATCH /schedule-templates/:id now accepts a published template and moves
+    its assigned students to the new groups. The editor has an "Edit template"
+    button for it. Nothing more is needed.
+
+2.5 Assigning several students at once  (OPEN, Mazen to answer)
+    For now the frontend follows the backend: one POST /schedule-assignments
+    per student, in order, reporting each refusal with its reason. Our
+    suggestion is to keep that for Sprint 1. If a batch is added later, it
+    should take studentIds and answer with a result per student, not refuse
+    the whole batch because of one student.
+
+2.6 Students for the Group Assignments page  (ANSWERED, 6 Oct)
+    Karam's GET /users/students is on main. Group Assignments (req 30) is
+    integrated with it and with /schedule-assignments.
+
+2.7 Hand-off notes  (ANSWERED by Mazen, 6 Oct)
+    Ignore the hand-off notes; read the controllers. The original point was:
+    OFFERING_PUBLICATION_HANDOFF.md, STANDARD_SCHEDULE_TEMPLATE_HANDOFF.md and
+    STANDARD_SCHEDULE_ASSIGNMENT_HANDOFF.md still describe start and end times
+    and do not mention slots, week patterns, group instructors or the new
+    endpoints. Mariam will read them for her schedule endpoints.
+
+
+==============================================================================
+3. KARAM (reqs 1-10)
+==============================================================================
+
+3.1 Student directory, reqs 6-9  (ANSWERED, 6 Oct)
+    GET /users/students is on main (coordinator and administrator; optional
+    ?q= search). Req 30 uses it. It has no filters for type, major or
+    semester yet; the Students pages (reqs 6-8) will filter in the browser
+    unless you add them.
+
+3.2 Activate/deactivate account (req 10)  (PARTLY ANSWERED, 7 Oct)
+    PATCH /users/:id/status is on main and integrated: an administrator
+    activates or deactivates a student from the student's Overview tab.
+    STILL OPEN: there is no GET /users, so the User Accounts page cannot list
+    coordinators, advisors and administrators, and their accounts cannot be
+    reached. Needed: GET /users (administrator only) answering
+    [{ id, fullName, email, role, studentId, accountStatus }].
+
+3.6 One student's details (req 9)  (ANSWERED, 7 Oct)
+    GET /users/students/:id is on main and integrated for coordinators and
+    administrators. Advisors get 403, so for an advisor the student hub takes
+    the student from Menna's list, which has no academic standing and no
+    account status: both show "Not available" to an advisor. Is that intended
+    for req 53?
+
+3.3 Profile values
+    academicStanding and scheduleStatus are free text in the User model (the
+    seed uses "Good Standing" and "Swap Request Open"). The frontend now
+    matches them to its fixed lists ignoring case and punctuation, and shows
+    any other text as written. Please keep to the names in the requirements
+    sheet (Probation, Ready for Student Review, ...) so they are recognised.
+
+3.4 Who sets scheduleStatus
+    Mazen's group assignment does not change it, so a normal student with an
+    assigned schedule still has scheduleStatus null. Who updates it?
+
+3.5 Password reset
+    Please confirm it stays two steps: POST /auth/forgot-password with the
+    email, then POST /auth/reset-password with email, otp and newPassword in
+    one call. The frontend had planned a separate "verify code" step; it has
+    been dropped to match the server.
+
+
+==============================================================================
+4. BELAL (reqs 16-21, 128)
+==============================================================================
+
+4.1 Credit hours
+    A course has lecture, tutorial and lab hours but no credit hours. Req 32
+    shows a student's total registered hours. Will you add a credit-hours
+    field, or is there a formula from the three hour fields?
+
+4.2 Course type
+    courseType is free text. Is it always one of CORE, ELECTIVE, HUMA?
+
+4.3 Current term
+    A term has no "current" flag, and GET /terms is for administrators only.
+    Students, advisors and coordinators need the current term and its
+    deadlines. Can there be a GET /terms/current open to every signed-in
+    user? For now the frontend treats a term as active from its earliest
+    window start to its latest window end.
+
+4.4 Majors for other roles
+    GET /majors is for administrators only. Is that staying? Coordinators
+    currently get majors from Mazen's /schedule-templates/options.
+
+4.5 Archiving
+    A course or term that already has offerings can be archived today. Is
+    that intended, or should it be refused?
+
+4.6 CSV import (req 128)
+    Not on main. What are the path, the file format and the shape of the
+    error report for rejected rows?
+
+
+==============================================================================
+5. MENNA (reqs 11-15, 50-53)
+==============================================================================
+
+5.1 Advising-student list for advisors (reqs 50-53)  (ANSWERED, 7 Oct)
+    GET /advising-students and /advising-students/filter-options are on main
+    and integrated. The page reads the whole list once and searches and
+    filters in the browser.
+
+5.2 Assigning an advisor (req 14)  (ANSWERED)
+    The coordinator picks the student from Karam's student directory.
+
+5.3 Advisor history
+    GET /users/students/:id now returns advisorHistory. No Sprint 1 screen
+    shows it yet. Should the Overview tab list it?
+
+5.4 Workflow status of an advising student  (OPEN, with Karam)
+    workflowStatus is always NOT_STARTED for an advising student, even when a
+    processed schedule exists, and the scheduleStatus filter reads a separate
+    free-text field that nothing sets. The list and the hub header therefore
+    say "Not Started" while the Schedule tab says "Processed". Which one is
+    the status of reqs 6 and 52?
+
+
+==============================================================================
+6. MARIAM (reqs 31-34, 49, 89)
+==============================================================================
+
+The three schedule endpoints are on main and integrated (7 Oct):
+  GET /schedule/view/:studentId, /schedule/my-courses,
+  /schedule/swap-eligible-groups
+
+6.1 What the responses leave out  (OPEN)
+    a. No group number per lecture, tutorial or lab. The timetable shows the
+       course, type and room only.
+    b. No instructors. Req 33 lists them; the offering's groups have them.
+    c. Only the first meeting of each group (group.meetings[0]). A lecture
+       with two sessions a week, or a weekly and an alternate-week session,
+       shows once.
+    d. No term, no study group number and no "last updated" time. The
+       frontend reads the term from GET /terms.
+    e. my-courses answers only for a processed schedule, so an advising
+       student reviewing a schedule has no credit hours (req 32).
+
+6.2 Advising students' schedules  (OPEN)
+    The Schedule model still requires a template and its status is active,
+    processed or archived; getStudentSchedule asks for 'draft' and 'Ready for
+    Student Review', which can never be stored. So an advising student has
+    no schedule in Sprint 1. Is that Sprint 2 work?
+
+6.3 Download and print (req 49)  (ANSWERED by the code)
+    The browser prints the page; "Download PDF" opens the print window with
+    "Save as PDF". No server work is needed.
+
+6.4 Wallet (req 89)
+    The wallet routes accept any signed-in user. Should they be limited to
+    advising students, as the page is?
+
+6.5 Who may see a normal student's schedule  (OPEN)
+    Coordinators and advisors get 403 on a normal student's schedule; only an
+    administrator may read it. A coordinator assigns those schedules (req
+    30). Intended?
+
+6.6 The student's own group in the swap list  (OPEN)
+    swap-eligible-groups includes the student's own group. The frontend
+    removes the group whose week is identical to the student's. Please leave
+    it out on the server, or send the student's studyGroupNumber.
+
+
+==============================================================================
+7. HABIBA (reqs 54-58, 61)
+==============================================================================
+
+On main and integrated (7 Oct): academic history, transcript and its PDF,
+preferences (GET and PUT /preferences/me, GET /students/:id/preferences).
+
+7.1 Your change to the transcript page
+    client/ had three faults after PRs #72 and #76: it compared the student
+    with user._id (the app's user has id), so an advising student never saw
+    their own transcript; Download PDF stayed disabled; and
+    services/academicService.js repeated academicHistoryService.js. They are
+    fixed and the two services are one. Please send client/ changes through
+    Omar, as the rest of the team does.
+
+7.2 Preferences shape (reqs 57, 58)  (ANSWERED)
+    As proposed, with the request wrapped as { preferences } and group
+    numbers as numbers.
+
+7.3 Preferences deadline  (ANSWERED)
+    The term's advisingEnd.
+
+7.4 Mandatory-course candidates (req 61)  (OPEN, BLOCKER)
+    No endpoint. Needed for an advising student: failed courses and
+    unattended courses, each { id, code, name, creditHours, grade }.
+
+7.5 Transcript periods
+    Every year answers with all six periods, empty or not. The page shows
+    only those with results.
+
+7.6 PDF download errors
+    downloadTranscriptPdf calls doc.pipe(res) twice. It works, but please
+    remove the second call.
+
+
+==============================================================================
+8. WHAT IS ALREADY INTEGRATED
+==============================================================================
+
+Working against the real API, with no mock data:
+  - Login, reset password and log out (reqs 1, 2, 3)
+  - Profile, with the advisor card for advising students (reqs 4, 15)
+  - Notification bell and Notifications page (req 5)
+  - Students list, search, filters and detail hub (reqs 6-9)
+  - Activate or deactivate a student's account (req 10, students only)
+  - Advisors: list, add by email, remove (reqs 11, 12)
+  - Assign or reassign advisor (req 14)
+  - Academic Terms: list, create, edit (reqs 16, 17)
+  - Course Catalogue: list, add, edit, delete, CSV import (reqs 18-21, 128)
+  - Course Offerings list with publish and unpublish (reqs 23, 27)
+  - Add offering, with or without its groups (req 22)
+  - Offering page: edit instructors and eligible groups; add, edit and delete
+    groups and their meetings; capacity on published offerings; delete the
+    offering (reqs 23, 25, 26)
+  - Schedule Templates: list, create, place groups on the timetable, save,
+    publish, unpublish and edit a published template (reqs 28, 29)
+  - Group Assignments: list students and groups, assign and move (req 30)
+  - My Schedule, My Courses, Schedule Swap, the student Schedule tab,
+    download and print (reqs 31-34, 49), within the limits in 6.1
+  - Advising Students list, search and filters (reqs 50-53)
+  - Academic History (req 54)
+  - Transcript and its PDF (reqs 55, 56)
+  - Preferences and the Preferences tab (reqs 57, 58)
+  - Wallet (req 89)
+
+Page built, waiting for the backend:
+  - User Accounts page (req 10, accounts that are not students): no GET /users (3.2)
+  - Mandatory Courses tab (req 61): no endpoint (7.4)

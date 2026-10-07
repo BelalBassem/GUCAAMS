@@ -41,7 +41,7 @@ export async function setOfferingPublication(req, res, next) {
         if (COMPONENT_TYPES.some((type) => course[`${type}Hours`] === 0 && offering.groups.some((group) => group.type === type))) {
           fail(409, 'Offering contains a component not taught by this course');
         }
-        const issues = teachingIssues(offering.groups, course);
+        const issues = teachingIssues(offering.groups, course, offering.instructors);
         if (issues.length) fail(409, 'Complete teaching hours are required before publication', issues);
         offering.publicationStatus = 'published';
         await offering.validate();
@@ -58,7 +58,7 @@ export async function setOfferingPublication(req, res, next) {
       }
       return {
         offering: serializeOffering(offering, course, term, majors), warnings: [],
-        teachingIssues: course ? teachingIssues(offering.groups, course) : [],
+        teachingIssues: course ? teachingIssues(offering.groups, course, offering.instructors) : [],
       };
     });
     return res.json(result);

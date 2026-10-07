@@ -1,0 +1,152 @@
+import { useQuery } from '@tanstack/react-query'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import DataTable from '../../components/DataTable.jsx'
+import FilterBar from '../../components/FilterBar.jsx'
+import PageHeader from '../../components/PageHeader.jsx'
+import StatusBadge from '../../components/StatusBadge.jsx'
+import Alert from '../../components/ui/Alert.jsx'
+import Avatar from '../../components/ui/Avatar.jsx'
+import Button from '../../components/ui/Button.jsx'
+import Checkbox from '../../components/ui/Checkbox.jsx'
+import { useAuth } from '../../hooks/useAuth.js'
+import { getAdvisingFilterOptions, getAdvisingStudents } from '../../services/studentService.js'
+import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
+import { ADVISING_REASONS } from '../../utils/statuses.js'
+
+const EMPTY_ROWS = []
+// The server's value for "no assigned advisor" (?advisorId=none).
+const NONE = 'none'
+const PAGE_SIZES = [10, 25, 50]
+const FILTER_KEYS = ['advisorId', 'majorId', 'advisingReason', 'scheduleStatus', 'pendingRequestType']
+const SORT_KEYS = ['fullName', 'studentId', 'updatedAt']
+const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', updatedAt: 'last update' }
+const REASON_LABELS = Object.fromEntries(ADVISING_REASONS.map(({ value, label }) => [value, label]))
+
+// Requirements 50-53: all advising students, not only this advisor's students.
+// The whole list is read once (studentService.getAdvisingStudents) and
+// searched, filtered, sorted and paged here, in the browser. The advisor,
+// major, schedule-status and pending-request filters offer what the server
+// lists for them (req 52).
+export default function AdvisingStudentsPage() {
+  const query = useQuery({ queryKey: ['advising-students'], queryFn: getAdvisingStudents })
+  const options = useQuery({ queryKey: ['advising-students', 'filter-options'], queryFn: getAdvisingFilterOptions })
+  const students = query.data ?? null
+  const loading = query.isPending
+  const error = query.error
+  const onRetry = query.refetch
+  const advisorOptions = options.data?.advisors
+  const majorOptions = options.data?.majors ?? EMPTY_ROWS
+  const scheduleStatusOptions = options.data?.scheduleStatuses ?? EMPTY_ROWS
+  const pendingRequestOptions = options.data?.pendingRequestTypes ?? EMPTY_ROWS
+  const { user } = useAuth()
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const records = students ?? EMPTY_ROWS
+  const connected = students !== null
+  const search = params.get('q') ?? ''
+  const values = Object.fromEntries(FILTER_KEYS.map((key) => [key, params.get(key) ?? '']))
+  const sort = {
+    key: SORT_KEYS.includes(params.get('sort')) ? params.get('sort') : 'updatedAt',
+    direction: ['asc', 'desc'].includes(params.get('direction')) ? params.get('direction') : 'desc',
+  }
+  const requestedSize = Number(params.get('pageSize'))
+  const pageSize = PAGE_SIZES.includes(requestedSize) ? requestedSize : 10
+  const filtered = Boolean(search || Object.values(values).some(Boolean))
+  const myStudents = Boolean(user?.id && values.advisorId === String(user.id))
+  const updateParams = (patch) => setParams((current) => {
+    const next = new URLSearchParams(current)
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === '' || value == null) next.delete(key)
+      else next.set(key, String(value))
+    }
+    if (!Object.hasOwn(patch, 'page')) next.delete('page')
+    return next
+  }, { replace: true })
+  const clearFilters = () => updateParams(Object.fromEntries(['q', ...FILTER_KEYS].map((key) => [key, ''])))
+
+  const advisorMap = new Map((advisorOptions ?? records.filter((row) => row.assignedAdvisor).map((row) => ({
+    value: row.assignedAdvisor.id, label: row.assignedAdvisor.fullName,
+  }))).map((option) => [String(option.value), option]))
+  if (user?.id) advisorMap.set(String(user.id), { value: user.id, label: `${user.fullName} (me)` })
+  const advisors = [...advisorMap.values()].sort((a, b) => a.label.localeCompare(b.label))
+  const requests = new Map(pendingRequestOptions.map((option) => [String(option.value), option]))
+  // Dynamic request categories come from integration, rather than inventing
+  // private status constants in this page.
+  for (const row of records) {
+    for (const value of row.pendingRequestTypes ?? []) {
+      if (!requests.has(String(value))) requests.set(String(value), { value, label: value })
+    }
+  }
+  const filters = [
+    { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned' }, ...advisors] },
+    { key: 'majorId', label: 'Major', options: majorOptions },
+    { key: 'advisingReason', label: 'Advising reason', options: ADVISING_REASONS },
+    { key: 'scheduleStatus', label: 'Schedule status', options: scheduleStatusOptions },
+    { key: 'pendingRequestType', label: 'Pending request', options: [...requests.values()] },
+  ].map((filter) => {
+    const selected = values[filter.key]
+    return selected && !filter.options.some((option) => String(option.value) === selected)
+      ? { ...filter, options: [...filter.options, { value: selected, label: 'Previously selected option' }] }
+      : filter
+  })
+  const needle = search.trim().toLowerCase()
+  const matching = records.filter((row) => {
+    if (needle && ![row.fullName, row.email, row.studentId].some((value) => String(value ?? '').toLowerCase().includes(needle))) return false
+    if (values.advisorId && (values.advisorId === NONE ? Boolean(row.assignedAdvisor) : String(row.assignedAdvisor?.id ?? '') !== values.advisorId)) return false
+    if (values.majorId && String(row.majorId ?? '') !== values.majorId) return false
+    // The stored schedule status, as the server filters it; the Workflow status column is calculated.
+    if (values.scheduleStatus && row.scheduleStatus !== values.scheduleStatus) return false
+    if (values.advisingReason && !(row.advisingReasons ?? []).includes(values.advisingReason)) return false
+    if (values.pendingRequestType && !(row.pendingRequestTypes ?? []).includes(values.pendingRequestType)) return false
+    return true
+  }).sort((a, b) => {
+    const comparison = sort.key === 'updatedAt'
+      ? (Date.parse(a.updatedAt) || 0) - (Date.parse(b.updatedAt) || 0)
+      : String(a[sort.key] ?? '').localeCompare(String(b[sort.key] ?? ''), 'en', { numeric: true })
+    return comparison * (sort.direction === 'asc' ? 1 : -1) || String(a.id).localeCompare(String(b.id))
+  })
+  const requestedPage = Number(params.get('page'))
+  const pageCount = Math.max(1, Math.ceil(matching.length / pageSize))
+  const page = Math.min(pageCount, Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1)
+  const rows = matching.slice((page - 1) * pageSize, page * pageSize)
+  const columns = [
+    { key: 'fullName', header: 'Student', sortable: true, render: (row) => <span className="flex items-center gap-3 py-2"><Avatar name={row.fullName} /><span className="flex flex-col"><span className="font-medium text-ink-strong">{row.fullName}</span><span className="text-caption text-ink-muted">{row.email}</span></span></span> },
+    { key: 'studentId', header: 'ID', mono: true, sortable: true },
+    { key: 'major', header: 'Major' },
+    { key: 'currentSemester', header: 'Sem', mono: true },
+    { key: 'advisor', header: 'Assigned advisor', render: (row) => row.assignedAdvisor?.fullName ?? 'Not assigned' },
+    { key: 'advisingReasons', header: 'Advising reason', render: (row) => <span className="whitespace-normal">{(row.advisingReasons ?? []).map((value) => REASON_LABELS[value] ?? value).join(', ') || 'Not available'}</span> },
+    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <StatusBadge status={row.workflowStatus} /> },
+    { key: 'blockingStep', header: 'Blocking step', render: (row) => row.blockingStep || 'None' },
+    { key: 'updatedAt', header: 'Last update', sortable: true, render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
+  ]
+
+  return (
+    <>
+      <PageHeader title="Advising Students" breadcrumbs={[{ label: 'Advising Students' }]} meta={['View all advising students, including those assigned to other advisors.', connected && !loading && !error ? plural(records.length, 'student') : null]} />
+      {!connected && !loading && !error ? <Alert title="Student records are not available yet.">Advising students will appear here when records are available.</Alert> : null}
+      <FilterBar
+        search={{ value: search, onChange: (value) => updateParams({ q: value }), placeholder: 'Search by name, email or ID' }}
+        filters={filters} values={values} onChange={(key, value) => updateParams({ [key]: value })} onClear={clearFilters}
+      >
+        <Checkbox checked={myStudents} disabled={!user?.id} onChange={(event) => updateParams({ advisorId: event.target.checked ? user.id : '' })}>My assigned students</Checkbox>
+      </FilterBar>
+      <DataTable
+        columns={columns} rows={rows} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load advising students"
+        caption="Advising students, assigned advisors and scheduling workflow status"
+        sort={sort} onSortChange={(next) => updateParams({ sort: next.key, direction: next.direction })}
+        page={page} pageSize={pageSize} pageSizeOptions={PAGE_SIZES} total={matching.length}
+        onPageChange={(value) => updateParams({ page: value })} onPageSizeChange={(value) => updateParams({ pageSize: value })}
+        onRowClick={(row) => navigate(`/students/${encodeURIComponent(row.id)}/overview`, { state: { from: `${location.pathname}${location.search}` } })}
+        rowLabel={(row) => `Open advising details for ${row.fullName}, ${row.studentId}`}
+        toolbar={<><span aria-live="polite">{loading ? 'Loading advising students' : error ? 'Advising students could not be loaded' : connected ? `${plural(matching.length, 'student')}${filtered ? ' matching your filters' : ''}` : 'Advising student directory'}</span><span>Sorted by {SORT_LABELS[sort.key]}, {sort.key === 'updatedAt' ? (sort.direction === 'desc' ? 'newest first' : 'oldest first') : sort.direction === 'asc' ? 'ascending' : 'descending'}</span></>}
+        empty={{
+          title: !connected ? 'Waiting for student records' : filtered ? 'No advising students match your search' : 'No advising students to show',
+          description: !connected ? 'Advising student records have not been loaded.' : filtered ? 'Try another search or clear your filters to view all advising students.' : 'Students will appear here when advising records are available.',
+          action: filtered ? <Button icon="x" onClick={clearFilters}>Clear filters</Button> : undefined,
+        }}
+      />
+    </>
+  )
+}

@@ -14,7 +14,6 @@ import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import { useMySchedule } from '../../hooks/useMySchedule.js'
 import { getEligibleSwapGroups } from '../../services/scheduleService.js'
 import { cn } from '../../utils/cn.js'
-import { formatTerm } from '../../utils/formatters.js'
 import { weekSummary } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Schedule', to: '/schedule' }, { label: 'Schedule Swap' }]
@@ -103,7 +102,10 @@ export default function ScheduleSwapPage() {
   const schedule = mySchedule.data
   const groups = eligible.data?.groups ?? []
   const selected = groups.find((group) => group.group === selectedGroup) ?? groups[0]
-  const term = schedule ? formatTerm(schedule.term.season, schedule.term.year) : ''
+  const term = schedule?.term?.name ?? ''
+  const termText = term || 'this term'
+  // The student's own group number, when the server's list lets it be told apart.
+  const ownGroup = eligible.data?.ownGroup ?? schedule?.group ?? null
   const isPending = mySchedule.isPending || eligible.isPending
   const error = mySchedule.error ?? eligible.error
   const retry = () => {
@@ -126,7 +128,7 @@ export default function ScheduleSwapPage() {
         <EmptyState
           icon="swap"
           title="You aren't in a group yet"
-          description={`Groups to swap into appear here once you have been assigned to a study group for ${term}.`}
+          description={`Groups to swap into appear here once you have been assigned to a study group for ${termText}.`}
           action={BACK}
         />
       </Card>
@@ -137,7 +139,7 @@ export default function ScheduleSwapPage() {
         <EmptyState
           icon="swap"
           title="No eligible groups this term"
-          description={`No other group takes exactly your ${schedule.courses.length} courses in ${term}, so there is nothing to compare.`}
+          description={`No other group takes exactly your ${schedule.courses.length} courses in ${termText}, so there is nothing to compare.`}
           action={BACK}
         />
       </Card>
@@ -165,14 +167,16 @@ export default function ScheduleSwapPage() {
             <div className="flex min-w-0 flex-col gap-2">
               <div className="flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2 text-body font-semibold text-ink-strong">
-                  <span>
-                    Group <span className="font-mono">{schedule.group}</span>
-                  </span>
+                  {ownGroup ? (
+                    <span>
+                      Group <span className="font-mono">{ownGroup}</span>
+                    </span>
+                  ) : null}
                   <Badge dot={false}>Your schedule</Badge>
                 </span>
                 <span className="text-small text-ink-muted">{daysOffText(myWeek)}</span>
               </div>
-              <WeeklyTimetable mode="compare" density="compact" sessions={schedule.sessions} compareWith={selected.sessions} showLegend={false} label={`Your schedule, group ${schedule.group}`} />
+              <WeeklyTimetable mode="compare" density="compact" sessions={schedule.sessions} compareWith={selected.sessions} showLegend={false} label={ownGroup ? `Your schedule, group ${ownGroup}` : 'Your schedule'} />
             </div>
             <div className="flex min-w-0 flex-col gap-2">
               <div className="flex items-center justify-between gap-3">
@@ -200,9 +204,9 @@ export default function ScheduleSwapPage() {
         breadcrumbs={BREADCRUMBS}
         title="Schedule Swap"
         meta={[
-          schedule?.group ? (
+          ownGroup ? (
             <>
-              You are in group <span className="font-mono">{schedule.group}</span>
+              You are in group <span className="font-mono">{ownGroup}</span>
             </>
           ) : null,
           term,

@@ -46,6 +46,12 @@ export const PUBLICATION_STATUS = {
   UNPUBLISHED: 'UNPUBLISHED',
 }
 
+// A standard schedule template for a study group.
+export const TEMPLATE_STATUS = {
+  DRAFT: 'DRAFT',
+  PUBLISHED: 'PUBLISHED',
+}
+
 // Sprint 2 request decisions; listed now so the dictionary stays in one place.
 export const REQUEST_STATUS = {
   PENDING: 'PENDING',
@@ -56,6 +62,8 @@ export const REQUEST_STATUS = {
 export const TERM_STATUS = {
   UPCOMING: 'UPCOMING',
   ACTIVE_TERM: 'ACTIVE_TERM',
+  // Inside its dates, but an administrator has not switched it on.
+  NOT_ACTIVE: 'NOT_ACTIVE',
   CLOSED: 'CLOSED',
 }
 
@@ -96,6 +104,7 @@ export const STATUS_META = {
 
   [TERM_STATUS.UPCOMING]: S('Upcoming', TONES.NEUTRAL),
   [TERM_STATUS.ACTIVE_TERM]: S('Active', TONES.SUCCESS),
+  [TERM_STATUS.NOT_ACTIVE]: S('Not active', TONES.WARNING),
   [TERM_STATUS.CLOSED]: S('Closed', TONES.OUTLINE),
 
   [ACADEMIC_STANDING.GOOD_STANDING]: S('Good standing', TONES.SUCCESS),
@@ -132,6 +141,18 @@ export const COURSE_TYPES = [
   { value: 'CORE', label: 'Core' },
   { value: 'ELECTIVE', label: 'Elective' },
   { value: 'HUMA', label: 'Huma' },
+]
+
+// The seasons an academic term can have. Each is its own season: a makeup
+// or a summer round is not the semester it follows. A term's name is the
+// label and a year: "Summer Round 1 2027".
+export const TERM_SEASONS = [
+  { value: 'SPRING', label: 'Spring' },
+  { value: 'WINTER', label: 'Winter' },
+  { value: 'SUMMER_ROUND_1', label: 'Summer Round 1' },
+  { value: 'SUMMER_ROUND_2', label: 'Summer Round 2' },
+  { value: 'SUMMER_MAKEUP', label: 'Summer Makeup' },
+  { value: 'SPRING_MAKEUP', label: 'Spring Makeup' },
 ]
 
 export const SEASONS = [

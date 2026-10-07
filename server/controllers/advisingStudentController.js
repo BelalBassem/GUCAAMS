@@ -1,10 +1,57 @@
 import Joi from 'joi';
 import mongoose from 'mongoose';
-import User, { closedAdvisorHistory } from '../models/userModel.js';
+import User, { ADVISING_REASONS, PENDING_REQUEST_TYPES, closedAdvisorHistory } from '../models/userModel.js';
+import Major from '../models/majorModel.js';
+import Schedule from '../models/scheduleModel.js';
+import { getWorkflowState } from './userController.js';
 
 const assignAdvisorSchema = Joi.object({
   advisorId: Joi.string().hex().length(24).required(),
 });
+
+// Advising-student schedule statuses as listed in requirement #6; matched against the stored scheduleStatus
+const ADVISING_SCHEDULE_STATUSES = [
+  'Not Started', 'Draft', 'Ready for Student Review', 'Change Request Pending', 'Pending Approval',
+  'Awaiting Payment Choice', 'Deferred to Next Installment', 'Ready to Process', 'Processed', 'Reopened',
+];
+
+// Labels use the requirements' wording (#59 for reasons; #40, #64, #83 and #108 for requests)
+const ADVISING_REASON_LABELS = {
+  PROBATION: 'Probation',
+  FAILED_COURSES: 'More than two failed courses in a season',
+  UNATTENDED_COURSES: 'Unattended courses',
+  UNDECLARED_MAJOR: 'Undeclared CS or DMET major',
+  TRANSFER: 'Transfer from another major or university',
+};
+const PENDING_REQUEST_TYPE_LABELS = {
+  SLOT_CHANGE: 'Slot-change request',
+  MANDATORY_COURSE_REMOVAL: 'Mandatory-course removal request',
+  EXTRA_HOURS: 'Extra-hours request',
+  EXIT_EXAM: 'Exit-exam request',
+  NONE: 'No pending requests',
+};
+
+function oneOf(name, values) {
+  return Joi.string().trim().allow('').valid(...values)
+    .messages({ 'any.only': `${name} must be one of: ${values.join(', ')}`, 'string.base': `${name} must be a single value` });
+}
+
+// An empty value means the filter is cleared. Other query parameters are ignored, as before #51.
+const listQuerySchema = Joi.object({
+  search: Joi.string().trim().allow('').max(100),
+  // #52 filters
+  advisorId: Joi.string().trim().allow('').pattern(/^([0-9a-fA-F]{24}|me|none)$/)
+    .messages({ 'string.pattern.base': 'advisorId must be a valid id, "me" or "none"' }),
+  majorId: Joi.string().trim().allow('').hex().length(24)
+    .messages({ 'string.hex': 'majorId must be a valid id', 'string.length': 'majorId must be a valid id' }),
+  advisingReason: oneOf('advisingReason', ADVISING_REASONS),
+  scheduleStatus: oneOf('scheduleStatus', ADVISING_SCHEDULE_STATUSES),
+  pendingRequestType: oneOf('pendingRequestType', PENDING_REQUEST_TYPES),
+}).unknown(true);
+
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function serializePerson(user) {
   return user ? { id: user._id, fullName: user.fullName, email: user.email } : null;
@@ -82,6 +129,114 @@ export async function assignAdvisor(req, res, next) {
     });
   } catch (assignError) {
     return next(assignError);
+  }
+}
+
+// #50 - View a list of all advising students, including students assigned to other advisors
+// #51 - ?search= matches part of the student ID, full name or GUC email, ignoring case
+// #52 - ?advisorId= (id, "me" or "none"), majorId, advisingReason, scheduleStatus and pendingRequestType.
+// All given filters and the search must match.
+export async function listAdvisingStudents(req, res, next) {
+  const { error, value } = listQuerySchema.validate(req.query);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+
+  const conditions = [{ role: 'advising_student' }];
+  if (value.search) {
+    const pattern = new RegExp(escapeRegex(value.search), 'i');
+    conditions.push({ $or: [{ studentId: pattern }, { fullName: pattern }, { email: pattern }] });
+  }
+  if (value.advisorId === 'me') conditions.push({ assignedAdvisor: req.user._id });
+  else if (value.advisorId === 'none') conditions.push({ assignedAdvisor: null });
+  else if (value.advisorId) conditions.push({ assignedAdvisor: value.advisorId });
+  if (value.majorId) conditions.push({ major: value.majorId });
+  // Array fields match when they contain the value
+  if (value.advisingReason) conditions.push({ advisingReasons: value.advisingReason });
+  if (value.scheduleStatus) conditions.push({ scheduleStatus: value.scheduleStatus });
+  if (value.pendingRequestType) conditions.push({ pendingRequestTypes: value.pendingRequestType });
+
+  try {
+    return res.json({ students: await findAdvisingStudents({ $and: conditions }) });
+  } catch (listError) {
+    return next(listError);
+  }
+}
+
+// #53 - Open one advising student's advising details from the displayed results. Any advising-system
+// advisor may open any advising student, including students of other advisors and unassigned students.
+// Academic history, transcripts, schedules, preferences and mandatory courses come from their own requirements.
+export async function getAdvisingStudent(req, res, next) {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid student ID' });
+  }
+
+  try {
+    const [student] = await findAdvisingStudents({ _id: req.params.id, role: 'advising_student' });
+    // Users with any other role are reported the same way, so their data is never exposed
+    if (!student) return res.status(404).json({ error: 'Advising student not found' });
+    return res.json({ student: { ...student, studentType: 'ADVISING' } });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+// Shared by the list (#50-#52) and the details (#53), so both always show the same values
+async function findAdvisingStudents(filter) {
+  const students = await User.find(filter)
+    .select('fullName email role studentId major currentSemester scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
+    .populate('major', 'name')
+    .populate('assignedAdvisor', 'fullName email')
+    .sort({ fullName: 1 });
+
+  // Same schedule lookup as #6, so the shared workflow state is calculated from the same input
+  const schedules = await Schedule.find({
+    student: { $in: students.map((student) => student._id) },
+    status: { $in: ['active', 'processed'] },
+  })
+    .select('student updatedAt')
+    .sort({ updatedAt: -1 });
+  const scheduleByStudent = new Map();
+  for (const schedule of schedules) {
+    const key = String(schedule.student);
+    if (!scheduleByStudent.has(key)) scheduleByStudent.set(key, schedule);
+  }
+
+  return students.map((student) => {
+    const { workflowStatus, blockingStep } = getWorkflowState(student, scheduleByStudent.get(String(student._id)));
+    return {
+      id: student._id,
+      fullName: student.fullName,
+      email: student.email,
+      studentId: student.studentId ?? null,
+      major: student.major?.name ?? null,
+      majorId: student.major?._id ?? null,
+      currentSemester: student.currentSemester ?? null,
+      scheduleStatus: student.scheduleStatus ?? null,
+      assignedAdvisor: serializePerson(student.assignedAdvisor),
+      advisingReasons: student.advisingReasons ?? [],
+      pendingRequestTypes: student.pendingRequestTypes ?? [],
+      workflowStatus,
+      blockingStep,
+      updatedAt: student.updatedAt,
+    };
+  });
+}
+
+// #52 - The values the filters accept, so the page shows real advisors and majors instead of fixed lists
+export async function getFilterOptions(req, res, next) {
+  try {
+    const [advisors, majors] = await Promise.all([
+      User.find({ role: 'advisor', 'advisingMembership.isMember': true }).select('fullName email').sort({ fullName: 1 }),
+      Major.find().select('name').sort({ name: 1 }),
+    ]);
+    return res.json({
+      advisors: advisors.map(serializePerson),
+      majors: majors.map((major) => ({ id: major._id, name: major.name })),
+      advisingReasons: ADVISING_REASONS.map((value) => ({ value, label: ADVISING_REASON_LABELS[value] })),
+      scheduleStatuses: ADVISING_SCHEDULE_STATUSES,
+      pendingRequestTypes: PENDING_REQUEST_TYPES.map((value) => ({ value, label: PENDING_REQUEST_TYPE_LABELS[value] })),
+    });
+  } catch (error) {
+    return next(error);
   }
 }
 
