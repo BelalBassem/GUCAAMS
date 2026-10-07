@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
@@ -11,8 +11,8 @@ import Field from '../../components/ui/Field.jsx'
 import Select from '../../components/ui/Select.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { downloadTranscriptPdf, getTranscript } from '../../services/academicHistoryService.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
-import { academicService } from '../../services/academicService.js'
 
 const PERIODS = [
   { key: 'winter', label: 'Winter' },
@@ -29,55 +29,47 @@ const COLUMNS = [
   { key: 'grade', header: 'Grade', mono: true, render: (course) => course.grade ?? '—' },
 ]
 
-export default function TranscriptPage({ student, onDownloadPdf }) {
+// Reqs 55 and 56, shared between the student's page and the staff detail-hub
+// tab. The hub passes the student; on /transcript the student is the signed-in
+// user. The transcript's shape is in academicHistoryService.js.
+export default function TranscriptPage({ student }) {
   const { user } = useAuth()
   const toast = useToast()
   const [selectedYearId, setSelectedYearId] = useState('')
   const [downloading, setDownloading] = useState(false)
   const [downloadError, setDownloadError] = useState(null)
-
   const embedded = Boolean(student)
   const self = user?.role === ROLES.ADVISING_STUDENT
   const staff = user?.role === ROLES.ADVISOR || user?.role === ROLES.COORDINATOR
   const subject = student ?? (self ? user : null)
-
-  // student.id from props (if embedded) or user.id (if self)
-  const subjectId = subject?._id || subject?.id
-
-  const { data: transcript, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['transcript', subjectId, selectedYearId],
-    queryFn: () => academicService.getTranscript(subjectId, selectedYearId),
-    enabled: !!subjectId,
-  })
-
-  const permitted = subject?.studentType === STUDENT_TYPES.ADVISING && (self ? subjectId === user._id : staff && embedded)
-  const ready = permitted && !isLoading && !isError && Array.isArray(transcript?.years)
-  const years = ready ? transcript.years : []
-  const selected = years.find((year) => String(year.id) === selectedYearId) ?? (years.length > 0 ? years[0] : null)
-
-  // Auto-select the first available year if none is selected
-  useEffect(() => {
-    if (years.length > 0 && !selectedYearId) {
-      setSelectedYearId(years[0].id)
-    }
-  }, [years, selectedYearId])
-
-  const periods = selected ? PERIODS.filter((period) => Array.isArray(transcript.results?.[period.key])) : []
-  const downloadDisabled = !ready || !selected || !periods.length ? 'Choose an academic year with available transcript results.' : !onDownloadPdf ? 'PDF download will be available once integration is complete.' : null
+  const permitted = subject?.studentType === STUDENT_TYPES.ADVISING && (self ? subject.id === user.id : staff && embedded)
+  // The attended years first; then the results of the chosen year (the newest until one is chosen).
+  const yearsQuery = useQuery({ queryKey: ['transcript', subject?.id, 'years'], queryFn: () => getTranscript(subject.id), enabled: Boolean(permitted) })
+  const years = yearsQuery.data?.years ?? []
+  const selected = years.find((year) => String(year.id) === selectedYearId) ?? years[0] ?? null
+  const resultsQuery = useQuery({ queryKey: ['transcript', subject?.id, selected?.id], queryFn: () => getTranscript(subject.id, selected.id), enabled: Boolean(permitted && selected) })
+  const loading = permitted && (yearsQuery.isPending || (Boolean(selected) && resultsQuery.isPending))
+  const error = yearsQuery.error ?? resultsQuery.error
+  const onRetry = () => (yearsQuery.error ? yearsQuery.refetch() : resultsQuery.refetch())
+  const results = resultsQuery.data?.results ?? null
+  const ready = permitted && !loading && !error && yearsQuery.isSuccess
+  // The server sends every period for every year; only those with results apply.
+  const periods = selected && results ? PERIODS.filter((period) => results[period.key]?.length) : []
+  const downloadDisabled = !ready || !selected || !periods.length ? 'Choose an academic year with available transcript results.' : null
 
   const download = async () => {
     if (downloading || downloadDisabled || !permitted) return
     setDownloading(true); setDownloadError(null)
     try {
-      const blob = await academicService.downloadTranscriptPdf(subjectId, selected.id)
-      const url = window.URL.createObjectURL(blob)
+      const blob = await downloadTranscriptPdf(subject.id, selected.id)
+      const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.setAttribute('download', `transcript_${subjectId}_${selected.id.replace('/', '_')}.pdf`)
+      link.download = `transcript_${subject.studentId ?? subject.id}_${String(selected.id).replace('/', '_')}.pdf`
       document.body.appendChild(link)
       link.click()
       link.remove()
-      window.URL.revokeObjectURL(url)
+      URL.revokeObjectURL(url)
       toast.success(`Transcript downloaded for ${selected.label}`)
     } catch (failure) {
       setDownloadError(failure?.message || 'Could not download the transcript. Try again.')
@@ -103,15 +95,15 @@ export default function TranscriptPage({ student, onDownloadPdf }) {
             </dl>
             <div className="flex flex-wrap items-end justify-between gap-4">
               <Field label="Academic year" help="Only attended years are listed." className="w-full sm:w-64">
-                {(props) => <Select {...props} value={selectedYearId} placeholder={!years.length ? 'No academic years available' : undefined} options={years.map((year) => ({ value: String(year.id), label: year.label }))} disabled={!years.length || downloading} onChange={(event) => { setSelectedYearId(event.target.value); setDownloadError(null) }} />}
+                {(props) => <Select {...props} value={selected ? String(selected.id) : ''} placeholder={!years.length ? 'No academic years available' : undefined} options={years.map((year) => ({ value: String(year.id), label: year.label }))} disabled={!years.length || downloading} onChange={(event) => { setSelectedYearId(event.target.value); setDownloadError(null) }} />}
               </Field>
               <Button variant="primary" icon="download" loading={downloading} disabledReason={downloadDisabled} onClick={download}>Download PDF</Button>
             </div>
           </Card.Body>
         </Card>
         {downloadError ? <Alert tone="danger" title="Download failed.">{downloadError}</Alert> : null}
-        {isLoading || isError ? (
-          <DataTable columns={COLUMNS} loading={isLoading} error={isError} onRetry={refetch} errorTitle="Couldn't load transcript" caption="Transcript results" />
+        {loading || error ? (
+          <DataTable columns={COLUMNS} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load transcript" caption="Transcript results" />
         ) : !ready ? (
           <Card><EmptyState title="Transcript data is not available yet" description="Academic years and their results will appear once records are connected." /></Card>
         ) : !selected ? (
@@ -124,7 +116,7 @@ export default function TranscriptPage({ student, onDownloadPdf }) {
             {periods.map((period) => (
               <section key={`${selected.id}-${period.key}`} aria-labelledby={`transcript-${period.key}`} className="flex flex-col gap-3">
                 <h2 id={`transcript-${period.key}`} className="text-section font-semibold text-ink-strong">{period.label} <span className="font-normal text-ink-muted">· {selected.label}</span></h2>
-                <DataTable columns={COLUMNS} rows={transcript.results[period.key]} rowKey={(course) => course.id} caption={`${period.label} results for ${selected.label}`} empty={{ title: `No ${period.label.toLowerCase()} results`, description: `No course results were returned for ${period.label} in ${selected.label}.` }} />
+                <DataTable columns={COLUMNS} rows={results[period.key]} rowKey={(course) => course.id} caption={`${period.label} results for ${selected.label}`} empty={{ title: `No ${period.label.toLowerCase()} results`, description: `No course results were returned for ${period.label} in ${selected.label}.` }} />
               </section>
             ))}
           </div>
