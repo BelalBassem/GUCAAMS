@@ -2,7 +2,7 @@ import { majorCode } from '../utils/formatters.js'
 import { STUDENT_TYPES } from '../utils/roles.js'
 import { ACCOUNT_STATUS, statusLabel } from '../utils/statuses.js'
 import apiClient from './apiClient.js'
-import { toStatus } from './authService.js'
+import { toRole, toStatus } from './authService.js'
 
 // Contract status for every function in this file: agreed with Karam (read
 // from server/controllers/userController.js) and, for the advising-student
@@ -63,6 +63,14 @@ export async function getStudent(studentId) {
   return { ...toStudent(data), advisorHistory: data.advisorHistory ?? [], schedule: data.schedule ?? null }
 }
 
+const toAdvisingStudent = (student) => ({
+  ...toStudent({ ...student, studentType: STUDENT_TYPES.ADVISING, academicStanding: null, accountStatus: null }),
+  advisingReasons: student.advisingReasons ?? [],
+  pendingRequestTypes: student.pendingRequestTypes ?? [],
+  // A student with no stored status is filtered by the calculated one ('Not Started').
+  scheduleStatus: student.scheduleStatus ?? (student.workflowStatus ? statusLabel(student.workflowStatus) : null),
+})
+
 // GET /advising-students
 // Every advising student, including those assigned to other advisors
 // (reqs 50-53). Advisors who are members of the advising system only. The
@@ -81,13 +89,18 @@ export async function getStudent(studentId) {
 // Errors:   403 not an advisor, or an advisor removed from the advising system
 export async function getAdvisingStudents() {
   const { data } = await apiClient.get('/advising-students')
-  return data.students.map((student) => ({
-    ...toStudent({ ...student, studentType: STUDENT_TYPES.ADVISING, academicStanding: null, accountStatus: null }),
-    advisingReasons: student.advisingReasons ?? [],
-    pendingRequestTypes: student.pendingRequestTypes ?? [],
-    // A student with no stored status is filtered by the calculated one ('Not Started').
-    scheduleStatus: student.scheduleStatus ?? (student.workflowStatus ? statusLabel(student.workflowStatus) : null),
-  }))
+  return data.students.map(toAdvisingStudent)
+}
+
+// GET /advising-students/:id   (User id)
+// One advising student's advising details (req 53). Any advisor in the
+// advising system may open any advising student, their own or not.
+// Server:   { student: a getAdvisingStudents row, plus studentType ('ADVISING') }
+// Returns:  one getAdvisingStudents item
+// Errors:   400 not a valid id; 403 as getAdvisingStudents; 404 no such advising student
+export async function getAdvisingStudent(studentId) {
+  const { data } = await apiClient.get(`/advising-students/${studentId}`)
+  return toAdvisingStudent(data.student)
 }
 
 // GET /advising-students/filter-options
@@ -105,6 +118,17 @@ export async function getAdvisingFilterOptions() {
     scheduleStatuses: data.scheduleStatuses.map((status) => ({ value: status, label: status })),
     pendingRequestTypes: data.pendingRequestTypes,
   }
+}
+
+// GET /users
+// Every user account, staff and students, active or not (req 10).
+// Administrators only.
+// Server:   [{ id, fullName, email, role (lower case), studentId | null, accountStatus }]
+// Returns:  [{ id, fullName, email, role (ROLES), studentId, accountStatus (ACCOUNT_STATUS) }], by full name
+// Errors:   403 not an administrator
+export async function getUsers() {
+  const { data } = await apiClient.get('/users')
+  return data.map((user) => ({ ...user, id: String(user.id), role: toRole(user.role) }))
 }
 
 // PATCH /users/:id/status   (User id of any account, student or not)

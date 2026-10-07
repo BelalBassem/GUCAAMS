@@ -6,7 +6,7 @@ import apiClient from './apiClient.js'
 // from server/controllers/authController.js and userController.js).
 
 // The server names roles in lower case ('normal_student'); the app's ROLES are upper case.
-const toRole = (role) => ROLES[String(role).toUpperCase()] ?? role
+export const toRole = (role) => ROLES[String(role).toUpperCase()] ?? role
 
 // The server keeps academic standing and schedule status as free text ('Good
 // Standing', 'Swap Request Open'); the app's statuses are constants
