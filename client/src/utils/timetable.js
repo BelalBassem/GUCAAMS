@@ -37,6 +37,14 @@ export const SESSION_TYPE_CLASSES = {
   [SESSION_TYPES.LAB]: 'border-lab-line bg-lab-bg text-lab-ink',
 }
 
+// "T7 · C5.110", or the room alone when the group number is not known.
+export const sessionPlace = (session) => [session.group, session.room].filter(Boolean).join(' · ')
+
+// Total credit hours of [{ creditHours }], or null when any of them is not known.
+export function totalCreditHours(courses = []) {
+  return courses.every((course) => course.creditHours != null) ? courses.reduce((total, course) => total + course.creditHours, 0) : null
+}
+
 export function dayLabel(key) {
   return DAYS.find((d) => d.key === key)?.label ?? key
 }

@@ -11,9 +11,9 @@ import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { getStudentSchedule } from '../../services/scheduleService.js'
 import { cn } from '../../utils/cn.js'
-import { formatDateTime, formatTerm } from '../../utils/formatters.js'
+import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
-import { SESSION_TYPE_LABELS, dayLabel, findClashes, weekSummary } from '../../utils/timetable.js'
+import { SESSION_TYPE_LABELS, dayLabel, findClashes, totalCreditHours, weekSummary } from '../../utils/timetable.js'
 
 const WHO_SEES_WHAT = [
   ['Advisor, Coordinator', 'Draft and later'],
@@ -21,7 +21,7 @@ const WHO_SEES_WHAT = [
   ['Student', 'Review-ready or processed'],
 ]
 
-const sessionName = (session) => `${session.code} ${SESSION_TYPE_LABELS[session.type]} ${session.group}`
+const sessionName = (session) => [session.code, SESSION_TYPE_LABELS[session.type], session.group].filter(Boolean).join(' ')
 
 function Fact({ label, mono = false, children }) {
   return (
@@ -40,7 +40,7 @@ function Fact({ label, mono = false, children }) {
  */
 export default function StudentScheduleTab({ student }) {
   const { user } = useAuth()
-  const { data: schedule, isPending, error, refetch } = useQuery({ queryKey: ['schedule', 'student', student.id], queryFn: () => getStudentSchedule(student.id) })
+  const { data: schedule, isPending, error, refetch } = useQuery({ queryKey: ['schedule', 'student', student.id], queryFn: () => getStudentSchedule(student), retry: false })
   const firstName = student.fullName.split(' ')[0]
   const isAdvising = student.studentType === STUDENT_TYPES.ADVISING
 
@@ -53,6 +53,15 @@ export default function StudentScheduleTab({ student }) {
     )
   }
 
+  // The server lets advisors and coordinators read advising students' schedules only.
+  if (error?.status === 403 && !isAdvising) {
+    return (
+      <Card>
+        <EmptyState icon="lock" title="Not available for your role" description={`${firstName} is a normal student. Only an Administrator can open a normal student's schedule.`} />
+      </Card>
+    )
+  }
+
   if (error) {
     return (
       <Card>
@@ -61,7 +70,8 @@ export default function StudentScheduleTab({ student }) {
     )
   }
 
-  const term = formatTerm(schedule.term.season, schedule.term.year)
+  const term = schedule.term?.name ?? ''
+  const termText = term || 'this term'
 
   if (!schedule.available) {
     return (
@@ -71,8 +81,8 @@ export default function StudentScheduleTab({ student }) {
           title={isAdvising ? 'Not started' : 'No study group yet'}
           description={
             isAdvising
-              ? `No schedule has been started for ${firstName} in ${term}. It appears here as soon as the advisor saves a draft.`
-              : `${firstName} isn't assigned to a study group for ${term}, so there is no schedule yet. A normal student's schedule comes from their group's published template.`
+              ? `No schedule has been started for ${firstName} in ${termText}. It appears here as soon as the advisor saves a draft.`
+              : `${firstName} isn't assigned to a study group for ${termText}, so there is no schedule yet. A normal student's schedule comes from their group's published template.`
           }
           action={
             !isAdvising && user.role === ROLES.COORDINATOR ? (
@@ -88,14 +98,14 @@ export default function StudentScheduleTab({ student }) {
 
   const clashes = findClashes(schedule.sessions)
   const week = weekSummary(schedule.sessions)
-  const creditHours = schedule.courses.reduce((total, course) => total + course.creditHours, 0)
+  const creditHours = totalCreditHours(schedule.courses)
 
   return (
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
       <div className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-section font-semibold text-ink-strong">{term} schedule</h2>
+            <h2 className="text-section font-semibold text-ink-strong">{term ? `${term} schedule` : 'Schedule'}</h2>
             <StatusBadge status={schedule.status} />
             {user.role === ROLES.ADMINISTRATOR ? (
               <Badge tone="outline" dot={false}>
@@ -114,7 +124,7 @@ export default function StudentScheduleTab({ student }) {
             {clash.sessions.map(sessionName).join(' and ')} overlap.
           </Alert>
         ))}
-        <WeeklyTimetable sessions={schedule.sessions} label={`${student.fullName}'s schedule for ${term}`} />
+        <WeeklyTimetable sessions={schedule.sessions} label={`${student.fullName}'s schedule for ${termText}`} />
       </div>
 
       <aside className="flex min-w-0 flex-col gap-5">
@@ -135,9 +145,11 @@ export default function StudentScheduleTab({ student }) {
               <Fact label="Courses" mono>
                 {schedule.courses.length}
               </Fact>
-              <Fact label="Credit hours" mono>
-                {creditHours}
-              </Fact>
+              {creditHours == null ? null : (
+                <Fact label="Credit hours" mono>
+                  {creditHours}
+                </Fact>
+              )}
               <Fact label="Sessions" mono>
                 {week.sessions}
               </Fact>
