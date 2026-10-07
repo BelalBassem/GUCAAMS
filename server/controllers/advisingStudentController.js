@@ -154,49 +154,70 @@ export async function listAdvisingStudents(req, res, next) {
   if (value.pendingRequestType) conditions.push({ pendingRequestTypes: value.pendingRequestType });
 
   try {
-    const students = await User.find({ $and: conditions })
-      .select('fullName email role studentId major currentSemester scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
-      .populate('major', 'name')
-      .populate('assignedAdvisor', 'fullName email')
-      .sort({ fullName: 1 });
-
-    // Same schedule lookup as #6, so the shared workflow state is calculated from the same input
-    const schedules = await Schedule.find({
-      student: { $in: students.map((student) => student._id) },
-      status: { $in: ['active', 'processed'] },
-    })
-      .select('student updatedAt')
-      .sort({ updatedAt: -1 });
-    const scheduleByStudent = new Map();
-    for (const schedule of schedules) {
-      const key = String(schedule.student);
-      if (!scheduleByStudent.has(key)) scheduleByStudent.set(key, schedule);
-    }
-
-    return res.json({
-      students: students.map((student) => {
-        const { workflowStatus, blockingStep } = getWorkflowState(student, scheduleByStudent.get(String(student._id)));
-        return {
-          id: student._id,
-          fullName: student.fullName,
-          email: student.email,
-          studentId: student.studentId ?? null,
-          major: student.major?.name ?? null,
-          majorId: student.major?._id ?? null,
-          currentSemester: student.currentSemester ?? null,
-          scheduleStatus: student.scheduleStatus ?? null,
-          assignedAdvisor: serializePerson(student.assignedAdvisor),
-          advisingReasons: student.advisingReasons ?? [],
-          pendingRequestTypes: student.pendingRequestTypes ?? [],
-          workflowStatus,
-          blockingStep,
-          updatedAt: student.updatedAt,
-        };
-      }),
-    });
+    return res.json({ students: await findAdvisingStudents({ $and: conditions }) });
   } catch (listError) {
     return next(listError);
   }
+}
+
+// #53 - Open one advising student's advising details from the displayed results. Any advising-system
+// advisor may open any advising student, including students of other advisors and unassigned students.
+// Academic history, transcripts, schedules, preferences and mandatory courses come from their own requirements.
+export async function getAdvisingStudent(req, res, next) {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid student ID' });
+  }
+
+  try {
+    const [student] = await findAdvisingStudents({ _id: req.params.id, role: 'advising_student' });
+    // Users with any other role are reported the same way, so their data is never exposed
+    if (!student) return res.status(404).json({ error: 'Advising student not found' });
+    return res.json({ student: { ...student, studentType: 'ADVISING' } });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+// Shared by the list (#50-#52) and the details (#53), so both always show the same values
+async function findAdvisingStudents(filter) {
+  const students = await User.find(filter)
+    .select('fullName email role studentId major currentSemester scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
+    .populate('major', 'name')
+    .populate('assignedAdvisor', 'fullName email')
+    .sort({ fullName: 1 });
+
+  // Same schedule lookup as #6, so the shared workflow state is calculated from the same input
+  const schedules = await Schedule.find({
+    student: { $in: students.map((student) => student._id) },
+    status: { $in: ['active', 'processed'] },
+  })
+    .select('student updatedAt')
+    .sort({ updatedAt: -1 });
+  const scheduleByStudent = new Map();
+  for (const schedule of schedules) {
+    const key = String(schedule.student);
+    if (!scheduleByStudent.has(key)) scheduleByStudent.set(key, schedule);
+  }
+
+  return students.map((student) => {
+    const { workflowStatus, blockingStep } = getWorkflowState(student, scheduleByStudent.get(String(student._id)));
+    return {
+      id: student._id,
+      fullName: student.fullName,
+      email: student.email,
+      studentId: student.studentId ?? null,
+      major: student.major?.name ?? null,
+      majorId: student.major?._id ?? null,
+      currentSemester: student.currentSemester ?? null,
+      scheduleStatus: student.scheduleStatus ?? null,
+      assignedAdvisor: serializePerson(student.assignedAdvisor),
+      advisingReasons: student.advisingReasons ?? [],
+      pendingRequestTypes: student.pendingRequestTypes ?? [],
+      workflowStatus,
+      blockingStep,
+      updatedAt: student.updatedAt,
+    };
+  });
 }
 
 // #52 - The values the filters accept, so the page shows real advisors and majors instead of fixed lists
