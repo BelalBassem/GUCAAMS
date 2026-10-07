@@ -69,9 +69,9 @@ export default function StudentOverviewTab({ student }) {
     setSaveError(null)
     try {
       await assignAdvisor({ studentId: student.id, advisorId: selected.id })
-      // The hub and the Students list read the same query; wait for it so the
-      // card shows the new advisor before the dialog closes.
-      await queryClient.invalidateQueries({ queryKey: ['students'] })
+      // Wait for the hub's student, so the card shows the new advisor before the
+      // dialog closes; the Students list shows the advisor too.
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['student', student.id] }), queryClient.invalidateQueries({ queryKey: ['students'] })])
       toast.success(reassigning ? 'Advisor reassigned' : 'Advisor assigned', { description: `${selected.fullName} is now assigned to ${student.fullName}.` })
       setOpen(false)
     } catch (error) {
