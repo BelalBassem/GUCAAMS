@@ -317,6 +317,7 @@ function PreferencesForm({ saved }) {
               >
                 {(props) => (
                   <div role="group" aria-label="Preferred groups" aria-describedby={props['aria-describedby']} className="flex flex-wrap gap-2">
+                    {saved.availableGroups.length ? null : <span className="text-small text-ink-muted">No groups are published for your major and semester yet.</span>}
                     {saved.availableGroups.map((group) => {
                       const pressed = form.groups.includes(group)
                       return (
