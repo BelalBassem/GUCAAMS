@@ -3,9 +3,19 @@ import test from 'node:test';
 import mongoose from 'mongoose';
 import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
+import User from '../models/userModel.js';
+import Course from '../models/courseModel.js';
+import CourseOffering from '../models/courseOfferingModel.js';
+import AcademicRecord from '../models/academicRecordModel.js';
+import { getAcademicHistory } from '../controllers/academicRecordController.js';
 import { createTerm, updateTerm, archiveTerm } from '../controllers/termController.js';
 import { standardScheduleTemplateOptions } from '../controllers/standardScheduleTemplateController.js';
-import { deriveTermDetails } from '../controllers/courseOfferingController.js';
+import { deriveTermDetails, serializeOffering } from '../controllers/courseOfferingController.js';
+
+const validTermNames = [
+  'Winter 2027', 'Spring 2028', 'Summer Round 1 2028',
+  'Summer Round 2 2028', 'Spring Makeup 2028', 'Summer Makeup 2028',
+];
 
 const values = () => ({
   name: 'Winter 2027',
@@ -41,11 +51,19 @@ function mockTransaction(t) {
 }
 
 test('model and API share exact season/year validation with offering metadata', async () => {
-  for (const name of ['Winter 2027', 'Spring 2028', 'Summer 2028']) {
+  for (const name of validTermNames) {
     await new AcademicTerm({ ...values(), name }).validate();
-    assert.ok(deriveTermDetails(name));
+    assert.deepEqual(deriveTermDetails(name), {
+      season: name.slice(0, -5),
+      academicYear: '2027/2028',
+    });
   }
-  for (const name of ['Autumn 2027', 'winter 2027', 'Winter2027', 'Winter  2027', ' Winter 2027', 'Winter 2027 ', 'Winter 27', 'Winter 0000']) {
+  for (const name of [
+    'Autumn 2027', 'winter 2027', 'Winter2027', 'Winter  2027',
+    ' Winter 2027', 'Winter 2027 ', 'Winter 2027\n', 'Winter 27', 'Winter 0000',
+    'Summer 2028', 'Summer Round 3 2028', 'Summer Round1 2028',
+    'Spring makeup 2028', 'Summer  Makeup 2028',
+  ]) {
     await assert.rejects(new AcademicTerm({ ...values(), name }).validate(), /Term name must be/);
     const res = response();
     await createTerm({ body: { ...values(), name } }, res, unexpected);
@@ -89,6 +107,12 @@ test('create accepts the new contract and rejects legacy fields and archive chan
   assert.ok(res.body.term.termStart instanceof Date);
   assert.equal(AcademicTerm.schema.path('registrationStart'), undefined);
   assert.equal(AcademicTerm.schema.path('registrationEnd'), undefined);
+  for (const name of validTermNames) {
+    const created = response();
+    await createTerm({ body: { ...values(), name } }, created, unexpected);
+    assert.equal(created.statusCode, 201);
+    assert.equal(created.body.term.name, name);
+  }
   for (const body of [
     { ...values(), registrationStart: '2027-01-01' },
     { ...values(), registrationEnd: '2027-06-01' },
@@ -127,10 +151,46 @@ test('partial updates validate each changed date against its saved counterpart',
   await updateTerm({ params: { id }, body: { termEnd: '2027-07-01' } }, valid, unexpected);
   assert.equal(valid.statusCode, 200);
   assert.equal(saved, 1);
+  for (const name of validTermNames) {
+    const renamed = response();
+    await updateTerm({ params: { id }, body: { name } }, renamed, unexpected);
+    assert.equal(renamed.statusCode, 200);
+    assert.equal(renamed.body.term.name, name);
+  }
   for (const body of [{ registrationStart: '2027-01-01' }, { isArchived: true }, { name: 'winter 2027' }]) {
     const res = response();
     await updateTerm({ params: { id }, body }, res, unexpected);
     assert.equal(res.statusCode, 400);
+  }
+});
+
+test('offering metadata and academic history keep round and makeup seasons distinct', async (t) => {
+  const courseId = new mongoose.Types.ObjectId();
+  const student = {
+    _id: new mongoose.Types.ObjectId(),
+    major: new mongoose.Types.ObjectId(),
+    role: 'advising_student',
+    populate: async () => {},
+  };
+  const course = {
+    _id: courseId, code: 'TEST101', name: 'Test Course',
+    lectureHours: 1, tutorialHours: 0, labHours: 0, prerequisites: [],
+  };
+  const offerings = validTermNames.map((name) => ({ course: courseId, term: { name } }));
+  t.mock.method(User, 'findById', async () => student);
+  t.mock.method(AcademicRecord, 'find', () => ({ populate: async () => [] }));
+  t.mock.method(Course, 'find', async () => [course]);
+  t.mock.method(CourseOffering, 'find', () => ({ populate: async () => offerings }));
+  const res = response();
+  await getAcademicHistory({ params: { studentId: String(student._id) }, user: student }, res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.history.remaining[0].offeringSeasons, validTermNames.map((name) => name.slice(0, -5)));
+
+  for (const name of validTermNames) {
+    const offering = { toObject: () => ({ eligibleGroups: [] }), groups: [] };
+    const serialized = serializeOffering(offering, course, { name }, []);
+    assert.equal(serialized.season, name.slice(0, -5));
+    assert.equal(serialized.academicYear, '2027/2028');
   }
 });
 

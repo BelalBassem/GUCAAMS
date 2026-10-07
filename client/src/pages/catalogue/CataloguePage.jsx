@@ -9,10 +9,11 @@ import Button from '../../components/ui/Button.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Detail from '../../components/ui/Detail.jsx'
 import Modal from '../../components/ui/Modal.jsx'
+import { useOfferingSeasons } from '../../hooks/useOfferingSeasons.js'
 import { useToast } from '../../hooks/useToast.js'
 import { deleteCourse, getCatalogueCourses, getMajors } from '../../services/courseService.js'
 import { plural } from '../../utils/formatters.js'
-import { COURSE_TYPES } from '../../utils/statuses.js'
+import { COURSE_TYPES, TERM_SEASONS } from '../../utils/statuses.js'
 
 // Shared with the course form and the offering form.
 const QUERY_KEY = ['courses']
@@ -21,17 +22,18 @@ const PAGE_SIZE = 10
 const TYPE_LABELS = Object.fromEntries(COURSE_TYPES.map((type) => [type.value, type.label]))
 const SEMESTER_OPTIONS = Array.from({ length: 10 }, (_, index) => ({ value: String(index + 1), label: `Semester ${index + 1}` }))
 
-const totalHours = (course) => course.lectureHours + course.tutorialHours + course.labHours
+// Credit hours are the sum of the weekly lecture, tutorial and lab hours.
+const creditHours = (course) => course.lectureHours + course.tutorialHours + course.labHours
 const semestersText = (course) => course.recommendedSemesters.map((entry) => `${entry.major} ${entry.semester}`).join(' · ')
 
 const SORTERS = {
   code: (a, b) => a.code.localeCompare(b.code),
   name: (a, b) => a.name.localeCompare(b.name),
-  hours: (a, b) => totalHours(a) - totalHours(b),
+  hours: (a, b) => creditHours(a) - creditHours(b),
 }
 
 // Read-only details of one course, with Edit and Delete.
-function CourseDetails({ course, onClose, onDelete }) {
+function CourseDetails({ course, seasons, onClose, onDelete }) {
   const navigate = useNavigate()
   return (
     <Modal
@@ -57,8 +59,14 @@ function CourseDetails({ course, onClose, onDelete }) {
           {course.code}
         </Detail>
         <Detail label="Course type">{TYPE_LABELS[course.type] ?? course.type}</Detail>
-        <Detail label="Weekly hours" mono>
+        <Detail label="Credit hours" mono>
+          {creditHours(course)}
+        </Detail>
+        <Detail label="Weekly hours" mono className="sm:col-span-2">
           {course.lectureHours} lecture · {course.tutorialHours} tutorial · {course.labHours} lab
+        </Detail>
+        <Detail label="Offering season">
+          {seasons.length ? seasons.map((season) => season.label).join(', ') : <span className="text-ink-muted">Not offered in any term yet</span>}
         </Detail>
         <Detail label="Faculty, majors and recommended semester" className="sm:col-span-3">
           <ul className="flex flex-col gap-1">
@@ -102,6 +110,8 @@ export default function CataloguePage() {
 
   const { data, isPending, error, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: getCatalogueCourses })
   const majors = useQuery({ queryKey: ['majors'], queryFn: getMajors })
+  // A course's season comes from the terms it is offered in.
+  const { seasonsOf } = useOfferingSeasons()
 
   const remove = useMutation({
     mutationFn: (course) => deleteCourse(course.id),
@@ -129,7 +139,7 @@ export default function CataloguePage() {
     )
 
   const search = params.get('q') ?? ''
-  const values = { type: params.get('type') ?? '', major: params.get('major') ?? '', semester: params.get('semester') ?? '' }
+  const values = { type: params.get('type') ?? '', major: params.get('major') ?? '', semester: params.get('semester') ?? '', season: params.get('season') ?? '' }
   const all = data?.courses ?? []
   const needle = search.trim().toLowerCase()
   const matching = all
@@ -137,16 +147,18 @@ export default function CataloguePage() {
     .filter((course) => !values.type || course.type === values.type)
     .filter((course) => !values.major || course.majors.some((major) => major.id === values.major))
     .filter((course) => !values.semester || course.recommendedSemesters.some((entry) => String(entry.semester) === values.semester && (!values.major || entry.majorId === values.major)))
+    .filter((course) => !values.season || seasonsOf(course.id).some((season) => season.value === values.season))
     .sort((a, b) => SORTERS[sort.key](a, b) * (sort.direction === 'asc' ? 1 : -1))
   const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
   const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  const filtered = Boolean(needle || values.type || values.major || values.semester)
+  const filtered = Boolean(needle || values.type || values.major || values.semester || values.season)
 
   const filters = [
     { key: 'type', label: 'Type', options: COURSE_TYPES },
     { key: 'major', label: 'Major', options: (majors.data?.majors ?? []).map((major) => ({ value: major.id, label: major.code })) },
     { key: 'semester', label: 'Recommended semester', options: SEMESTER_OPTIONS },
+    { key: 'season', label: 'Offering season', options: TERM_SEASONS },
   ]
 
   const clearFilters = () => setParams({}, { replace: true })
@@ -161,11 +173,15 @@ export default function CataloguePage() {
     { key: 'name', header: 'Name', sortable: true, render: (course) => <span className="text-ink-strong">{course.name}</span> },
     {
       key: 'hours',
-      header: 'Hours (lec / tut / lab)',
+      header: 'Credit hours',
       sortable: true,
       mono: true,
-      width: '170px',
-      render: (course) => `${course.lectureHours} / ${course.tutorialHours} / ${course.labHours}`,
+      width: '130px',
+      render: (course) => (
+        <span title="Lecture / tutorial / lab hours">
+          {creditHours(course)} <span className="text-ink-muted">({course.lectureHours} / {course.tutorialHours} / {course.labHours})</span>
+        </span>
+      ),
     },
     {
       key: 'type',
@@ -178,6 +194,14 @@ export default function CataloguePage() {
       ),
     },
     { key: 'semesters', header: 'Major and semester', mono: true, render: semestersText },
+    {
+      key: 'season',
+      header: 'Offering season',
+      render: (course) => {
+        const seasons = seasonsOf(course.id)
+        return seasons.length ? seasons.map((season) => season.label).join(', ') : <span className="text-ink-muted">Not offered</span>
+      },
+    },
     {
       key: 'prerequisites',
       header: 'Prerequisites',
@@ -269,7 +293,7 @@ export default function CataloguePage() {
         }
       />
 
-      {viewing && !deleting ? <CourseDetails course={viewing} onClose={() => setViewing(null)} onDelete={() => openDelete(viewing)} /> : null}
+      {viewing && !deleting ? <CourseDetails course={viewing} seasons={seasonsOf(viewing.id)} onClose={() => setViewing(null)} onDelete={() => openDelete(viewing)} /> : null}
 
       <ConfirmDialog
         open={Boolean(deleting)}

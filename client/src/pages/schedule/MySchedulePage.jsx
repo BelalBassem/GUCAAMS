@@ -11,10 +11,10 @@ import { useAuth } from '../../hooks/useAuth.js'
 import { useMySchedule } from '../../hooks/useMySchedule.js'
 import { useToast } from '../../hooks/useToast.js'
 import { cn } from '../../utils/cn.js'
-import { formatDate, formatDateTime, formatTerm, formatTimeRange, plural } from '../../utils/formatters.js'
+import { formatDate, formatDateTime, formatTimeRange, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { ADVISING_STATUS } from '../../utils/statuses.js'
-import { SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, nextSession, slotTimes, weekSummary } from '../../utils/timetable.js'
+import { SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, nextSession, sessionPlace, slotTimes, totalCreditHours, weekSummary } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Schedule' }, { label: 'My Schedule' }]
 const NOT_PROCESSED = 'Available once your schedule is processed'
@@ -44,16 +44,14 @@ function NextClassCard({ sessions }) {
           </span>
           <span className="text-small font-medium text-ink-strong">{session.name}</span>
           <span className="mt-1.5 flex items-center justify-between gap-1.5 font-mono text-caption">
-            <span>
-              {session.group} · {session.room}
-            </span>
+            <span>{sessionPlace(session)}</span>
             <span>{formatTimeRange(times.start, times.end)}</span>
           </span>
         </div>
         <p className="text-small text-ink-muted">
           {following ? (
             <>
-              Then {SESSION_TYPE_LABELS[following.type]} <span className="font-mono">{following.group}</span> in <span className="font-mono">{following.room}</span> at{' '}
+              Then {SESSION_TYPE_LABELS[following.type]} {following.group ? <span className="font-mono">{following.group} </span> : null}in <span className="font-mono">{following.room}</span> at{' '}
               <span className="font-mono">{slotTimes(following.slot).start}</span>.
             </>
           ) : (
@@ -111,9 +109,10 @@ export default function MySchedulePage() {
   const { data: schedule, isPending, error, refetch } = useMySchedule()
 
   const isAdvising = user.role === ROLES.ADVISING_STUDENT
-  const term = schedule ? formatTerm(schedule.term.season, schedule.term.year) : ''
+  const term = schedule?.term?.name ?? ''
+  const termText = term || 'this term'
   const shown = Boolean(schedule?.available)
-  const creditHours = shown ? schedule.courses.reduce((total, course) => total + course.creditHours, 0) : 0
+  const creditHours = shown ? totalCreditHours(schedule.courses) : null
   const lockedReason = shown && !schedule.processed ? NOT_PROCESSED : undefined
 
   // The browser names a saved PDF after the document title.
@@ -135,7 +134,7 @@ export default function MySchedulePage() {
         <PageHeader
           breadcrumbs={BREADCRUMBS}
           title="My Schedule"
-          badge={schedule ? <StatusBadge status={schedule.status} /> : null}
+          badge={schedule?.status ? <StatusBadge status={schedule.status} /> : null}
           meta={
             shown
               ? [
@@ -145,7 +144,7 @@ export default function MySchedulePage() {
                       Group <span className="font-mono">{schedule.group}</span>
                     </>
                   ) : null,
-                  `${plural(schedule.courses.length, 'course')}, ${plural(creditHours, 'credit hour')}`,
+                  creditHours == null ? plural(schedule.courses.length, 'course') : `${plural(schedule.courses.length, 'course')}, ${plural(creditHours, 'credit hour')}`,
                   schedule.updatedAt ? `Updated ${formatDateTime(schedule.updatedAt)}` : null,
                 ]
               : [term]
@@ -177,8 +176,8 @@ export default function MySchedulePage() {
               title="Your schedule isn't available yet"
               description={
                 isAdvising
-                  ? `Your advisor is still preparing your ${term} schedule. It appears here once it is Ready for Student Review.`
-                  : `You haven't been assigned to a study group for ${term} yet. Your schedule appears here as soon as you are.`
+                  ? `Your advisor is still preparing your schedule for ${termText}. It appears here once it is Ready for Student Review.`
+                  : `You haven't been assigned to a study group for ${termText} yet. Your schedule appears here as soon as you are.`
               }
               action={
                 isAdvising ? (
@@ -238,7 +237,7 @@ export default function MySchedulePage() {
                 {schedule.group ? `, group ${schedule.group}` : ''}
               </p>
             </div>
-            <p className="text-caption text-ink">Updated {formatDateTime(schedule.updatedAt)}</p>
+            {schedule.updatedAt ? <p className="text-caption text-ink">Updated {formatDateTime(schedule.updatedAt)}</p> : null}
           </div>
           <WeeklyTimetable sessions={schedule.sessions} print label={`My schedule for ${term}`} />
           <p className="text-caption text-ink">Lecture: solid border. Tutorial: dashed border. Lab: thick border.</p>

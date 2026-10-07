@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
@@ -8,25 +9,35 @@ import Avatar from '../../components/ui/Avatar.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Checkbox from '../../components/ui/Checkbox.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
+import { getAdvisingFilterOptions, getAdvisingStudents } from '../../services/studentService.js'
 import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
-import { ADVISING_REASONS, ADVISING_STATUS, MAJORS, statusOptions } from '../../utils/statuses.js'
+import { ADVISING_REASONS } from '../../utils/statuses.js'
 
 const EMPTY_ROWS = []
-const NONE = '__none__'
+// The server's value for "no assigned advisor" (?advisorId=none).
+const NONE = 'none'
 const PAGE_SIZES = [10, 25, 50]
-const FILTER_KEYS = ['advisorId', 'major', 'advisingReason', 'workflowStatus', 'pendingRequestType']
+const FILTER_KEYS = ['advisorId', 'majorId', 'advisingReason', 'scheduleStatus', 'pendingRequestType']
 const SORT_KEYS = ['fullName', 'studentId', 'updatedAt']
 const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', updatedAt: 'last update' }
 const REASON_LABELS = Object.fromEntries(ADVISING_REASONS.map(({ value, label }) => [value, label]))
 
 // Requirements 50-53: all advising students, not only this advisor's students.
-// Provisional presentation input: a complete advising-student collection with
-// id, fullName, email, studentId, major, currentSemester, assignedAdvisor
-// ({ id, fullName } | null), advisingReasons (array of ADVISING_REASONS values),
-// workflowStatus, blockingStep, pendingRequestTypes (array of values), updatedAt.
-// Services/mocks remain Omar's responsibility. null means not connected;
-// [] means a loaded empty collection. Integration will supply these props later.
-export default function AdvisingStudentsPage({ students = null, loading = false, error = null, onRetry, advisorOptions, pendingRequestOptions = [] }) {
+// The whole list is read once (studentService.getAdvisingStudents) and
+// searched, filtered, sorted and paged here, in the browser. The advisor,
+// major, schedule-status and pending-request filters offer what the server
+// lists for them (req 52).
+export default function AdvisingStudentsPage() {
+  const query = useQuery({ queryKey: ['advising-students'], queryFn: getAdvisingStudents })
+  const options = useQuery({ queryKey: ['advising-students', 'filter-options'], queryFn: getAdvisingFilterOptions })
+  const students = query.data ?? null
+  const loading = query.isPending
+  const error = query.error
+  const onRetry = query.refetch
+  const advisorOptions = options.data?.advisors
+  const majorOptions = options.data?.majors ?? EMPTY_ROWS
+  const scheduleStatusOptions = options.data?.scheduleStatuses ?? EMPTY_ROWS
+  const pendingRequestOptions = options.data?.pendingRequestTypes ?? EMPTY_ROWS
   const { user } = useAuth()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -69,10 +80,10 @@ export default function AdvisingStudentsPage({ students = null, loading = false,
   }
   const filters = [
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned' }, ...advisors] },
-    { key: 'major', label: 'Major', options: MAJORS },
+    { key: 'majorId', label: 'Major', options: majorOptions },
     { key: 'advisingReason', label: 'Advising reason', options: ADVISING_REASONS },
-    { key: 'workflowStatus', label: 'Schedule status', options: statusOptions(ADVISING_STATUS) },
-    { key: 'pendingRequestType', label: 'Pending request', options: [{ value: NONE, label: 'No pending requests' }, ...requests.values()] },
+    { key: 'scheduleStatus', label: 'Schedule status', options: scheduleStatusOptions },
+    { key: 'pendingRequestType', label: 'Pending request', options: [...requests.values()] },
   ].map((filter) => {
     const selected = values[filter.key]
     return selected && !filter.options.some((option) => String(option.value) === selected)
@@ -83,10 +94,11 @@ export default function AdvisingStudentsPage({ students = null, loading = false,
   const matching = records.filter((row) => {
     if (needle && ![row.fullName, row.email, row.studentId].some((value) => String(value ?? '').toLowerCase().includes(needle))) return false
     if (values.advisorId && (values.advisorId === NONE ? Boolean(row.assignedAdvisor) : String(row.assignedAdvisor?.id ?? '') !== values.advisorId)) return false
-    if (values.major && row.major !== values.major) return false
-    if (values.workflowStatus && row.workflowStatus !== values.workflowStatus) return false
+    if (values.majorId && String(row.majorId ?? '') !== values.majorId) return false
+    // The stored schedule status, as the server filters it; the Workflow status column is calculated.
+    if (values.scheduleStatus && row.scheduleStatus !== values.scheduleStatus) return false
     if (values.advisingReason && !(row.advisingReasons ?? []).includes(values.advisingReason)) return false
-    if (values.pendingRequestType && (values.pendingRequestType === NONE ? Boolean(row.pendingRequestTypes?.length) : !(row.pendingRequestTypes ?? []).includes(values.pendingRequestType))) return false
+    if (values.pendingRequestType && !(row.pendingRequestTypes ?? []).includes(values.pendingRequestType)) return false
     return true
   }).sort((a, b) => {
     const comparison = sort.key === 'updatedAt'

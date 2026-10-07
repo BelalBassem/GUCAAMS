@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
@@ -7,54 +7,9 @@ import Badge from '../../components/ui/Badge.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
+import { getWalletBalance, getWalletTransactions } from '../../services/walletService.js'
 import { cn } from '../../utils/cn.js'
 import { formatDate, formatMoney, formatTime } from '../../utils/formatters.js'
-
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// The backend has GET /wallet/balance and GET /wallet/transactions (Mariam),
-// but there is no walletService.js yet (frontend: Omar). Once it exists, delete
-// this block and import getWalletBalance and getWalletTransactions from
-// '../../services/walletService.js'. Nothing else in this file changes.
-//
-// Server today:
-//   GET /wallet/balance                       -> { balance, currency }
-//   GET /wallet/transactions?page=&limit=     -> { transactions: [{ _id, amount, type ('credit' | 'debit'),
-//                                                  description, referenceId, createdAt }], pagination: { total, page, pages } }
-// Shape this page expects from the service:
-//   getWalletBalance()                        -> { balance, currency }
-//   getWalletTransactions({ page, pageSize }) -> { transactions: [{ id, createdAt, description, reference,
-//                                                  type ('CREDIT' | 'DEBIT'), amount, balanceAfter }], total }
-// Missing on the server: balanceAfter (the resulting balance, req 89). Asked of Mariam.
-// ---------------------------------------------------------------------------
-const daysAgo = (days, hour = 10) => {
-  const date = new Date()
-  date.setDate(date.getDate() - days)
-  date.setHours(hour, 15, 0, 0)
-  return date.toISOString()
-}
-
-// Newest first, as the server sorts them.
-const MOCK_TRANSACTIONS = [
-  { id: 't6', createdAt: daysAgo(1, 14), description: 'Refund for dropped extra hours', reference: 'REQ-2026-0418', type: 'CREDIT', amount: 750, balanceAfter: 1450 },
-  { id: 't5', createdAt: daysAgo(4, 11), description: 'Payment for extra credit hours', reference: 'PAY-2026-0193', type: 'DEBIT', amount: 1200, balanceAfter: 700 },
-  { id: 't4', createdAt: daysAgo(9, 9), description: 'Refund for cancelled slot change', reference: 'REQ-2026-0377', type: 'CREDIT', amount: 300, balanceAfter: 1900 },
-  { id: 't3', createdAt: daysAgo(15, 13), description: 'Payment for summer course', reference: 'PAY-2026-0121', type: 'DEBIT', amount: 400, balanceAfter: 1600 },
-  { id: 't2', createdAt: daysAgo(30, 10), description: 'Refund for overpaid installment', reference: 'PAY-2026-0087', type: 'CREDIT', amount: 1000, balanceAfter: 2000 },
-  { id: 't1', createdAt: daysAgo(45, 12), description: 'Initial account funding', reference: null, type: 'CREDIT', amount: 1000, balanceAfter: 1000 },
-]
-
-const wait = (data) => new Promise((resolve) => setTimeout(() => resolve(structuredClone(data)), 350))
-
-function getWalletBalance() {
-  return wait({ balance: MOCK_TRANSACTIONS[0].balanceAfter, currency: 'EGP' })
-}
-
-function getWalletTransactions({ page, pageSize }) {
-  const start = (page - 1) * pageSize
-  return wait({ transactions: MOCK_TRANSACTIONS.slice(start, start + pageSize), total: MOCK_TRANSACTIONS.length })
-}
-// --------------------------- end of temporary mock ---------------------------
 
 const PAGE_SIZE = 10
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Wallet' }]
@@ -77,21 +32,19 @@ function Stat({ label, value, help, icon, loading }) {
 
 // Wallet (req 89): the advising student's balance, and the history of refund
 // credits and payment debits with amount, date, related request or payment,
-// and the resulting balance.
+// and the resulting balance. The whole history is read once
+// (walletService.getWalletTransactions) and paged here.
 export default function WalletPage() {
   // The page of the history lives in the URL, so a refresh keeps it.
   const [params, setParams] = useSearchParams()
   const page = Math.max(1, Number(params.get('page')) || 1)
 
   const balance = useQuery({ queryKey: ['wallet', 'balance'], queryFn: getWalletBalance })
-  const history = useQuery({
-    queryKey: ['wallet', 'transactions', page],
-    queryFn: () => getWalletTransactions({ page, pageSize: PAGE_SIZE }),
-    placeholderData: keepPreviousData,
-  })
+  const history = useQuery({ queryKey: ['wallet', 'transactions'], queryFn: getWalletTransactions })
 
-  const transactions = history.data?.transactions ?? []
-  const lastTransaction = page === 1 ? transactions[0] : null
+  const all = history.data ?? []
+  const transactions = all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const lastTransaction = all[0] ?? null
 
   const columns = [
     {
@@ -157,7 +110,7 @@ export default function WalletPage() {
             value={lastTransaction ? formatMoney(lastTransaction.type === CREDIT ? lastTransaction.amount : -lastTransaction.amount, { sign: true }) : 'None'}
             help={lastTransaction ? `${lastTransaction.description}, ${formatDate(lastTransaction.createdAt)}` : 'No transactions yet.'}
           />
-          <Stat icon="receipt" label="Transactions" loading={history.isPending} value={history.data ? history.data.total.toLocaleString('en-US') : null} help="Refund credits and payment debits since your account opened." />
+          <Stat icon="receipt" label="Transactions" loading={history.isPending} value={history.data ? all.length.toLocaleString('en-US') : null} help="Refund credits and payment debits since your account opened." />
         </div>
       )}
 
@@ -174,7 +127,7 @@ export default function WalletPage() {
         skeletonRows={6}
         page={page}
         pageSize={PAGE_SIZE}
-        total={history.data?.total ?? 0}
+        total={all.length}
         onPageChange={(next) => setParams(next > 1 ? { page: String(next) } : {}, { replace: true })}
         empty={{ icon: 'wallet', title: 'No transactions yet', description: 'Refunds credited to you and payments you make from your wallet will appear here.' }}
       />

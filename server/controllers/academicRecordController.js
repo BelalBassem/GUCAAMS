@@ -5,6 +5,8 @@ import Course from '../models/courseModel.js';
 import Major from '../models/majorModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import { STUDENT_ROLES } from '../models/userModel.js';
+import { deriveTermDetails } from '../config/termDetails.js';
+import PDFDocument from 'pdfkit';
 
 export async function getAcademicHistory(req, res) {
   const targetStudentId = req.params.studentId;
@@ -93,7 +95,8 @@ export async function getAcademicHistory(req, res) {
     const courseSeasonsMap = {};
     for (const offering of offerings) {
       if (offering.term && offering.term.name) {
-        const season = offering.term.name.split(' ')[0];
+        const season = deriveTermDetails(offering.term.name)?.season;
+        if (!season) continue;
         const courseId = offering.course.toString();
         if (!courseSeasonsMap[courseId]) {
           courseSeasonsMap[courseId] = new Set();
@@ -170,5 +173,210 @@ export async function getAcademicHistory(req, res) {
   } catch (error) {
     console.error('Academic History Error:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+export async function getTranscript(req, res) {
+  const targetStudentId = req.params.studentId;
+  const requestUser = req.user;
+  const { academicYear } = req.query;
+
+  // 1. Authorization
+  if (requestUser.role === 'advising_student') {
+    if (targetStudentId !== requestUser._id.toString()) {
+      return res.status(403).json({ error: 'You can only view your own transcript' });
+    }
+  } else if (requestUser.role !== 'advisor' && requestUser.role !== 'coordinator') {
+    return res.status(403).json({ error: 'You do not have permission to view transcripts' });
+  }
+
+  try {
+    const records = await AcademicRecord.find({ student: new mongoose.Types.ObjectId(targetStudentId) }).populate('course term');
+
+    // Extract attended academic years
+    const academicYears = [...new Set(
+      records
+        .filter(r => r.term && r.term.name)
+        .map(r => deriveTermDetails(r.term.name)?.academicYear)
+        .filter(Boolean)
+    )].sort().reverse();
+
+    const selectedYearResults = {
+      winter: [],
+      spring: [],
+      summerRound1: [],
+      summerRound2: [],
+      springMakeup: [],
+      summerMakeup: [],
+    };
+
+    const seasonToKey = {
+      'Winter': 'winter',
+      'Spring': 'spring',
+      'Summer Round 1': 'summerRound1',
+      'Summer Round 2': 'summerRound2',
+      'Spring Makeup': 'springMakeup',
+      'Summer Makeup': 'summerMakeup',
+    };
+
+    if (academicYear) {
+      records.forEach(r => {
+        const details = r.term ? deriveTermDetails(r.term.name) : null;
+        if (!details || details.academicYear !== academicYear) return;
+
+        const seasonKey = seasonToKey[details.season];
+        if (!seasonKey) return;
+
+        const recordData = {
+          id: r._id,
+          code: r.course ? r.course.code : 'Unknown',
+          name: r.course ? r.course.name : 'Unknown',
+          creditHours: r.course ? (r.course.lectureHours + r.course.tutorialHours + r.course.labHours) : 0,
+          grade: r.grade,
+        };
+
+        selectedYearResults[seasonKey].push(recordData);
+      });
+    }
+
+    res.json({
+      studentId: targetStudentId,
+      years: academicYears.map(y => ({ id: y, label: y })),
+      selectedYearResults,
+    });
+  } catch (error) {
+    console.error('Transcript Error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+export async function downloadTranscriptPdf(req, res) {
+  const targetStudentId = req.params.studentId;
+  const requestUser = req.user;
+  const { academicYear } = req.query;
+
+  // 1. Authorization (Reuse Req #55 logic)
+  if (requestUser.role === 'advising_student') {
+    if (targetStudentId !== requestUser._id.toString()) {
+      return res.status(403).json({ error: 'You can only download your own transcript' });
+    }
+  } else if (requestUser.role !== 'advisor' && requestUser.role !== 'coordinator') {
+    return res.status(403).json({ error: 'You do not have permission to download transcripts' });
+  }
+
+  try {
+    // 2. Data Retrieval (Reuse Req #55 semantics)
+    const records = await AcademicRecord.find({ student: new mongoose.Types.ObjectId(targetStudentId) }).populate('course term');
+    const student = await User.findById(targetStudentId);
+
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+
+    // Verify academic year
+    const academicYears = [...new Set(
+      records
+        .filter(r => r.term && r.term.name)
+        .map(r => deriveTermDetails(r.term.name)?.academicYear)
+        .filter(Boolean)
+    )].sort().reverse();
+
+    if (!academicYear) {
+      return res.status(400).json({ error: 'Academic year is required for PDF download' });
+    }
+
+    if (!academicYears.includes(academicYear)) {
+      return res.status(400).json({ error: `Student has no records for academic year ${academicYear}` });
+    }
+
+    // 3. PDF Generation
+    const doc = new PDFDocument({ margin: 50 });
+
+    // Set headers for PDF streaming
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="transcript_${targetStudentId}_${academicYear.replace('/', '_')}.pdf"`);
+
+    doc.pipe(res);
+
+    // Header
+    doc.fontSize(20).text('Academic Transcript', { align: 'center' });
+    doc.moveDown();
+
+    // Student Info
+    doc.fontSize(12).text(`Student Name: ${student.fullName}`);
+    doc.text(`Student ID: ${student.studentId || '—'}`);
+    doc.text(`Major: ${student.major || '—'}`);
+    doc.text(`Academic Year: ${academicYear}`);
+    doc.moveDown();
+
+    // Results Grouping (Reuse Req #55 buckets)
+    const selectedYearResults = {
+      winter: [], spring: [], summerRound1: [], summerRound2: [], springMakeup: [], summerMakeup: [],
+    };
+
+    const seasonToKey = {
+      'Winter': 'winter',
+      'Spring': 'spring',
+      'Summer Round 1': 'summerRound1',
+      'Summer Round 2': 'summerRound2',
+      'Spring Makeup': 'springMakeup',
+      'Summer Makeup': 'summerMakeup',
+    };
+
+    records.forEach(r => {
+      const details = r.term ? deriveTermDetails(r.term.name) : null;
+      if (details && details.academicYear === academicYear) {
+        const key = seasonToKey[details.season];
+        if (key) selectedYearResults[key].push(r);
+      }
+    });
+
+    // Render tables for each season
+    const seasons = [
+      { key: 'winter', label: 'Winter' },
+      { key: 'spring', label: 'Spring' },
+      { key: 'summerRound1', label: 'Summer Round 1' },
+      { key: 'summerRound2', label: 'Summer Round 2' },
+      { key: 'springMakeup', label: 'Spring Makeup' },
+      { key: 'summerMakeup', label: 'Summer Makeup' },
+    ];
+
+    seasons.forEach(season => {
+      const results = selectedYearResults[season.key];
+      if (results.length === 0) return;
+
+      doc.fontSize(14).text(season.label, { underline: true });
+      doc.moveDown(0.5);
+
+      // Table Header
+      doc.fontSize(10).text('Course Code', 50, doc.y, { bold: true });
+      doc.text('Course Name', 150, doc.y, { bold: true });
+      doc.text('Credits', 400, doc.y, { bold: true, align: 'right' });
+      doc.text('Grade', 450, doc.y, { bold: true, align: 'right' });
+      doc.moveDown(0.5);
+
+      results.forEach(r => {
+        const course = r.course;
+        const code = course ? course.code : 'Unknown';
+        const name = course ? course.name : 'Unknown';
+        const credits = course ? (course.lectureHours + course.tutorialHours + course.labHours) : 0;
+
+        doc.fontSize(10).text(code, 50, doc.y);
+        doc.text(name, 150, doc.y);
+        doc.text(String(credits), 400, doc.y, { align: 'right' });
+        doc.text(r.grade || '—', 450, doc.y, { align: 'right' });
+        doc.moveDown(0.5);
+      });
+      doc.moveDown();
+    });
+
+    doc.pipe(res);
+    doc.end();
+
+  } catch (error) {
+    console.error('PDF Error:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error generating PDF' });
+    }
   }
 }

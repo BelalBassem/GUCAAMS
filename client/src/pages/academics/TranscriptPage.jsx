@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -10,14 +11,16 @@ import Field from '../../components/ui/Field.jsx'
 import Select from '../../components/ui/Select.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { downloadTranscriptPdf, getTranscript } from '../../services/academicHistoryService.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 
 const PERIODS = [
   { key: 'winter', label: 'Winter' },
   { key: 'spring', label: 'Spring' },
-  { key: 'summer', label: 'Summer' },
-  { key: 'firstMakeup', label: 'First makeup' },
-  { key: 'secondMakeup', label: 'Second makeup' },
+  { key: 'summerRound1', label: 'Summer Round 1' },
+  { key: 'summerRound2', label: 'Summer Round 2' },
+  { key: 'springMakeup', label: 'Spring Makeup' },
+  { key: 'summerMakeup', label: 'Summer Makeup' },
 ]
 const COLUMNS = [
   { key: 'code', header: 'Course code', mono: true },
@@ -26,15 +29,10 @@ const COLUMNS = [
   { key: 'grade', header: 'Grade', mono: true, render: (course) => course.grade ?? '—' },
 ]
 
-// Provisional presentation data for reqs 55–56; not an agreed API contract.
-// transcript: { studentId, years: [{ id, label, results: {
-//   winter?: [], spring?: [], summer?: [], firstMakeup?: [], secondMakeup?: []
-// } }] }. Only attended academic years should be supplied. Missing periods are
-// not applicable; [] is an applicable period with no results.
-// Rows: { id, code, name, creditHours, grade }.
-// onDownloadPdf({ studentId, academicYearId }) performs the PDF download and
-// rejects on failure. Habiba must confirm browser/server PDF generation.
-export default function TranscriptPage({ student, transcript = student?.transcript ?? null, loading = false, error = null, onRetry, onDownloadPdf }) {
+// Reqs 55 and 56, shared between the student's page and the staff detail-hub
+// tab. The hub passes the student; on /transcript the student is the signed-in
+// user. The transcript's shape is in academicHistoryService.js.
+export default function TranscriptPage({ student }) {
   const { user } = useAuth()
   const toast = useToast()
   const [selectedYearId, setSelectedYearId] = useState('')
@@ -45,17 +43,33 @@ export default function TranscriptPage({ student, transcript = student?.transcri
   const staff = user?.role === ROLES.ADVISOR || user?.role === ROLES.COORDINATOR
   const subject = student ?? (self ? user : null)
   const permitted = subject?.studentType === STUDENT_TYPES.ADVISING && (self ? subject.id === user.id : staff && embedded)
-  const mismatched = transcript != null && transcript.studentId !== subject?.id
-  const ready = permitted && !mismatched && !loading && !error && Array.isArray(transcript?.years)
-  const years = ready ? transcript.years : []
-  const selected = years.find((year) => String(year.id) === selectedYearId) ?? years[0]
-  const periods = selected ? PERIODS.filter((period) => Array.isArray(selected.results?.[period.key])) : []
-  const downloadDisabled = !ready || !selected || !periods.length ? 'Choose an academic year with available transcript results.' : !onDownloadPdf ? 'PDF download will be available once integration is complete.' : null
+  // The attended years first; then the results of the chosen year (the newest until one is chosen).
+  const yearsQuery = useQuery({ queryKey: ['transcript', subject?.id, 'years'], queryFn: () => getTranscript(subject.id), enabled: Boolean(permitted) })
+  const years = yearsQuery.data?.years ?? []
+  const selected = years.find((year) => String(year.id) === selectedYearId) ?? years[0] ?? null
+  const resultsQuery = useQuery({ queryKey: ['transcript', subject?.id, selected?.id], queryFn: () => getTranscript(subject.id, selected.id), enabled: Boolean(permitted && selected) })
+  const loading = permitted && (yearsQuery.isPending || (Boolean(selected) && resultsQuery.isPending))
+  const error = yearsQuery.error ?? resultsQuery.error
+  const onRetry = () => (yearsQuery.error ? yearsQuery.refetch() : resultsQuery.refetch())
+  const results = resultsQuery.data?.results ?? null
+  const ready = permitted && !loading && !error && yearsQuery.isSuccess
+  // The server sends every period for every year; only those with results apply.
+  const periods = selected && results ? PERIODS.filter((period) => results[period.key]?.length) : []
+  const downloadDisabled = !ready || !selected || !periods.length ? 'Choose an academic year with available transcript results.' : null
+
   const download = async () => {
     if (downloading || downloadDisabled || !permitted) return
     setDownloading(true); setDownloadError(null)
     try {
-      await onDownloadPdf({ studentId: subject.id, academicYearId: selected.id })
+      const blob = await downloadTranscriptPdf(subject.id, selected.id)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `transcript_${subject.studentId ?? subject.id}_${String(selected.id).replace('/', '_')}.pdf`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
       toast.success(`Transcript downloaded for ${selected.label}`)
     } catch (failure) {
       setDownloadError(failure?.message || 'Could not download the transcript. Try again.')
@@ -63,7 +77,7 @@ export default function TranscriptPage({ student, transcript = student?.transcri
   }
   const header = !embedded ? <PageHeader title="Transcript" back={{ label: 'Back to My Schedule', to: '/schedule' }} breadcrumbs={[{ label: 'Academics' }, { label: 'Transcript' }]} /> : null
 
-  if (!permitted || mismatched) {
+  if (!permitted) {
     return <>{header}<Card><EmptyState icon="lock" title="Transcript is not available" description={self ? 'You can only view your own transcript.' : 'Advisors and Coordinators can view transcripts from an advising student’s detail page.'} /></Card></>
   }
 
@@ -102,7 +116,7 @@ export default function TranscriptPage({ student, transcript = student?.transcri
             {periods.map((period) => (
               <section key={`${selected.id}-${period.key}`} aria-labelledby={`transcript-${period.key}`} className="flex flex-col gap-3">
                 <h2 id={`transcript-${period.key}`} className="text-section font-semibold text-ink-strong">{period.label} <span className="font-normal text-ink-muted">· {selected.label}</span></h2>
-                <DataTable columns={COLUMNS} rows={selected.results[period.key]} rowKey={(course) => course.id ?? course.code} caption={`${period.label} results for ${selected.label}`} empty={{ title: `No ${period.label.toLowerCase()} results`, description: 'No course results were returned for this period.' }} />
+                <DataTable columns={COLUMNS} rows={results[period.key]} rowKey={(course) => course.id} caption={`${period.label} results for ${selected.label}`} empty={{ title: `No ${period.label.toLowerCase()} results`, description: `No course results were returned for ${period.label} in ${selected.label}.` }} />
               </section>
             ))}
           </div>

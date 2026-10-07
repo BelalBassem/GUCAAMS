@@ -19,10 +19,16 @@ import standardScheduleAssignmentRoutes from './routes/standardScheduleAssignmen
 import Schedule from './models/scheduleModel.js';
 import StandardScheduleTemplate from './models/standardScheduleTemplateModel.js';
 import { registerOfferingReferenceModels } from './config/offeringReferences.js';
+
+registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
+import preferencesRoutes from './routes/preferencesRoutes.js';
+import studentDataRoutes from './routes/studentDataRoutes.js';
+import scheduleRoutes from './routes/scheduleRoutes.js';
 import advisorRoutes from './routes/advisorRoutes.js';
 import advisingStudentRoutes from './routes/advisingStudentRoutes.js';
 
 //Initialize app
+
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -44,6 +50,9 @@ app.use('/api/offerings', courseOfferingRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/schedule-templates', standardScheduleTemplateRoutes);
 app.use('/api/schedule-assignments', standardScheduleAssignmentRoutes);
+app.use('/api/preferences', authenticate, preferencesRoutes);
+app.use('/api/students', authenticate, studentDataRoutes);
+app.use('/api/schedule', scheduleRoutes);
 app.use('/api/advisors', advisorRoutes);
 app.use('/api/advising-students', advisingStudentRoutes);
 

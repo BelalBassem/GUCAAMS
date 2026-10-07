@@ -5,26 +5,9 @@ import Button from '../../components/ui/Button.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { setAccountStatus } from '../../services/studentService.js'
 import { ROLES } from '../../utils/roles.js'
 import { ACCOUNT_STATUS } from '../../utils/statuses.js'
-
-// ---------------------------------------------------------------------------
-// TEMPORARY MOCK - replace this whole block with the shared service.
-// There is no activation endpoint yet (backend: Karam) and no
-// setAccountStatus in a service (frontend: Omar). Once they exist, delete this
-// block and import setAccountStatus from the service. Nothing else changes.
-//
-// Proposed contract (not agreed yet):
-//   PATCH /users/:id/status   { isActive: true | false }  (Administrator only)
-//   200 -> { id, isActive }
-//   Errors carry the server's reason (for example, an administrator can't deactivate themselves).
-// setAccountStatus(userId, status) with status ACCOUNT_STATUS.ACTIVE | INACTIVE
-// resolves to { id, accountStatus }.
-// ---------------------------------------------------------------------------
-function setAccountStatus(userId, status) {
-  return new Promise((resolve) => setTimeout(() => resolve({ id: userId, accountStatus: status }), 450))
-}
-// --------------------------- end of temporary mock ---------------------------
 
 const { ACTIVE, INACTIVE } = ACCOUNT_STATUS
 

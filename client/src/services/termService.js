@@ -1,23 +1,26 @@
 import apiClient, { ApiError } from './apiClient.js'
-import { toTerm } from './offeringService.js'
+import { TERM_DATE_FIELDS, toTerm } from './offeringService.js'
 
-// Contract status for every function in this file: agreed with Belal (read
-// from server/controllers/termController.js and models/termModel.js).
-// The term endpoints are for administrators only. getTerms is in
-// offeringService.js, next to the toTerm adapter.
+// Contract status for every function in this file: agreed with Belal, from his
+// handoff of 6 Oct 2026 (server/models/termModel.js, controllers/termController.js).
+// Writing is for administrators only. getTerms is in offeringService.js, next
+// to the toTerm adapter.
 
-const DATE_FIELDS = ['registrationStart', 'registrationEnd', 'advisingStart', 'advisingEnd', 'scheduleSwapStart', 'scheduleSwapEnd']
+const toServerTerm = (values) => ({ name: values.name, ...Object.fromEntries(TERM_DATE_FIELDS.map((field) => [field, values[field]])) })
 
-const toServerTerm = (values) => ({ name: values.name, ...Object.fromEntries(DATE_FIELDS.map((field) => [field, values[field]])) })
-
-// The model answers "AcademicTerm validation failed: registrationEnd:
-// Registration end must be on or after its start". Keep the reason only, and
-// attach it to the field it names.
+// The server answers with one message. When it names a date ("teachingEnd: ..."
+// from the model, or "teachingEnd must be ..."), it shows next to that date.
 function withFieldErrors(error) {
-  const match = /validation failed: (\w+): (.+)$/.exec(error.message)
-  if (!match) return error
-  const [, field, message] = match
-  return new ApiError({ message, status: error.status, fieldErrors: { [field]: message }, cause: error })
+  if (error.status !== 400) return error
+  if (/term name must be/i.test(error.message)) {
+    const reason = `The server does not accept this season yet. ${error.message}.`
+    return new ApiError({ message: reason, status: error.status, fieldErrors: { season: reason }, cause: error })
+  }
+  const message = error.message.replace(/^.*validation failed: /, '')
+  const field = TERM_DATE_FIELDS.find((name) => new RegExp(`\\b${name}\\b`).test(message))
+  if (!field) return new ApiError({ message, status: error.status, cause: error })
+  const reason = message.replace(new RegExp(`^${field}: `), '')
+  return new ApiError({ message: reason, status: error.status, fieldErrors: { [field]: reason }, cause: error })
 }
 
 async function send(request) {
@@ -30,20 +33,32 @@ async function send(request) {
 }
 
 // POST /terms
-// Creates an academic term with its three windows (req 16).
-// Takes:    { name ('Winter 2026'), ...the six dates as YYYY-MM-DD }
+// Creates an academic term with its dates (req 16). It starts not active.
+// Takes:    { name ('Winter 2027', 'Summer Round 1 2027': a TERM_SEASONS label and a year), termStart, termEnd, teachingStart, teachingEnd, advisingStart,
+//             advisingEnd, scheduleSwapStart, scheduleSwapEnd } (dates as YYYY-MM-DD)
 // Request:  the same
 // Server:   201 { term }
-// Returns:  { term: { id, name, active, ...the six dates } }
-// Errors:   400 a window ends before it starts (fieldErrors names the end date);
-//           409 "A term with this name already exists"
+// Returns:  { term }, in the shape of getTerms
+// Errors:   400 the name is not a season the server knows and a year (fieldErrors.season), a start is after its end, or
+//           teaching, advising or swap dates fall outside the term (fieldErrors names the date
+//           when the message does); 409 "A term with this name already exists"
 export function createTerm(values) {
   return send(() => apiClient.post('/terms', toServerTerm(values)))
 }
 
 // PATCH /terms/:id
-// Updates a term's name and windows (req 17). Same request, response and errors
+// Updates a term's name and dates (req 17). Same request, response and errors
 // as createTerm, plus 404 when the term was archived.
 export function updateTerm(id, values) {
   return send(() => apiClient.patch(`/terms/${id}`, toServerTerm(values)))
+}
+
+// PATCH /terms/:id
+// Switches a term on or off. Switching one on switches every other term off;
+// no active term at all is allowed.
+// Request:  { isActive }
+// Server:   { term }
+// Returns:  { term }
+export function setTermActive(id, active) {
+  return send(() => apiClient.patch(`/terms/${id}`, { isActive: active }))
 }
