@@ -12,26 +12,31 @@ import Skeleton from '../../components/ui/Skeleton.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { DEFAULT_STUDENT_TAB, studentTabsFor } from '../../routes/studentTabs.js'
-import { getStudents } from '../../services/studentService.js'
+import { getAdvisingStudents, getStudent } from '../../services/studentService.js'
 import { ROLES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
 
-// Staff detail hub for requirements 9 and 53. The server has no endpoint for
-// one student, so the student is found in the list the Students page reads
-// (same query, so opening a row needs no second request). The student is
+// Staff detail hub for requirements 9 and 53. Coordinators and administrators
+// read the one student (GET /users/students/:id). Advisors may not call that;
+// for them the student is found in the advising-student list their own page
+// reads (same query, so opening a row needs no second request). The student is
 // passed to every tab; its shape is in studentService.js.
 // Never use a list's navigation state as authoritative student/permission data.
 export default function StudentDetailPage() {
   const { studentId, tab } = useParams()
   const { user } = useAuth()
-  const query = useQuery({ queryKey: ['students'], queryFn: getStudents })
-  const student = query.data?.find((item) => item.id === studentId) ?? null
+  const advisor = user?.role === ROLES.ADVISOR
+  const listQuery = useQuery({ queryKey: ['advising-students'], queryFn: getAdvisingStudents, enabled: advisor })
+  const oneQuery = useQuery({ queryKey: ['student', studentId], queryFn: () => getStudent(studentId), enabled: !advisor, retry: false })
+  const query = advisor ? listQuery : oneQuery
+  const missing = !advisor && oneQuery.error?.status === 404
+  const student = (advisor ? listQuery.data?.find((item) => item.id === studentId) : oneQuery.data) ?? null
   const loading = query.isPending
-  const error = query.error
+  const error = missing ? null : query.error
   const onRetry = query.refetch
-  const notFound = query.isSuccess && !student
+  const notFound = missing || (query.isSuccess && !student)
   const location = useLocation()
   const [params] = useSearchParams()
-  const defaultList = user?.role === ROLES.ADVISOR ? '/advising-students' : '/students'
+  const defaultList = advisor ? '/advising-students' : '/students'
   const candidate = params.get('from') ?? location.state?.from
   // Only return to one of our lists; preserve its search/filter/page query.
   const origin = typeof candidate === 'string' && /^\/(students|advising-students)(\?[^#]*)?$/.test(candidate) ? candidate : defaultList
