@@ -1,4 +1,4 @@
-import apiClient from './apiClient.js'
+import apiClient, { ApiError } from './apiClient.js'
 
 // Contract status: agreed with Habiba (read from
 // server/controllers/academicRecordController.js). Calls the server.
@@ -63,5 +63,42 @@ export async function getAcademicHistory(studentId) {
     completed: history.completed.map((course) => ({ code: course.code, name: course.name, term: course.term, grade: course.grade ?? null })),
     current: history.inProgress.map((course) => ({ code: course.code, name: course.name, term: course.term })),
     remaining: history.remaining.map(toRemaining),
+  }
+}
+
+//   transcript:
+//     { studentId,
+//       years: [{ id ('2025/2026'), label }],   attended academic years, newest first
+//       results: { winter, spring, summerRound1, summerRound2, springMakeup, summerMakeup }
+//     }   each an array of { id, code, name, creditHours, grade }; all empty when no year was asked for
+
+// GET /academic-history/transcript/:studentId?academicYear=YYYY/YYYY   (User id)
+// A student's attended academic years and the results of one of them (req 55).
+// Without academicYear only `years` is filled. An advising student may read
+// only their own; advisors and coordinators may read any student's.
+// Server:   { studentId, years: [{ id, label }], selectedYearResults: { winter: [...], ... } }
+// Returns:  transcript
+// Errors:   403 another student's transcript, or a role that may not read it
+export async function getTranscript(studentId, academicYear) {
+  const { data } = await apiClient.get(`/academic-history/transcript/${studentId}`, { params: academicYear ? { academicYear } : undefined })
+  return { studentId: String(data.studentId), years: data.years, results: data.selectedYearResults }
+}
+
+// GET /academic-history/transcript/pdf/:studentId?academicYear=YYYY/YYYY
+// The PDF of one academic year's transcript, produced by the server (req 56).
+// Returns:  Blob (application/pdf)
+// Errors:   400 no academic year, or the student has no records in it; 403 as getTranscript; 404 no such student
+export async function downloadTranscriptPdf(studentId, academicYear) {
+  try {
+    const { data } = await apiClient.get(`/academic-history/transcript/pdf/${studentId}`, { params: { academicYear }, responseType: 'blob' })
+    return data
+  } catch (error) {
+    // A refusal arrives as a Blob too, so the server's reason has to be read out of it.
+    const body = error.cause?.response?.data
+    if (body instanceof Blob) {
+      const reason = await body.text().then((text) => JSON.parse(text).error).catch(() => null)
+      if (reason) throw new ApiError({ message: reason, status: error.status, cause: error.cause })
+    }
+    throw error
   }
 }
