@@ -8,6 +8,113 @@ import { STUDENT_ROLES } from '../models/userModel.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import PDFDocument from 'pdfkit';
 
+export async function getMandatoryCourseCandidates(req, res, next) {
+  try {
+    const studentId = req.params.studentId;
+
+    if (!mongoose.isValidObjectId(studentId)) {
+      return res.status(400).json({ error: 'Invalid student ID' });
+    }
+
+    const student = await User.findById(studentId)
+      .select('role major currentSemester');
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    if (student.role !== 'advising_student') {
+      return res.status(400).json({ error: 'Target user is not an advising student' });
+    }
+    if (!mongoose.isValidObjectId(student.major)) {
+      return res.status(409).json({ error: 'Student major reference is missing or invalid' });
+    }
+    if (!await Major.exists({ _id: student.major })) {
+      return res.status(409).json({ error: 'Student major does not reference an existing major' });
+    }
+    if (!Number.isInteger(student.currentSemester) || student.currentSemester < 1) {
+      return res.status(409).json({ error: 'Student current semester is missing or invalid' });
+    }
+
+    const catalogue = await Course.find({
+      majors: student.major,
+      recommendedSemesters: {
+        $elemMatch: {
+          major: student.major,
+          semester: { $lte: student.currentSemester },
+        },
+      },
+    }).select('_id code name');
+
+    const records = await AcademicRecord.find({
+      student: student._id,
+      course: { $in: catalogue.map((course) => course._id) },
+    }).select('course status grade');
+
+    const passingGrades = new Set([
+      'A+', 'A', 'A-',
+      'B+', 'B', 'B-',
+      'C+', 'C', 'C-',
+      'D+', 'D', 'D-',
+    ]);
+    const evidenceByCourse = new Map();
+
+    for (const record of records) {
+      const courseId = record.course.toString();
+      if (!evidenceByCourse.has(courseId)) {
+        evidenceByCourse.set(courseId, {
+          passed: false,
+          failed: false,
+          unattended: false,
+          invalidCompletedGrade: false,
+        });
+      }
+
+      const evidence = evidenceByCourse.get(courseId);
+      const grade = typeof record.grade === 'string'
+        ? record.grade.trim().toUpperCase()
+        : '';
+
+      if (record.status === 'completed') {
+        if (passingGrades.has(grade)) evidence.passed = true;
+        if (grade === 'F') evidence.failed = true;
+        if (!passingGrades.has(grade) && grade !== 'F' && grade !== 'U') {
+          evidence.invalidCompletedGrade = true;
+        }
+      }
+      if (grade === 'U' || record.status === 'unattended') {
+        evidence.unattended = true;
+      }
+    }
+
+    const failedCourses = [];
+    const unattendedCourses = [];
+
+    // Approved-removal filtering awaits the authoritative Sprint 2 data source.
+    for (const course of catalogue) {
+      const id = course._id.toString();
+      const evidence = evidenceByCourse.get(id);
+      if (evidence?.passed) continue;
+      if (evidence?.invalidCompletedGrade) {
+        return res.status(409).json({
+          error: `Course ${course.code} (${id}) has a completed academic record with a missing or unrecognized grade`,
+        });
+      }
+
+      const candidate = { id, code: course.code, name: course.name };
+      if (evidence?.failed) {
+        // Presentation precedence only; no attempt ordering is inferred.
+        failedCourses.push({ ...candidate, grade: 'F' });
+      } else if (!evidence || evidence.unattended) {
+        unattendedCourses.push(candidate);
+      }
+      // In-progress-only records supply neither failed nor unattended evidence.
+    }
+
+    return res.json({ failedCourses, unattendedCourses });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 export async function getAcademicHistory(req, res) {
   const targetStudentId = req.params.studentId;
   const requestUser = req.user;

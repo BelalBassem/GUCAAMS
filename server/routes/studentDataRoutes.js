@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireRole } from '../middleware/authMiddleware.js';
 import { requireAdvisingMember } from '../middleware/advisingMiddleware.js';
 import { getStudentPreferences } from '../controllers/preferencesController.js';
+import { getMandatoryCourseCandidates } from '../controllers/academicRecordController.js';
 
 const router = Router();
 
@@ -15,6 +16,18 @@ router.get(
     return next();
   },
   getStudentPreferences
+);
+
+router.get(
+  '/:studentId/mandatory-courses',
+  requireRole('advisor', 'coordinator'),
+  (req, res, next) => {
+    if (req.user.role === 'advisor') {
+      return requireAdvisingMember(req, res, next);
+    }
+    return next();
+  },
+  getMandatoryCourseCandidates
 );
 
 export default router;
