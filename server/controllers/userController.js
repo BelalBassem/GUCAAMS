@@ -310,3 +310,22 @@ export async function setAccountStatus(req, res) {
     accountStatus: user.isActive ? 'ACTIVE' : 'INACTIVE',
   });
 }
+
+// #10 - List every user account (all roles) so an Administrator can pick one to activate or deactivate
+export async function listUsers(req, res) {
+  const users = await User.find()
+    .select('fullName email role studentId isActive')
+    .sort({ fullName: 1 })
+    .lean();
+
+  res.json(
+    users.map((user) => ({
+      id: user._id,
+      fullName: user.fullName,
+      email: user.email,
+      role: user.role,
+      studentId: user.studentId ?? null,
+      accountStatus: user.isActive ? 'ACTIVE' : 'INACTIVE',
+    }))
+  );
+}
