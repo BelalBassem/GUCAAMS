@@ -3,20 +3,29 @@ import OfferingTermLock from '../models/offeringTermLockModel.js';
 
 // All publication and future schedule-reference writers must acquire this same
 // term record before reading offerings. MongoDB retries conflicting transactions.
-export async function withOfferingTermTransaction(termId, work) {
+// Shares the existing lock collection; this sentinel serializes curriculum edits
+// with generators reading catalogue hours/major/semester eligibility.
+export const CURRICULUM_LOCK_ID = '000000000000000000000000';
+
+export async function withOfferingTermTransaction(termId, work, { lockCurriculum = false } = {}) {
   await OfferingTermLock.init();
-  try {
-    await OfferingTermLock.updateOne({ _id: termId }, { $setOnInsert: { revision: 0 } }, { upsert: true });
-  } catch (error) {
-    if (error.code !== 11000) throw error; // Another request created the same lock.
+  const ids = [...new Set([...(lockCurriculum ? [CURRICULUM_LOCK_ID] : []), String(termId)])].sort();
+  for (const id of ids) {
+    try {
+      await OfferingTermLock.updateOne({ _id: id }, { $setOnInsert: { revision: 0 } }, { upsert: true });
+    } catch (error) {
+      if (error.code !== 11000) throw error; // Another request created the same lock.
+    }
   }
   const session = await mongoose.startSession();
   try {
     return await session.withTransaction(async () => {
-      await OfferingTermLock.updateOne({ _id: termId }, { $inc: { revision: 1 } }, { session });
+      for (const id of ids) await OfferingTermLock.updateOne({ _id: id }, { $inc: { revision: 1 } }, { session });
       return work(session);
     }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
   } finally {
     await session.endSession();
   }
 }
+
+export const withCurriculumTransaction = (work) => withOfferingTermTransaction(CURRICULUM_LOCK_ID, work);

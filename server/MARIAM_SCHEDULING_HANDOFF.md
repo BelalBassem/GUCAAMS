@@ -1,6 +1,95 @@
 # Scheduling handoff to Mariam — 6 October 2026
 
-Owner: Mazen (#22, #23, #25–30). Consumers: Mariam (#31–34, #49) and Azar (offering/template/assignment forms). This is the current scheduling contract and replaces the old publication, template and assignment handoff text.
+Owner: Mazen (#22, #23, #25–30). Consumers: Mariam (#31–34, #49) and Azar (offering/template/assignment forms).
+
+## Generated schedule templates — 8 October 2026
+
+This contract supersedes the deferred legacy scheduling design below. The offering remains a course/term/staff/publication record. Schedule meetings now live in three explicitly named collections:
+
+| Collection | Fields and identity |
+| --- | --- |
+| `LectureScheduleTemplates` | `academicTerm`, `major`, `semesterNumber`, `groupNumber`, `plannedStudentCount`, six day arrays. Unique term/major/semester/group. |
+| `TutorialScheduleTemplates` | The same fields, plus `tutorialNumber` and `componentType` (`TUTORIAL` or `LAB`). Unique term/major/semester/group/tutorial/component. |
+| `StudentSchedule` | `academicTerm`, `student`, `major`, `semesterNumber`, `groupNumber`, `tutorialNumber`. Unique student/term. Schema only: assignment and its APIs are deferred. |
+
+Templates also have MongoDB `_id`, timestamps/version, and internally maintained `offeringIds` for reference protection. The latter retains every eligible offering at generation, including offerings with zero hours for the template's component. These support fields cannot be supplied in API payloads. `plannedStudentCount` is an immutable count snapshot, not a list of assigned students.
+
+All new template endpoints require an active, authenticated **coordinator**:
+
+| Endpoint | Request and result |
+| --- | --- |
+| `POST /api/lecture-schedule-templates/generate` | `{ academicTermId, majorId, semesterNumber }`; generates all lecture groups for the cohort. |
+| `POST /api/tutorial-schedule-templates/generate` | Same body; requires existing lecture groups and creates tutorial/lab records for all their subgroups. |
+| `GET /api/lecture-schedule-templates` | Query `academicTermId`, `majorId`, `semesterNumber`; returns `{ templates, capacities, slots }`. |
+| `GET /api/tutorial-schedule-templates` | Same query/result; contains both component types. |
+| `GET /api/lecture-schedule-templates/:id` | Returns `{ template, combinedSchedule, capacities, slots }`. |
+| `GET /api/tutorial-schedule-templates/:id` | Same response; `combinedSchedule` merges parent lectures and this tutorial number's tutorial/lab records. |
+| `PATCH /api/lecture-schedule-templates/:id` | One or more complete day arrays; returns `{ template }`. Identity/count fields are immutable. |
+| `PATCH /api/tutorial-schedule-templates/:id` | Same edit contract, with the same resource and student-conflict validation. |
+
+Generation returns HTTP 201 with `{ templates, studentCount, groupCount, subgroupCount, capacities, slots }`. `subgroupCount` counts distinct tutorial numbers, not tutorial/lab documents, and is zero during lecture generation. Other errors use `{ error, code? }`: invalid payloads return 400, missing records 404, and duplicates/conflicts/unavailable resources 409. No template publication step or assignment endpoint is added.
+
+The lowercase day fields are `saturday`, `sunday`, `monday`, `tuesday`, `wednesday`, `thursday`, each with exactly five cells. Cell index 0 is slot 1. An empty cell is:
+
+```json
+{ "everyWeek": null, "oddWeeks": null, "evenWeeks": null }
+```
+
+Replace a cell value with a meeting shaped as follows; the enclosing key determines its week pattern:
+
+```json
+{
+  "courseOffering": "<CourseOffering._id>",
+  "componentType": "LECTURE",
+  "instructor": { "name": "Teacher name", "email": "teacher@guc.edu.eg", "instructorType": "Lecturer" },
+  "room": "<Room._id>"
+}
+```
+
+Email is optional. A weekly meeting excludes both alternating values in its cell. Odd/even meetings can share a cell. Rooms and offerings are ObjectId references. Instructor matching uses case/whitespace-normalized email when both entries have one, otherwise normalized name; provide consistent emails for reliable identity across offerings. The generator maps Lecturer → LECTURE, TA Tutorial → TUTORIAL and TA Lab → LAB. This overrides the earlier descriptive-only placement rule; roster persistence itself stays unchanged.
+
+Only active `normal_student` users with matching `major` and `currentSemester` are counted. Capacities are hardcoded at 200 lecture / 20 tutorial / 20 lab. Compute the minimum lecture-group count and balance student counts evenly, then compute and balance subgroups within each group. For 205 students, generate lecture group sizes 103/102 and six subgroups in each, for 12 tutorial numbers. If both tutorial and lab components exist, that produces 24 component records. No user or StudentSchedule record is written.
+
+Generation selects only published offerings in the requested non-archived term whose non-archived course includes both the major link and matching recommended semester. The term need not be active. Each component schedules `floor(hours/2)` weekly meetings and `hours % 2` alternating meetings. Existing 90-minute periods and week conventions are reused. Tutorial/lab generation uses the saved lecture count snapshot, even if the student roster changes later.
+
+Randomized, bounded backtracking assigns available roster staff and room types and checks every new timetable in the term. It prevents overlapping rooms, instructors, lecture cohorts and individual tutorial subgroups, including lecture/subgroup conflicts. Distinct subgroups may meet simultaneously when rooms/staff permit. `SCHEDULING_SEARCH_LIMIT` means the bounded search was exhausted; no partial templates are saved. Edit validation also preserves required meeting counts.
+
+Duplicate generation returns `TEMPLATES_EXIST` without overwriting edits. All generation/edit writes use transactions and the existing OfferingTermLock collection, acquiring a shared curriculum sentinel before the term lock. Course update/archive/import use the same curriculum lock. Referenced offerings cannot be unpublished/deleted or have their roster replaced. Hours/major/semester/archive changes that affect generated cohorts are blocked; unchanged CSV curriculum values and non-scheduling course metadata remain permitted. Publish every course before generating its cohort, because adding a published course afterward would invalidate complete schedules.
+
+Legacy collections/records and their reference protection are preserved. Legacy `/api/schedule-templates`, assignment and schedule routes remain deferred (501). There is no frontend implementation or migration in this change. Future #30 work must assign active normal students within the saved balanced capacities, and Mariam's consumers must read the new term/group/tutorial identity rather than legacy embedded offering groups.
+
+Run the manually initiated unit checks from `server` with `npm run test:schedule-unit`. The command preloads a database-access guard and uses mocked models/transactions and in-memory fixtures only. It does not start the server, seed records or connect to any database. Actual MongoDB index enforcement and transaction behavior are not integration-tested by this command.
+
+## Current backend contract — 8 October 2026
+
+The user has deferred offering groups and meetings. The backend now stores only `course`, `term`, `instructors`, `publicationStatus` and MongoDB `_id` in CourseOffering. There are no timestamps or version key. One offering may exist for each course/term pair.
+
+Each instructor has `{ name, email?, instructorType }`. The required category is exactly `Lecturer`, `TA Tutorial` or `TA Lab`. The category is descriptive and imposes no group-assignment rule.
+
+All offering endpoints below require an authenticated administrator:
+
+| Endpoint | Contract |
+| --- | --- |
+| `POST /api/offerings` | `{ courseId, termId, instructors }`; creates a draft; course and term must exist and be non-archived. |
+| `GET /api/offerings?termId=…` | `{ offerings }` for the selected term. |
+| `GET /api/offerings/:id` | `{ offering, warnings }`. |
+| `PATCH /api/offerings/:id` | `{ instructors }`; only a draft can be edited. |
+| `PATCH /api/offerings/:id/publication` | `{ status: "PUBLISHED" \| "UNPUBLISHED" }`; publication no longer requires groups or meetings. |
+| `DELETE /api/offerings/:id` | Deletes an unreferenced draft; returns 204. |
+
+Stored publication status is `draft` or `published`. Responses populate course/term details and retain the existing derived `season`, `academicYear` and `timezone` metadata. These derived values are not document fields. The six term season categories remain distinct.
+
+Create/update payloads reject eligibility, group, meeting, timestamp, version and other unknown fields. Publication status is changed through its dedicated endpoint. Instructor names must be nonempty; emails, when supplied, must be valid; at least one instructor is required.
+
+The group/meeting endpoints no longer exist (404). Every existing HTTP operation under `/api/schedule-templates` and `/api/schedule-assignments`, plus `GET /api/schedule/my-courses`, `GET /api/schedule/swap-eligible-groups` and `GET /api/schedule/view/:studentId`, returns 501 with `code: "GROUP_SCHEDULING_UNAVAILABLE"` after its authentication/role checks. The handlers do not read or write scheduling records.
+
+Existing template/schedule records are preserved. Unpublishing or deleting an offering remains blocked by non-archived templates and active/processed student schedules. Offering mutations continue to use the shared term transaction lock. No database migration or shared-data cleanup is included; the user reports that the offering collection is empty.
+
+This implementation changes backend files only. The frontend is intentionally left for the user to adapt. Handoff to Mazen, Mariam and the offering UI owner: consume the simplified offering contract and treat the deferred scheduling endpoints as unavailable until the group/meeting implementation is agreed.
+
+## Deferred scheduling design
+
+The sections below preserve the previous design for later work. They do not describe currently available group, meeting, template, assignment or schedule HTTP operations.
 
 ## What is supplied
 

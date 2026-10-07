@@ -1,7 +1,8 @@
 import express from 'express';
-import mongoose from 'mongoose';
 import Course from '../models/courseModel.js';
 import Major from '../models/majorModel.js';
+import { withCurriculumTransaction } from '../config/offeringTransactions.js';
+import { assertScheduledCourseChangeAllowed } from '../config/generatedScheduleReferences.js';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const REQUIRED_COLUMNS = [
@@ -393,9 +394,8 @@ export async function importCourses(req, res, next) {
     }
   }
 
-  const session = await mongoose.startSession();
   try {
-    const result = await session.withTransaction(async () => {
+    const result = await withCurriculumTransaction(async (session) => {
       const majorDocuments = await Major.find({}).select('_id name').session(session);
       const existingCourses = codesToFind.size
         ? await Course.find({ code: { $in: [...codesToFind] } }).session(session)
@@ -403,11 +403,20 @@ export async function importCourses(req, res, next) {
       const plan = validateCourseImportRows(parsed, majorDocuments, existingCourses);
       if (plan.rowErrors.length) return { rowErrors: plan.rowErrors };
 
+      const existingByCode = new Map(existingCourses.map((course) => [normalizeCode(course.code), course]));
+      for (const row of plan.rows) {
+        const course = existingByCode.get(row.code);
+        if (!course) continue;
+        try { await assertScheduledCourseChangeAllowed(course, row, session); }
+        catch (error) {
+          if (!error.status) throw error;
+          plan.rowErrors.push(csvError(row.row, error.message));
+        }
+      }
+      if (plan.rowErrors.length) return { rowErrors: plan.rowErrors };
+
       const counts = await persistCourseImportRows(plan.rows, existingCourses, session);
       return { counts };
-    }, {
-      readConcern: { level: 'snapshot' },
-      writeConcern: { w: 'majority' },
     });
 
     if (result.rowErrors) {
@@ -416,7 +425,5 @@ export async function importCourses(req, res, next) {
     return res.json(result.counts);
   } catch (error) {
     return next(error);
-  } finally {
-    await session.endSession();
   }
 }

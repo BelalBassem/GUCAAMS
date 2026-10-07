@@ -2,6 +2,8 @@ import Joi from 'joi';
 import mongoose from 'mongoose';
 import Course from '../models/courseModel.js';
 import Major from '../models/majorModel.js';
+import { withCurriculumTransaction } from '../config/offeringTransactions.js';
+import { assertScheduledCourseChangeAllowed } from '../config/generatedScheduleReferences.js';
 
 const objectId = Joi.string().hex().length(24);
 const courseFields = {
@@ -36,6 +38,7 @@ function validateId(id, res) {
 }
 
 function handleError(error, res, next) {
+  if (error?.status) return res.status(error.status).json({ error: error.message, code: error.code });
   if (error?.code === 11000) {
     return res.status(409).json({ error: 'A course with this code already exists' });
   }
@@ -45,8 +48,8 @@ function handleError(error, res, next) {
   return next(error);
 }
 
-async function validateReferences({ majorIds, prerequisiteIds, courseId }) {
-  const majors = await Major.find({ _id: { $in: majorIds } }).select('_id');
+async function validateReferences({ majorIds, prerequisiteIds, courseId, session }) {
+  const majors = await Major.find({ _id: { $in: majorIds } }).select('_id').session(session);
   if (majors.length !== majorIds.length) {
     return 'One or more major IDs are invalid';
   }
@@ -56,7 +59,7 @@ async function validateReferences({ majorIds, prerequisiteIds, courseId }) {
   }
 
   if (prerequisiteIds.length > 0) {
-    const prerequisites = await Course.find({ _id: { $in: prerequisiteIds } }).select('_id');
+    const prerequisites = await Course.find({ _id: { $in: prerequisiteIds } }).select('_id').session(session);
     if (prerequisites.length !== prerequisiteIds.length) {
       return 'One or more prerequisite course IDs are invalid';
     }
@@ -132,22 +135,22 @@ export async function updateCourse(req, res, next) {
   if (error) return res.status(400).json({ error: error.details[0].message });
 
   try {
-    const course = await Course.findOne({ _id: req.params.id, isArchived: false });
-    if (!course) return res.status(404).json({ error: 'Course not found' });
-
-    const majorIds = value.majors ?? course.majors.map(String);
-    const prerequisiteIds = value.prerequisites ?? (course.prerequisites ?? []).map(String);
-    const invalidReference = await validateReferences({
-      majorIds,
-      prerequisiteIds,
-      courseId: course._id,
+    const result = await withCurriculumTransaction(async (session) => {
+      const course = await Course.findOne({ _id: req.params.id, isArchived: false }).session(session);
+      if (!course) return { missing: true };
+      const majorIds = value.majors ?? course.majors.map(String);
+      const prerequisiteIds = value.prerequisites ?? (course.prerequisites ?? []).map(String);
+      const invalidReference = await validateReferences({ majorIds, prerequisiteIds, courseId: course._id, session });
+      if (invalidReference) return { invalidReference };
+      await assertScheduledCourseChangeAllowed(course, value, session);
+      course.set(value);
+      await course.save({ session });
+      const detailedCourse = await withCourseDetails(Course.findById(course._id)).session(session);
+      return { course: serializeCourse(detailedCourse) };
     });
-    if (invalidReference) return res.status(400).json({ error: invalidReference });
-
-    course.set(value);
-    await course.save();
-    const detailedCourse = await withCourseDetails(Course.findById(course._id));
-    return res.json({ course: serializeCourse(detailedCourse) });
+    if (result.missing) return res.status(404).json({ error: 'Course not found' });
+    if (result.invalidReference) return res.status(400).json({ error: result.invalidReference });
+    return res.json(result);
   } catch (updateError) {
     return handleError(updateError, res, next);
   }
@@ -156,24 +159,19 @@ export async function updateCourse(req, res, next) {
 export async function archiveCourse(req, res, next) {
   if (!validateId(req.params.id, res)) return;
   try {
-    const session = await mongoose.startSession();
-    let course;
-    try {
-      course = await session.withTransaction(async () => {
-        const found = await Course.findOne({ _id: req.params.id, isArchived: false }, null, { session });
-        if (!found) return null;
-        found.isArchived = true;
-        await found.save({ session });
-        await Course.updateMany(
-          { prerequisites: found._id },
-          { $pull: { prerequisites: found._id } },
-          { session },
-        );
-        return found;
-      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
-    } finally {
-      await session.endSession();
-    }
+    const course = await withCurriculumTransaction(async (session) => {
+      const found = await Course.findOne({ _id: req.params.id, isArchived: false }, null, { session });
+      if (!found) return null;
+      await assertScheduledCourseChangeAllowed(found, { isArchived: true }, session);
+      found.isArchived = true;
+      await found.save({ session });
+      await Course.updateMany(
+        { prerequisites: found._id },
+        { $pull: { prerequisites: found._id } },
+        { session },
+      );
+      return found;
+    });
     if (!course) return res.status(404).json({ error: 'Course not found' });
     return res.status(204).end();
   } catch (error) {

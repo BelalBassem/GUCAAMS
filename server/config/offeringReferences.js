@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import CourseOffering from '../models/courseOfferingModel.js';
 import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
 import { withOfferingTermTransaction } from './offeringTransactions.js';
+import { generatedOfferingReferenceBlocker } from './generatedScheduleReferences.js';
 
 let referenceModels = { templateModel: StandardScheduleTemplate };
 
@@ -30,7 +31,7 @@ export async function offeringReferenceBlocker(offering, session) {
   if (!referenceModels.scheduleModel) throw referenceError(503, 'Schedule reference checks are not connected; unpublishing is unavailable');
   const schedule = await referenceModels.scheduleModel.exists({ ...filter, status: { $in: ['active', 'processed'] } }).session(session);
   if (schedule) return 'An active or processed student schedule references this offering';
-  return null;
+  return generatedOfferingReferenceBlocker(offering, session);
 }
 
 export async function templateReferenceBlocker(template, session, { requireIntegration = true } = {}) {
