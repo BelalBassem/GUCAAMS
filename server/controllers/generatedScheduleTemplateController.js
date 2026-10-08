@@ -9,7 +9,7 @@ const cohortSchema = Joi.object(cohort).unknown(false).required();
 const meeting = Joi.object({
   courseOffering: objectId.required(), room: objectId.required(),
   componentType: Joi.string().valid('LECTURE', 'TUTORIAL', 'LAB').required(),
-  instructor: Joi.object({ name: Joi.string().trim().min(1).required(), email: Joi.string().trim().lowercase().email(),
+  instructor: Joi.object({ userId: objectId, name: Joi.string().trim().min(1).required(), email: Joi.string().trim().lowercase().email(),
     instructorType: Joi.string().valid('Lecturer', 'TA Tutorial', 'TA Lab').required() }).unknown(false).required(),
 }).unknown(false).allow(null).required();
 const slot = Joi.object({ everyWeek: meeting, oddWeeks: meeting, evenWeeks: meeting }).unknown(false).required();

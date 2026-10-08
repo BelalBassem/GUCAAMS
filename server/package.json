@@ -6,6 +6,10 @@
     "start": "node server.js",
     "dev": "nodemon server.js",
     "seed:rooms": "node seedRooms.js",
+    "seed:users": "node seedUsers.js",
+    "seed:schedule-test-users": "node seedScheduleTestUsers.js",
+    "test:seed-users": "node --import ./test/noDatabase.js --test test/seedUsers.test.js",
+    "test:seed-schedule-test-users": "node --import ./test/noDatabase.js --test test/seedScheduleTestUsers.test.js",
     "test": "node --test",
     "test:schedule-unit": "node --import ./test/noDatabase.js --test test/generatedTimetable.test.js test/generatedScheduleTemplates.test.js test/courseOffering.test.js test/courseArchive.test.js test/courseCsvImport.test.js"
   },

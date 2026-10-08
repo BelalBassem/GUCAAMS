@@ -41,14 +41,14 @@ Replace a cell value with a meeting shaped as follows; the enclosing key determi
 {
   "courseOffering": "<CourseOffering._id>",
   "componentType": "LECTURE",
-  "instructor": { "name": "Teacher name", "email": "teacher@guc.edu.eg", "instructorType": "Lecturer" },
+  "instructor": { "userId": "<User._id>", "name": "Teacher name", "email": "teacher@guc.edu.eg", "instructorType": "Lecturer" },
   "room": "<Room._id>"
 }
 ```
 
-Email is optional. A weekly meeting excludes both alternating values in its cell. Odd/even meetings can share a cell. Rooms and offerings are ObjectId references. Instructor matching uses case/whitespace-normalized email when both entries have one, otherwise normalized name; provide consistent emails for reliable identity across offerings. The generator maps Lecturer → LECTURE, TA Tutorial → TUTORIAL and TA Lab → LAB. This overrides the earlier descriptive-only placement rule; roster persistence itself stays unchanged.
+Email is optional. A weekly meeting excludes both alternating values in its cell. Odd/even meetings can share a cell. Rooms and offerings are ObjectId references. New generated meetings retain the linked instructor userId. Instructor matching compares userId when both snapshots have one, falling back to case/whitespace-normalized email or name for legacy snapshots; renamed account snapshots still represent the same instructor. The generator maps Lecturer → LECTURE, TA Tutorial → TUTORIAL and TA Lab → LAB. This overrides the earlier descriptive-only placement rule; roster persistence itself stays unchanged.
 
-Only active `normal_student` users with matching `major` and `currentSemester` are counted. Capacities are hardcoded at 200 lecture / 20 tutorial / 20 lab. Compute the minimum lecture-group count and balance student counts evenly, then compute and balance subgroups within each group. For 205 students, generate lecture group sizes 103/102 and six subgroups in each, for 12 tutorial numbers. If both tutorial and lab components exist, that produces 24 component records. No user or StudentSchedule record is written.
+Active `normal_student` and `advising_student` users with matching `major` and `currentSemester` are counted (user override, 2026-10-08). The student count is not filtered by academic year or term; the requested academic term scopes templates and offering eligibility. This includes advising students in capacity planning only; student assignment remains deferred. Capacities are hardcoded at 200 lecture / 20 tutorial / 20 lab. Compute the minimum lecture-group count and balance student counts evenly, then compute and balance subgroups within each group. For 205 students, generate lecture group sizes 103/102 and six subgroups in each, for 12 tutorial numbers. If both tutorial and lab components exist, that produces 24 component records. No user or StudentSchedule record is written.
 
 Generation selects only published offerings in the requested non-archived term whose non-archived course includes both the major link and matching recommended semester. The term need not be active. Each component schedules `floor(hours/2)` weekly meetings and `hours % 2` alternating meetings. Existing 90-minute periods and week conventions are reused. Tutorial/lab generation uses the saved lecture count snapshot, even if the student roster changes later.
 
@@ -64,7 +64,21 @@ Run the manually initiated unit checks from `server` with `npm run test:schedule
 
 The user has deferred offering groups and meetings. The backend now stores only `course`, `term`, `instructors`, `publicationStatus` and MongoDB `_id` in CourseOffering. There are no timestamps or version key. One offering may exist for each course/term pair.
 
-Each instructor has `{ name, email?, instructorType }`. The required category is exactly `Lecturer`, `TA Tutorial` or `TA Lab`. The category is descriptive and imposes no group-assignment rule.
+Each stored instructor has `{ userId, name, email, instructorType }`. `userId` references an active `staff`, `advisor` or `coordinator` account; name and email are copied from that account. Its `teachingMajor` must reference an existing CSEN or DMET Major included in the course's `majors`. Every teaching role may use every category: `Lecturer`, `TA Tutorial` or `TA Lab`. Generated timetable placement uses these categories for the matching component; account roles do not restrict categories.
+
+For create/update, identify each instructor by `userId`, `email`, or a unique case/whitespace-normalized `name`, plus the required `instructorType`. ID takes precedence over email, and email over name when multiple identifiers are present. Unknown/inactive accounts, ambiguous names, missing or incompatible teaching majors, and duplicate user/category entries return 400. The same user may have multiple different categories. Example:
+
+```json
+{
+  "courseId": "<Course._id>",
+  "termId": "<AcademicTerm._id>",
+  "instructors": [{ "userId": "<User._id>", "instructorType": "Lecturer" }]
+}
+```
+
+`User.teachingMajor` is separate from the student `major` reference. New values on staff, advisor and coordinator accounts must point to “Computer Science and Engineering” or “Digital Media Engineering and Technology”; other account roles cannot set it. Legacy teaching accounts can omit it until the seed is run, but cannot be assigned to an offering while it is absent.
+
+Run `npm run seed:users` from `server` to populate these references. The seed preflights both existing canonical Major records and writes only to `users`. It assigns a deterministic 3:1 CSEN/DMET cycle: 13 CSEN and 4 DMET among the 17 seeded teaching accounts, followed by other existing teaching accounts sorted by email (including inactive accounts). Those additional accounts retain their passwords, active status and other fields. The usual 58 seed accounts retain the established seed behavior. Student IDs already owned by any database account are reserved before allocation; existing seeded IDs are preserved when their cohort prefix is correct. New or migrated seed IDs use an available four-digit suffix without changing their required semester. Allocated IDs stay stable on reruns, and other student accounts keep their IDs. Missing/ambiguous majors abort before writes. No seed command or database access was performed during this implementation; tests use mocks only.
 
 All offering endpoints below require an authenticated administrator:
 
@@ -79,7 +93,7 @@ All offering endpoints below require an authenticated administrator:
 
 Stored publication status is `draft` or `published`. Responses populate course/term details and retain the existing derived `season`, `academicYear` and `timezone` metadata. These derived values are not document fields. The six term season categories remain distinct.
 
-Create/update payloads reject eligibility, group, meeting, timestamp, version and other unknown fields. Publication status is changed through its dedicated endpoint. Instructor names must be nonempty; emails, when supplied, must be valid; at least one instructor is required.
+Create/update payloads reject eligibility, group, meeting, timestamp, version and other unknown fields. Publication status is changed through its dedicated endpoint. Instructor identity inputs must be valid; at least one linked instructor with an explicit category is required.
 
 The group/meeting endpoints no longer exist (404). Every existing HTTP operation under `/api/schedule-templates` and `/api/schedule-assignments`, plus `GET /api/schedule/my-courses`, `GET /api/schedule/swap-eligible-groups` and `GET /api/schedule/view/:studentId`, returns 501 with `code: "GROUP_SCHEDULING_UNAVAILABLE"` after its authentication/role checks. The handlers do not read or write scheduling records.
 

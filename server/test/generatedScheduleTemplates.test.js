@@ -100,18 +100,25 @@ function fixture(t, studentCount = 205) {
   return { cohort, term, major, course, offerings, rooms, users, majors, lectures, tutorials, state, session, locks, count };
 }
 
-test('generation counts only active normal students and balances lecture/tutorial/lab sizes', async (t) => {
-  const f = fixture(t);
-  f.users.push(...[
-    { ...f.users[0], role: 'advising_student' }, { ...f.users[0], role: 'administrator' },
-    { ...f.users[0], isActive: false }, { ...f.users[0], major: id() }, { ...f.users[0], currentSemester: 2 },
-  ]);
+test('generation counts both active student roles and balances lecture/tutorial/lab sizes', async (t) => {
+  const f = fixture(t, 200);
+  f.users.push(...Array.from({ length: 5 }, () => ({ ...f.users[0], _id: id(), role: 'advising_student' })));
+  f.users.push(...ROLES.filter((role) => !['normal_student', 'advising_student'].includes(role))
+    .map((role) => ({ ...f.users[0], _id: id(), role })));
+  for (const role of ['normal_student', 'advising_student']) {
+    f.users.push(...[
+      { ...f.users[0], role, isActive: false },
+      { ...f.users[0], role, major: id() },
+      { ...f.users[0], role, currentSemester: 2 },
+    ]);
+  }
   const result = await generateTemplates('LECTURE', f.cohort);
   assert.equal(result.studentCount, 205);
   assert.equal(result.groupCount, 2);
   assert.deepEqual(result.templates.map((entry) => entry.plannedStudentCount), [103, 102]);
-  assert.deepEqual(f.count.mock.calls[0].arguments[0], { role: 'normal_student', isActive: true, major: f.cohort.major, currentSemester: 1 });
+  assert.deepEqual(f.count.mock.calls[0].arguments[0], { role: { $in: ['normal_student', 'advising_student'] }, isActive: true, major: f.cohort.major, currentSemester: 1 });
   const subdivisions = await generateTemplates('TUTORIAL', f.cohort);
+  assert.equal(subdivisions.studentCount, 205);
   assert.equal(subdivisions.subgroupCount, 12);
   assert.equal(subdivisions.templates.length, 24); // Both tutorial and lab records for each subgroup.
   for (const groupNumber of [1, 2]) for (const componentType of ['TUTORIAL', 'LAB']) {
@@ -129,8 +136,9 @@ test('generation counts only active normal students and balances lecture/tutoria
   assert.equal(listed.templates.length, 2);
 });
 
-test('generation handles one small final cohort, rejects duplicates and never changes student records', async (t) => {
+test('generation handles an advising-only cohort, rejects duplicates and never changes student records', async (t) => {
   const f = fixture(t, 5);
+  for (const user of f.users) user.role = 'advising_student';
   const studentsBefore = JSON.stringify(f.users);
   const lectures = await generateTemplates('LECTURE', f.cohort);
   assert.equal(lectures.templates[0].plannedStudentCount, 5);
@@ -162,7 +170,7 @@ test('800 normal students generate four lecture groups and forty tutorial/lab su
 
 test('archived/missing term, missing major, empty student counts and unmatched offerings reject without writes', async (t) => {
   const f = fixture(t, 0);
-  await assert.rejects(generateTemplates('LECTURE', f.cohort), /No active normal students/);
+  await assert.rejects(generateTemplates('LECTURE', f.cohort), /No active students/);
   await assert.rejects(generateTemplates('LECTURE', { ...f.cohort, academicTerm: id() }), (error) => error.status === 404);
   await assert.rejects(generateTemplates('LECTURE', { ...f.cohort, major: id() }), (error) => error.status === 404);
   f.term.isArchived = true;

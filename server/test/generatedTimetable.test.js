@@ -145,6 +145,35 @@ test('validation rejects removed meetings, wrong room types and wrong instructor
   assert.throws(() => validateTimetables([doc], [offering], rooms), /categorized as Lecturer/);
 });
 
+test('generated meetings preserve user IDs and conflicts use the account despite renamed snapshots', async () => {
+  const { offering, rooms, template, meeting } = fixture();
+  const userId = id();
+  offering.instructors[0].userId = userId;
+  const generated = placeMeetings([template()], [offering], rooms, []);
+  assert.equal(flattenTemplate(generated[0])[0].instructor.userId, userId);
+  const stored = new Lecture(generated[0]);
+  await stored.validate();
+  assert.equal(String(flattenTemplate(stored)[0].instructor.userId), userId);
+
+  const otherOffering = structuredClone(offering);
+  otherOffering._id = id();
+  otherOffering.instructors[0].name = 'Renamed teacher';
+  otherOffering.instructors[0].email = 'renamed@guc.edu.eg';
+  const otherRoom = { _id: id(), roomType: 'LECTURE' }; rooms.push(otherRoom);
+  const first = template(); const second = template('LECTURE', 2);
+  first.saturday[0].everyWeek = meeting();
+  first.sunday[0].everyWeek = { ...meeting(), courseOffering: otherOffering._id, instructor: otherOffering.instructors[0] };
+  second.saturday[0].everyWeek = { ...meeting(), courseOffering: otherOffering._id, instructor: otherOffering.instructors[0], room: otherRoom._id };
+  second.monday[0].everyWeek = meeting();
+  assert.throws(() => validateTimetables([first, second], [offering, otherOffering], rooms), /instructor/);
+
+  // Distinct accounts with identical display names are distinct resources.
+  otherOffering.instructors[0].userId = id();
+  otherOffering.instructors[0].name = offering.instructors[0].name;
+  otherOffering.instructors[0].email = offering.instructors[0].email;
+  validateTimetables([first, second], [offering, otherOffering], rooms);
+});
+
 test('generator backtracks when the first random choice blocks a constrained later group', () => {
   const { offering, rooms, template, meeting } = fixture();
   const existing = [];

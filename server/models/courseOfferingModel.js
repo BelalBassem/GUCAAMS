@@ -5,6 +5,7 @@ export const COMPONENT_TYPES = ['lecture', 'tutorial', 'lab'];
 export const INSTRUCTOR_TYPES = Object.freeze(['Lecturer', 'TA Tutorial', 'TA Lab']);
 
 const instructorSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   name: { type: String, trim: true, required: true },
   email: { type: String, trim: true, lowercase: true },
   instructorType: { type: String, enum: INSTRUCTOR_TYPES, required: true },

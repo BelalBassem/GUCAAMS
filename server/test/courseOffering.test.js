@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import CourseOffering, { INSTRUCTOR_TYPES } from '../models/courseOfferingModel.js';
 import Course from '../models/courseModel.js';
 import AcademicTerm from '../models/termModel.js';
+import Major from '../models/majorModel.js';
 import OfferingTermLock from '../models/offeringTermLockModel.js';
 import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
 import Schedule from '../models/scheduleModel.js';
@@ -25,7 +26,7 @@ import scheduleRoutes from '../routes/scheduleRoutes.js';
 registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
 
 const objectId = () => new mongoose.Types.ObjectId();
-const staff = () => INSTRUCTOR_TYPES.map((instructorType, index) => ({ name: `Instructor ${index}`, instructorType }));
+const staff = () => INSTRUCTOR_TYPES.map((instructorType, index) => ({ userId: String(objectId()), name: `Instructor ${index}`, instructorType }));
 const unexpected = (error) => { throw error; };
 function response() {
   return {
@@ -44,8 +45,12 @@ function query(value) {
 }
 
 function fixture(t) {
-  const course = { _id: objectId(), code: 'CSEN101', name: 'Test Course', lectureHours: 2, tutorialHours: 1, labHours: 1, isArchived: false };
+  const majors = [{ _id: objectId(), name: 'Computer Science and Engineering' }, { _id: objectId(), name: 'Digital Media Engineering and Technology' }];
+  const course = { _id: objectId(), code: 'CSEN101', name: 'Test Course', lectureHours: 2, tutorialHours: 1, labHours: 1, isArchived: false, majors: [majors[0]._id] };
   const term = { _id: objectId(), name: 'Summer Round 1 2027', isArchived: false };
+  const body = { courseId: String(course._id), termId: String(term._id), instructors: staff() };
+  const users = body.instructors.map((entry, index) => ({ _id: entry.userId, fullName: entry.name, email: `instructor${index}@guc.edu.eg`,
+    role: ['staff', 'advisor', 'coordinator'][index], isActive: true, teachingMajor: majors[0]._id }));
   const documents = new Map();
   const references = { template: null, schedule: null };
   t.mock.method(Lecture, 'exists', () => query(null));
@@ -66,6 +71,10 @@ function fixture(t) {
     return { matchedCount: 1 };
   });
   t.mock.method(CourseOffering, 'init', async () => CourseOffering);
+  t.mock.method(User, 'find', (filter) => query(users.filter((user) => filter.role.$in.includes(user.role) && user.isActive
+    && filter.$or.some((lookup) => lookup._id ? String(user._id) === String(lookup._id)
+      : lookup.email ? user.email === lookup.email : lookup.fullName.test(user.fullName)))));
+  t.mock.method(Major, 'find', (filter) => query(majors.filter((major) => filter._id.$in.includes(String(major._id)))));
   t.mock.method(Course, 'findById', (id) => query(String(id) === String(course._id) ? course : null));
   t.mock.method(AcademicTerm, 'findById', (id) => query(String(id) === String(term._id) ? term : null));
   t.mock.method(AcademicTerm, 'exists', async ({ _id }) => String(_id) === String(term._id) ? { _id } : null);
@@ -95,8 +104,7 @@ function fixture(t) {
     assert.deepEqual(filter.status, { $in: ['active', 'processed'] });
     return query(references.schedule);
   });
-  const body = { courseId: String(course._id), termId: String(term._id), instructors: staff() };
-  return { course, term, documents, references, state, body, session, saves, deletes, locks };
+  return { course, term, documents, references, state, body, session, saves, deletes, locks, users, majors };
 }
 async function create(body) {
   const res = response();
@@ -112,6 +120,7 @@ test('CourseOffering stores only the four requested fields and _id, with require
   assert.equal(offering.publicationStatus, 'draft');
   assert.deepEqual(INSTRUCTOR_TYPES, ['Lecturer', 'TA Tutorial', 'TA Lab']);
   assert.ok(offering.instructors.every((instructor) => instructor._id === undefined));
+  assert.equal(CourseOffering.schema.path('instructors').schema.path('userId').options.ref, 'User');
   assert.ok(CourseOffering.schema.indexes().some(([fields, options]) => fields.course === 1 && fields.term === 1 && options.unique));
   for (const field of ['groups', 'meetings', 'eligibleGroups', 'createdAt', 'updatedAt', '__v']) {
     assert.equal(CourseOffering.schema.path(field), undefined);
@@ -125,6 +134,64 @@ test('CourseOffering stores only the four requested fields and _id, with require
   }
   await assert.rejects(new CourseOffering({ ...values, instructors: [{ ...staff()[0], groupType: 'lecture' }] }).validate(),
     (error) => error.errors.instructors?.reason?.name === 'StrictModeError');
+});
+
+test('all three teaching roles can hold every instructor category and resolve by ID, email or normalized name', async (t) => {
+  const { body, documents, users } = fixture(t);
+  users[0].fullName = 'Dr. Teacher (CSEN)';
+  for (const [index, user] of users.entries()) for (const instructorType of INSTRUCTOR_TYPES) {
+    const identity = index === 0 ? { name: '  dr.   teacher (csen)  ' }
+      : index === 1 ? { email: user.email.toUpperCase() } : { userId: String(user._id) };
+    const created = await create({ ...body, instructors: [{ ...identity, instructorType }] });
+    assert.equal(created.statusCode, 201, `${user.role} / ${instructorType}`);
+    assert.deepEqual(created.body.offering.instructors, [{ userId: String(user._id), name: user.fullName, email: user.email, instructorType }]);
+    documents.clear();
+  }
+});
+
+test('invalid instructor accounts and teaching majors reject creation without saving', async (t) => {
+  const { body, users, majors, course, saves, documents } = fixture(t);
+  const original = { ...users[0] };
+  const cases = [
+    { isActive: false }, { role: 'normal_student' }, { role: 'administrator' },
+    { teachingMajor: undefined }, { teachingMajor: objectId() }, { teachingMajor: majors[1]._id },
+  ];
+  majors.push({ _id: objectId(), name: 'Architecture' });
+  cases.push({ teachingMajor: majors[2]._id });
+  for (const change of cases) {
+    Object.assign(users[0], original, change);
+    const result = await create({ ...body, instructors: [body.instructors[0]] });
+    assert.equal(result.statusCode, 400, JSON.stringify(change));
+  }
+  Object.assign(users[0], original);
+  assert.equal((await create({ ...body, instructors: [{ userId: String(objectId()), instructorType: 'Lecturer' }] })).statusCode, 400);
+  assert.equal(saves.mock.callCount(), 0);
+  assert.equal(documents.size, 0);
+  // Either teaching major is eligible when the catalogue course explicitly includes it.
+  course.majors.push(majors[1]._id);
+  users[0].teachingMajor = majors[1]._id;
+  assert.equal((await create({ ...body, instructors: [body.instructors[0]] })).statusCode, 201);
+});
+
+test('ambiguous names require ID/email and duplicate user/category entries are rejected', async (t) => {
+  const { body, users, documents, saves } = fixture(t);
+  users[1].fullName = users[0].fullName;
+  const byName = { name: users[0].fullName, instructorType: 'Lecturer' };
+  const ambiguous = await create({ ...body, instructors: [byName] });
+  assert.equal(ambiguous.statusCode, 400);
+  assert.match(ambiguous.body.error, /ambiguous/);
+  const byEmail = { email: users[0].email, instructorType: 'Lecturer' };
+  assert.equal((await create({ ...body, instructors: [byEmail, body.instructors[0]] })).statusCode, 400);
+  assert.equal(saves.mock.callCount(), 0);
+  const created = await create({ ...body, instructors: [byEmail, { ...byEmail, instructorType: 'TA Lab' }] });
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.body.offering.instructors.length, 2);
+  const before = [...documents.values()].map((entry) => entry.instructors);
+  const updated = response();
+  await updateCourseOffering({ params: { id: String(created.body.offering._id) }, body: { instructors: [byName] } }, updated, unexpected);
+  assert.equal(updated.statusCode, 400);
+  assert.deepEqual([...documents.values()].map((entry) => entry.instructors), before);
+  assert.equal(saves.mock.callCount(), 1);
 });
 
 test('API rejects removed fields and invalid instructor/identifier input before database work', async (t) => {
@@ -160,13 +227,16 @@ test('API rejects removed fields and invalid instructor/identifier input before 
 });
 
 test('create, list, detail, roster update, publication and deletion work without groups', async (t) => {
-  const { body, documents, session, saves, locks } = fixture(t);
+  const { body, documents, session, saves, locks, users } = fixture(t);
+  users[0].fullName = 'Dr Test';
+  users[0].email = 'test@guc.edu.eg';
   body.instructors[0] = { name: '  Dr Test  ', email: 'TEST@GUC.EDU.EG', instructorType: 'Lecturer' };
   const created = await create(body);
   assert.equal(created.statusCode, 201);
   const id = String(created.body.offering._id);
   assert.equal(created.body.offering.instructors[0].name, 'Dr Test');
   assert.equal(created.body.offering.instructors[0].email, 'test@guc.edu.eg');
+  assert.equal(created.body.offering.instructors[0].userId, String(users[0]._id));
   assert.equal(created.body.offering.publicationStatus, 'draft');
   assert.equal(created.body.offering.season, 'Summer Round 1');
   assert.equal(created.body.offering.academicYear, '2026/2027');
@@ -187,10 +257,11 @@ test('create, list, detail, roster update, publication and deletion work without
   assert.deepEqual(detail.body.warnings, []);
 
   const updated = response();
+  users[2].fullName = 'Lab Assistant';
   const instructors = [{ name: 'Lab Assistant', instructorType: 'TA Lab' }];
   await updateCourseOffering({ params: { id }, body: { instructors } }, updated, unexpected);
   assert.equal(updated.statusCode, 200);
-  assert.deepEqual(updated.body.offering.instructors, instructors);
+  assert.deepEqual(updated.body.offering.instructors, [{ ...instructors[0], userId: String(users[2]._id), email: users[2].email }]);
   assert.equal(String(updated.body.offering._id), id);
 
   const published = response();
@@ -289,7 +360,7 @@ test('write failures end the transaction and do not report success or replace sa
   state.saveError = new Error('simulated write failure');
   for (const [handler, request] of [
     [createCourseOffering, { body }],
-    [updateCourseOffering, { params: { id }, body: { instructors: [{ name: 'Replacement', instructorType: 'TA Lab' }] } }],
+    [updateCourseOffering, { params: { id }, body: { instructors: [body.instructors[2]] } }],
     [setOfferingPublication, { params: { id }, body: { status: 'PUBLISHED' } }],
   ]) {
     const res = response();

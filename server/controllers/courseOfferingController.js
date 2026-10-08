@@ -2,6 +2,9 @@ import Joi from 'joi';
 import Course from '../models/courseModel.js';
 import AcademicTerm from '../models/termModel.js';
 import CourseOffering, { INSTRUCTOR_TYPES } from '../models/courseOfferingModel.js';
+import User from '../models/userModel.js';
+import Major from '../models/majorModel.js';
+import { TEACHING_ROLES, normalizeAcademicName, teachingMajorCode } from '../config/teachingMajors.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { offeringReferenceBlocker } from '../config/offeringReferences.js';
 import { deriveTermDetails } from '../config/termDetails.js';
@@ -11,10 +14,11 @@ export { deriveTermDetails };
 
 const objectId = Joi.string().hex().length(24).lowercase();
 const instructors = Joi.array().items(Joi.object({
-  name: Joi.string().trim().min(1).required(),
+  userId: objectId,
+  name: Joi.string().trim().min(1),
   email: Joi.string().trim().lowercase().email(),
   instructorType: Joi.string().valid(...INSTRUCTOR_TYPES).required(),
-}).unknown(false)).min(1);
+}).or('userId', 'email', 'name').unknown(false)).min(1);
 const createSchema = Joi.object({
   courseId: objectId.required(),
   termId: objectId.required(),
@@ -42,8 +46,8 @@ export function serializeOffering(offering, course, term) {
       lectureHours: course.lectureHours, tutorialHours: course.tutorialHours, labHours: course.labHours,
     } : null,
     term: term ? { _id: term._id, name: term.name } : null,
-    instructors: (document.instructors ?? []).map(({ name, email, instructorType }) => ({
-      name, ...(email ? { email } : {}), instructorType,
+    instructors: (document.instructors ?? []).map(({ userId, name, email, instructorType }) => ({
+      ...(userId ? { userId: String(userId) } : {}), name, ...(email ? { email } : {}), instructorType,
     })),
     publicationStatus: document.publicationStatus,
     ...(deriveTermDetails(term?.name) ?? { season: null, academicYear: null }),
@@ -66,6 +70,35 @@ export function offeringDetails(offering, { course, term }) {
   if (!course) warnings.push('Referenced catalogue course is missing');
   if (!term || !deriveTermDetails(term.name)) warnings.push('Referenced term is missing or does not follow the agreed naming convention');
   return { offering: serializeOffering(offering, course, term), warnings };
+}
+
+async function resolveInstructors(inputs, course, session) {
+  const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const lookups = inputs.map((input) => input.userId ? { _id: input.userId }
+    : input.email ? { email: input.email }
+      : { fullName: new RegExp(`^${input.name.trim().split(/\s+/).map(escapeRegex).join('\\s+')}$`, 'i') });
+  const users = await User.find({ role: { $in: TEACHING_ROLES }, isActive: true, $or: lookups })
+    .select('_id fullName email role isActive teachingMajor').session(session);
+  const majorIds = [...new Set(users.filter((user) => user.teachingMajor).map((user) => String(user.teachingMajor)))];
+  const majors = majorIds.length ? await Major.find({ _id: { $in: majorIds } }).select('_id name').session(session) : [];
+  const resolved = new Map();
+  for (const [index, input] of inputs.entries()) {
+    const matches = users.filter((user) => input.userId ? String(user._id) === input.userId
+      : input.email ? user.email.toLowerCase() === input.email
+        : normalizeAcademicName(user.fullName) === normalizeAcademicName(input.name));
+    if (!matches.length) fail(400, `Instructor ${index + 1} must match an active staff, advisor or coordinator account`);
+    if (matches.length > 1) fail(400, `Instructor ${index + 1} name is ambiguous; provide userId or email`);
+    const user = matches[0];
+    const major = majors.find((record) => String(record._id) === String(user.teachingMajor));
+    if (!teachingMajorCode(major)) fail(400, `${user.fullName} must have an existing CSEN or DMET teaching major`);
+    if (!(course.majors ?? []).some((id) => String(id) === String(user.teachingMajor))) {
+      fail(400, `${user.fullName}'s teaching major is not included in this course's majors`);
+    }
+    const key = `${user._id}:${input.instructorType}`;
+    if (resolved.has(key)) fail(400, `Duplicate instructor ${user.fullName} with category ${input.instructorType}`);
+    resolved.set(key, { userId: user._id, name: user.fullName, email: user.email, instructorType: input.instructorType });
+  }
+  return [...resolved.values()];
 }
 
 export async function listCourseOfferings(req, res, next) {
@@ -99,8 +132,9 @@ export async function createCourseOffering(req, res, next) {
   try {
     await CourseOffering.init();
     const result = await withOfferingTermTransaction(value.termId, async (session) => {
-      const offering = new CourseOffering({ course: value.courseId, term: value.termId, instructors: value.instructors });
+      const offering = new CourseOffering({ course: value.courseId, term: value.termId });
       const info = await offeringMetadata(offering, session, { requireAvailable: true });
+      offering.instructors = await resolveInstructors(value.instructors, info.course, session);
       await offering.save({ session });
       return offeringDetails(offering, info);
     });
@@ -122,7 +156,7 @@ export async function updateCourseOffering(req, res, next) {
       const blocker = await generatedOfferingReferenceBlocker(offering, session);
       if (blocker) fail(409, blocker);
       const info = await offeringMetadata(offering, session, { requireAvailable: true });
-      offering.set(value);
+      offering.instructors = await resolveInstructors(value.instructors, info.course, session);
       await offering.save({ session });
       return offeringDetails(offering, info);
     });

@@ -3,6 +3,7 @@ import { DAY_FIELDS, CAPACITIES, flattenTemplate } from '../config/generatedTime
 import { INSTRUCTOR_TYPES } from './courseOfferingModel.js';
 
 const instructor = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   name: { type: String, required: true, trim: true },
   email: { type: String, trim: true, lowercase: true, match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/ },
   instructorType: { type: String, enum: INSTRUCTOR_TYPES, required: true },

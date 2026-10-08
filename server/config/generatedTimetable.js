@@ -146,7 +146,8 @@ export function placeMeetings(templates, offerings, rooms, existing, { random = 
       for (const instructor of shuffled(task.instructors, random)) for (const room of shuffled(task.rooms, random)) {
         if (++nodes > maxNodes || Date.now() > deadline) throw scheduleError('Scheduling search limit reached; adjust existing schedules or provide more available instructors/rooms', 'SCHEDULING_SEARCH_LIMIT');
         const entry = { courseOffering: idOf(task.offering), componentType: task.component,
-          instructor: { name: instructor.name, ...(instructor.email ? { email: instructor.email } : {}), instructorType: instructor.instructorType }, room: idOf(room) };
+          instructor: { ...(instructor.userId ? { userId: idOf(instructor.userId) } : {}), name: instructor.name,
+            ...(instructor.email ? { email: instructor.email } : {}), instructorType: instructor.instructorType }, room: idOf(room) };
         const meeting = { ...entry, day, slot, weekPattern: PATTERN_FIELDS[field], major: idOf(task.template.major),
           semesterNumber: task.template.semesterNumber, groupNumber: task.template.groupNumber, tutorialNumber: task.template.tutorialNumber };
         if (busy.conflict(meeting)) continue;
