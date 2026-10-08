@@ -18,6 +18,9 @@ import { registerOfferingReferenceModels, offeringReferenceBlocker } from '../co
 import { assertScheduledCourseChangeAllowed } from '../config/generatedScheduleReferences.js';
 import { generateTemplates, editTemplate, getTemplate, listTemplates, deleteCohortTemplates } from '../controllers/generatedScheduleTemplateService.js';
 import { generatedTemplateRoutes } from '../routes/generatedScheduleTemplateRoutes.js';
+import assignmentRoutes from '../routes/standardScheduleAssignmentRoutes.js';
+import { assignCohort, listCohortAssignments, unassignCohort } from '../controllers/generatedScheduleAssignmentService.js';
+import { getMyProfile } from '../controllers/userController.js';
 import { archiveCourse, updateCourse } from '../controllers/courseController.js';
 import { importCourses } from '../controllers/courseImportController.js';
 import { setOfferingPublication } from '../controllers/courseOfferingPublicationController.js';
@@ -27,8 +30,8 @@ import { CURRICULUM_LOCK_ID } from '../config/offeringTransactions.js';
 
 registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
 const id = () => String(new mongoose.Types.ObjectId());
-const query = (value) => ({
-  select() { return this; }, populate() { return this; }, sort() { return this; }, session() { return this; },
+const query = (value, populate) => ({
+  select() { return this; }, populate(...args) { if (populate) value = populate(value, ...args); return this; }, sort() { return this; }, session() { return this; }, lean() { return this; },
   then(resolve, reject) { return Promise.resolve(value).then(resolve, reject); },
 });
 function response() {
@@ -39,6 +42,7 @@ const unexpected = (error) => { throw error; };
 function matches(document, filter) {
   return Object.entries(filter).every(([key, value]) => {
     if (key === '$or') return value.some((option) => matches(document, option));
+    if (value?.$ne !== undefined) return idOf(document[key]) !== idOf(value.$ne);
     const values = Array.isArray(document[key]) ? document[key] : [document[key]];
     return values.some((entry) => value?.$in ? value.$in.some((candidate) => idOf(candidate) === idOf(entry)) : idOf(value) === idOf(entry));
   });
@@ -53,19 +57,22 @@ function fixture(t, studentCount = 25) {
   const offerings = [{ _id: id(), term: cohort.academicTerm, course, publicationStatus: 'published',
     instructors: Object.values(INSTRUCTOR_CATEGORY).map((instructorType) => ({ name: instructorType, instructorType })) }];
   const rooms = ['LECTURE', 'TUTORIAL', 'LAB'].flatMap((roomType) => [1, 2].map((number) => ({ _id: id(), roomType, roomLocation: `${roomType}${number}` })));
-  const users = Array.from({ length: studentCount }, () => ({ _id: id(), role: 'normal_student', isActive: true, major: cohort.major, currentSemester: 1 }));
+  const users = Array.from({ length: studentCount }, (_, index) => ({ _id: id(), studentId: `61-${String(index + 1).padStart(4, '0')}`,
+    fullName: `Student ${index + 1}`, email: `student${index + 1}@student.guc.edu.eg`,
+    role: 'normal_student', isActive: true, major: cohort.major, currentSemester: 1 }));
   const majors = [major];
   const lectures = new Map(); const tutorials = new Map();
-  const state = { failOnWrite: 0, writes: 0, failOnDelete: null, assignments: [] };
+  const state = { failOnWrite: 0, writes: 0, failOnDelete: null, failOnPublish: null, publicationWrites: 0, assignments: [] };
   const session = { endSession: t.mock.fn(async () => {}), withTransaction: t.mock.fn(async (work, options) => {
     assert.equal(options.readConcern.level, 'snapshot');
     assert.equal(options.writeConcern.w, 'majority');
-    const before = [new Map(lectures), new Map(tutorials)];
+    const before = [new Map(lectures), new Map(tutorials), [...state.assignments]];
     try { return await work(); }
     catch (error) {
       lectures.clear(); tutorials.clear();
       for (const [key, value] of before[0]) lectures.set(key, value);
       for (const [key, value] of before[1]) tutorials.set(key, value);
+      state.assignments.splice(0, state.assignments.length, ...before[2]);
       throw error;
     }
   }) };
@@ -80,6 +87,18 @@ function fixture(t, studentCount = 25) {
     t.mock.method(Model, 'find', (filter) => query([...store.values()].filter((entry) => matches(entry, filter)).map((entry) => Model.hydrate(entry))));
     t.mock.method(Model, 'findById', (key) => query(store.has(idOf(key)) ? Model.hydrate(store.get(idOf(key))) : null));
     t.mock.method(Model, 'exists', (filter) => query([...store.values()].find((entry) => matches(entry, filter)) ?? null));
+    t.mock.method(Model, 'updateMany', async (filter, update, { session: activeSession, runValidators }) => {
+      assert.equal(activeSession, session);
+      assert.equal(runValidators, true);
+      if (state.failOnPublish === Model.modelName) throw new Error('Simulated publication failure');
+      let matchedCount = 0;
+      for (const [key, value] of store) if (matches(value, filter)) {
+        store.set(key, { ...value, ...update.$set, __v: (value.__v ?? 0) + update.$inc.__v });
+        matchedCount += 1;
+      }
+      state.publicationWrites += matchedCount;
+      return { matchedCount, modifiedCount: matchedCount };
+    });
     t.mock.method(Model, 'deleteMany', async (filter, { session: activeSession }) => {
       assert.equal(activeSession, session);
       if (state.failOnDelete === Model.modelName) throw new Error('Simulated delete failure');
@@ -101,14 +120,36 @@ function fixture(t, studentCount = 25) {
   }
   t.mock.method(AcademicTerm, 'findById', (key) => query(idOf(key) === term._id ? term : null));
   t.mock.method(Major, 'exists', (filter) => query(majors.find((entry) => matches(entry, filter)) ?? null));
+  t.mock.method(Major, 'findById', (key) => query(majors.find((entry) => idOf(entry) === idOf(key)) ?? null));
   t.mock.method(Room, 'find', () => query(rooms));
   const count = t.mock.method(User, 'countDocuments', (filter) => query(users.filter((entry) => matches(entry, filter)).length));
+  t.mock.method(User, 'find', (filter) => query(users.filter((entry) => matches(entry, filter))));
   t.mock.method(CourseOffering, 'find', (filter) => query(offerings.filter((entry) => matches(entry, filter))));
   t.mock.method(CourseOffering, 'findById', (key) => query(offerings.find((entry) => entry._id === idOf(key)) ?? null));
   t.mock.method(Course, 'findById', () => query(course));
   t.mock.method(StandardScheduleTemplate, 'exists', () => query(null));
   t.mock.method(Schedule, 'exists', () => query(null));
   t.mock.method(StudentSchedule, 'exists', (filter) => query(state.assignments.find((entry) => matches(entry, filter)) ?? null));
+  t.mock.method(StudentSchedule, 'init', async () => {});
+  t.mock.method(StudentSchedule, 'findOne', (filter) => query(state.assignments.find((entry) => matches(entry, filter)) ?? null));
+  t.mock.method(StudentSchedule, 'find', (filter) => query(state.assignments.filter((entry) => matches(entry, filter)).map((entry) => ({ ...entry })),
+    (entries) => entries.map((entry) => ({ ...entry, student: users.find((user) => idOf(user) === idOf(entry.student)) ?? null }))));
+  t.mock.method(StudentSchedule.prototype, 'save', async function ({ session: activeSession }) {
+    assert.equal(activeSession, session);
+    await this.validate();
+    state.writes += 1;
+    if (state.writes === state.failOnWrite) throw new Error('Simulated write failure');
+    assert.ok(!state.assignments.some((entry) => idOf(entry.student) === idOf(this.student) && idOf(entry.academicTerm) === idOf(this.academicTerm)), 'Unique student/term index');
+    state.assignments.push(this.toObject());
+    return this;
+  });
+  t.mock.method(StudentSchedule, 'deleteMany', async (filter, { session: activeSession }) => {
+    assert.equal(activeSession, session);
+    const removed = state.assignments.filter((entry) => matches(entry, filter));
+    state.assignments.splice(0, state.assignments.length, ...state.assignments.filter((entry) => !matches(entry, filter)));
+    if (state.failOnDelete === StudentSchedule.modelName) throw new Error('Simulated assignment deletion failure');
+    return { deletedCount: removed.length };
+  });
   return { cohort, term, major, course, offerings, rooms, users, majors, lectures, tutorials, state, session, locks, count };
 }
 
@@ -139,7 +180,7 @@ test('generation counts both active student roles and balances lecture/tutorial/
     const selected = subdivisions.templates.filter((entry) => entry.groupNumber === groupNumber);
     assert.equal(selected.length, 2);
     assert.equal(selected.reduce((sum, entry) => sum + entry.plannedStudentCount, 0), groupNumber === 1 ? 13 : 12);
-    assert.ok(selected.every((entry) => entry.plannedStudentCount <= 10));
+    assert.ok(selected.every((entry) => entry.plannedStudentCount <= 8));
     for (const template of selected) {
       assert.equal(template.componentType, undefined);
       assert.deepEqual(flattenTemplate(template).map((entry) => entry.componentType).sort(), ['LAB', 'TUTORIAL']);
@@ -259,18 +300,19 @@ test('cohort deletion protects assigned students and rolls back both collections
   assert.equal(JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]), before);
 });
 
-test('80 normal students generate four lecture groups and eight combined subgroup schedules', async (t) => {
+test('80 normal students generate five lecture groups and ten combined subgroup schedules with 20% reserved', async (t) => {
   const f = fixture(t, 80);
   f.offerings[0].instructors.push({ name: 'Second Tutorial Assistant', instructorType: 'TA Tutorial' });
   const lectures = await generateTemplates('LECTURE', f.cohort);
-  assert.deepEqual(lectures.templates.map((entry) => entry.plannedStudentCount), [20, 20, 20, 20]);
+  assert.deepEqual(lectures.templates.map((entry) => entry.plannedStudentCount), [16, 16, 16, 16, 16]);
+  assert.deepEqual(lectures.normalCapacities, { LECTURE: 16, TUTORIAL: 8, LAB: 8 });
   const tutorials = await generateTemplates('TUTORIAL', f.cohort);
-  assert.equal(tutorials.subgroupCount, 8);
-  assert.equal(tutorials.templates.length, 8);
-  for (const groupNumber of [1, 2, 3, 4]) {
+  assert.equal(tutorials.subgroupCount, 10);
+  assert.equal(tutorials.templates.length, 10);
+  for (const groupNumber of [1, 2, 3, 4, 5]) {
     const selected = tutorials.templates.filter((entry) => entry.groupNumber === groupNumber);
     assert.equal(selected.length, 2);
-    assert.ok(selected.every((entry) => entry.plannedStudentCount === 10));
+    assert.ok(selected.every((entry) => entry.plannedStudentCount === 8));
   }
   validateTimetables([...f.lectures.values(), ...f.tutorials.values()], f.offerings, f.rooms);
 });
@@ -471,7 +513,7 @@ test('both template APIs require active authenticated coordinators and reject ma
       for (const role of ROLES.filter((role) => role !== 'coordinator')) assert.equal((await request(router, method, url, role)).statusCode, 403);
       assert.equal((await request(router, method, url, 'coordinator')).statusCode, 400);
     }
-    for (const body of [{ groupNumber: 2 }, { friday: [] }, { monday: [] }, { monday: [null, null, null, null, null] }, { offeringIds: [] }]) {
+    for (const body of [{ groupNumber: 2 }, { publicationStatus: 'draft' }, { friday: [] }, { monday: [] }, { monday: [null, null, null, null, null] }, { offeringIds: [] }]) {
       assert.equal((await request(router, 'PATCH', `/${id()}`, 'coordinator', body)).statusCode, 400);
     }
     if (kind === 'LECTURE') {
@@ -482,4 +524,266 @@ test('both template APIs require active authenticated coordinators and reject ma
       assert.equal((await request(router, 'DELETE', '/cohort', 'coordinator', {}, true, { ...query, semesterNumber: 0 })).statusCode, 400);
     }
   }
+});
+
+test('student workflow follows assignment and single/cohort unassignment without changing publication', async (t) => {
+  const f = fixture(t, 2);
+  const advising = { ...f.users[0], _id: id(), role: 'advising_student', populate: async () => {} };
+  f.users.push(advising);
+  const statusOf = async (user) => {
+    const res = response();
+    await getMyProfile({ user }, res);
+    return { code: res.body.workflowStatus, label: res.body.workflowStatusLabel };
+  };
+  const unassigned = { code: 'NO_SCHEDULE_YET', label: 'No Schedule Yet' };
+  const assigned = { code: 'SCHEDULE_ASSIGNED', label: 'Schedule Assigned' };
+  for (const user of f.users) assert.deepEqual(await statusOf(user), unassigned);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  assert.deepEqual(await statusOf(f.users[0]), unassigned, 'Generating templates is not a student assignment');
+  await assignCohort(f.cohort);
+  for (const user of f.users.slice(0, 2)) assert.deepEqual(await statusOf(user), assigned);
+  assert.deepEqual(await statusOf(advising), unassigned, 'Advising students are not automatically assigned');
+  await unassignCohort(f.cohort, f.users[0]._id);
+  assert.deepEqual(await statusOf(f.users[0]), unassigned);
+  assert.deepEqual(await statusOf(f.users[1]), assigned);
+  await unassignCohort(f.cohort);
+  for (const user of f.users) assert.deepEqual(await statusOf(user), unassigned);
+  assert.ok([...f.lectures.values(), ...f.tutorials.values()].every((entry) => entry.publicationStatus === 'published'));
+});
+
+test('cohort assignment selects only active matching normal students, balances deterministically and is repeatable', async (t) => {
+  const f = fixture(t, 36);
+  const eligibleIds = new Set(f.users.map(idOf));
+  f.users.push(...Array.from({ length: 4 }, () => ({ ...f.users[0], _id: id(), role: 'advising_student' })));
+  f.users.push(...[
+    { ...f.users[0], _id: id(), isActive: false },
+    { ...f.users[0], _id: id(), major: id() },
+    { ...f.users[0], _id: id(), currentSemester: 3 },
+    ...ROLES.filter((role) => !['normal_student', 'advising_student'].includes(role)).map((role) => ({ ...f.users[0], _id: id(), role })),
+  ]);
+  const userSnapshot = JSON.stringify(f.users);
+  const lectures = await generateTemplates('LECTURE', f.cohort);
+  const tutorials = await generateTemplates('TUTORIAL', f.cohort);
+  assert.equal(lectures.studentCount, 40);
+  assert.equal(lectures.groupCount, 3);
+  assert.equal(tutorials.subgroupCount, 6);
+  assert.ok([...lectures.templates, ...tutorials.templates].every((entry) => entry.publicationStatus === 'draft'));
+  f.users.reverse();
+  const result = await assignCohort(f.cohort);
+  assert.equal(result.studentCount, 36);
+  assert.equal(result.assignedCount, 36);
+  assert.equal(result.totalAssignedCount, 36);
+  assert.equal(result.unchangedCount, 0);
+  assert.equal(result.publicationStatus, 'published');
+  assert.deepEqual(new Set(result.assignments.map((entry) => idOf(entry.student))), eligibleIds);
+  for (const groupNumber of [1, 2, 3]) {
+    const group = result.assignments.filter((entry) => entry.groupNumber === groupNumber);
+    assert.equal(group.length, 12);
+    for (const tutorialNumber of [1, 2]) assert.equal(group.filter((entry) => entry.tutorialNumber === tutorialNumber).length, 6);
+  }
+  assert.ok([...f.lectures.values(), ...f.tutorials.values()].every((entry) => entry.publicationStatus === 'published'));
+  const before = JSON.stringify(f.state.assignments);
+  const writes = f.state.writes; const publicationWrites = f.state.publicationWrites;
+  const repeated = await assignCohort(f.cohort);
+  assert.equal(repeated.assignedCount, 0);
+  assert.equal(repeated.unchangedCount, 36);
+  assert.equal(JSON.stringify(f.state.assignments), before);
+  assert.equal(f.state.writes, writes);
+  assert.equal(f.state.publicationWrites, publicationWrites);
+  const mapping = (items) => items.map((entry) => [idOf(entry.student), entry.groupNumber, entry.tutorialNumber]);
+  await unassignCohort(f.cohort);
+  f.users.reverse();
+  assert.equal(JSON.stringify(f.users), userSnapshot);
+  assert.deepEqual(mapping((await assignCohort(f.cohort)).assignments), mapping(result.assignments));
+});
+
+test('assignment permanently publishes the whole cohort until all students are unassigned and templates deleted', async (t) => {
+  const f = fixture(t, 3);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  await assignCohort(f.cohort);
+  const lecture = [...f.lectures.values()][0]; const tutorial = [...f.tutorials.values()][0];
+  for (const [kind, template] of [['LECTURE', lecture], ['TUTORIAL', tutorial]]) {
+    await assert.rejects(editTemplate(kind, template._id, {}), (error) => error.code === 'SCHEDULE_PUBLISHED');
+    assert.equal((await getTemplate(kind, template._id)).template.publicationStatus, 'published');
+  }
+  await assert.rejects(deleteCohortTemplates(f.cohort), (error) => error.code === 'STUDENT_SCHEDULE_REFERENCED');
+  assert.deepEqual(await unassignCohort(f.cohort, f.users[0]._id), { deletedCount: 1 });
+  assert.deepEqual(await unassignCohort(f.cohort), { deletedCount: 2 });
+  assert.equal((await listCohortAssignments(f.cohort)).publicationStatus, 'published');
+  assert.ok([...f.lectures.values(), ...f.tutorials.values()].every((entry) => entry.publicationStatus === 'published'));
+  for (const [kind, template] of [['LECTURE', lecture], ['TUTORIAL', tutorial]]) {
+    await assert.rejects(editTemplate(kind, template._id, {}), (error) => error.code === 'SCHEDULE_PUBLISHED');
+  }
+  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 1, deletedTutorialTemplates: 1 });
+  assert.equal((await generateTemplates('LECTURE', f.cohort)).templates[0].publicationStatus, 'draft');
+});
+
+test('missing stages, incomplete subdivisions and same-term assignments elsewhere reject atomically', async (t) => {
+  const f = fixture(t, 2);
+  await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'LECTURES_REQUIRED');
+  await generateTemplates('LECTURE', f.cohort);
+  await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'TUTORIALS_REQUIRED');
+  await generateTemplates('TUTORIAL', f.cohort);
+  const template = [...f.tutorials.values()][0];
+  f.tutorials.set(idOf(template), { ...template, plannedStudentCount: 1 });
+  await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'TUTORIALS_REQUIRED');
+  f.tutorials.set(idOf(template), template);
+  const foreign = { _id: id(), ...f.cohort, major: id(), student: f.users[0]._id, groupNumber: 1, tutorialNumber: 1 };
+  f.state.assignments.push(foreign);
+  const writes = f.state.writes;
+  await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'STUDENT_ALREADY_ASSIGNED');
+  assert.deepEqual(f.state.assignments, [foreign]);
+  assert.equal(f.state.writes, writes);
+  assert.equal(f.state.publicationWrites, 0);
+});
+
+test('assignment enforces both lecture and subgroup reserve limits without partial writes', async (t) => {
+  for (const initialCount of [8, 16]) await t.test(`${initialCount} planned students`, async (t) => {
+    const f = fixture(t, initialCount);
+    await generateTemplates('LECTURE', f.cohort);
+    await generateTemplates('TUTORIAL', f.cohort);
+    f.users.push({ ...f.users[0], _id: id(), studentId: '61-9999' });
+    const writes = f.state.writes;
+    await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'NORMAL_CAPACITY_EXCEEDED');
+    assert.equal(f.state.assignments.length, 0);
+    assert.equal(f.state.writes, writes);
+    assert.ok([...f.lectures.values(), ...f.tutorials.values()].every((entry) => entry.publicationStatus === 'draft'));
+  });
+});
+
+test('assignment retains seats of inactive assigned users until explicitly unassigned', async (t) => {
+  const f = fixture(t, 16);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  await assignCohort(f.cohort);
+  const before = JSON.stringify(f.state.assignments);
+  f.users[0].isActive = false;
+  f.users.push({ ...f.users[1], _id: id(), studentId: '61-9999' });
+  await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'NORMAL_CAPACITY_EXCEEDED');
+  assert.equal(JSON.stringify(f.state.assignments), before);
+  await unassignCohort(f.cohort, f.users[0]._id);
+  const result = await assignCohort(f.cohort);
+  assert.equal(result.assignedCount, 1);
+  assert.equal(result.unchangedCount, 15);
+  assert.equal(result.totalAssignedCount, 16);
+});
+
+test('assignment write and publication failures roll back assignments and both template statuses', async (t) => {
+  const f = fixture(t, 3);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  const before = JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]);
+  f.state.failOnWrite = f.state.writes + 2;
+  await assert.rejects(assignCohort(f.cohort), /Simulated write failure/);
+  assert.equal(f.state.assignments.length, 0);
+  assert.equal(JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]), before);
+  f.state.failOnWrite = 0;
+  f.state.failOnPublish = Tutorial.modelName;
+  await assert.rejects(assignCohort(f.cohort), /Simulated publication failure/);
+  assert.equal(f.state.assignments.length, 0);
+  assert.equal(JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]), before);
+});
+
+test('assignment and unassignment allow inactive non-archived terms while archived terms are read-only', async (t) => {
+  const f = fixture(t, 2);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  f.term.isActive = false;
+  assert.equal((await assignCohort(f.cohort)).assignedCount, 2);
+  assert.equal((await unassignCohort(f.cohort, f.users[0]._id)).deletedCount, 1);
+  f.term.isArchived = true;
+  await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'ARCHIVED_TERM');
+  await assert.rejects(unassignCohort(f.cohort), (error) => error.code === 'ARCHIVED_TERM');
+  const history = await listCohortAssignments(f.cohort);
+  assert.equal(history.assignedCount, 1);
+  assert.equal(history.assignments[0].student.fullName, f.users[1].fullName);
+});
+
+test('single and cohort unassignment are idempotent and preserve other students, cohorts and terms', async (t) => {
+  const f = fixture(t, 3);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  await assignCohort(f.cohort);
+  const foreign = [
+    { _id: id(), ...f.cohort, major: id(), student: id() },
+    { _id: id(), ...f.cohort, semesterNumber: 3, student: id() },
+    { _id: id(), ...f.cohort, academicTerm: id(), student: id() },
+  ];
+  f.state.assignments.push(...foreign);
+  assert.deepEqual(await unassignCohort(f.cohort, foreign[0].student), { deletedCount: 0 });
+  assert.deepEqual(await unassignCohort(f.cohort, f.users[0]._id), { deletedCount: 1 });
+  assert.deepEqual(await unassignCohort(f.cohort, f.users[0]._id), { deletedCount: 0 });
+  const before = JSON.stringify(f.state.assignments);
+  f.state.failOnDelete = StudentSchedule.modelName;
+  await assert.rejects(unassignCohort(f.cohort), /Simulated assignment deletion failure/);
+  assert.equal(JSON.stringify(f.state.assignments), before);
+  f.state.failOnDelete = null;
+  assert.deepEqual(await unassignCohort(f.cohort), { deletedCount: 2 });
+  assert.deepEqual(await unassignCohort(f.cohort), { deletedCount: 0 });
+  assert.deepEqual(f.state.assignments, foreign);
+});
+
+test('legacy assignment references freeze templates and remain published after the last unassignment', async (t) => {
+  const f = fixture(t, 1);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  const lecture = [...f.lectures.values()][0];
+  f.state.assignments.push({ _id: id(), ...f.cohort, student: f.users[0]._id, groupNumber: 1, tutorialNumber: 1 });
+  await assert.rejects(editTemplate('LECTURE', lecture._id, {}), (error) => error.code === 'SCHEDULE_PUBLISHED');
+  await unassignCohort(f.cohort);
+  await assert.rejects(editTemplate('LECTURE', lecture._id, {}), (error) => error.code === 'SCHEDULE_PUBLISHED');
+});
+
+test('an advising-only cohort is not assigned or published', async (t) => {
+  const f = fixture(t, 4);
+  for (const user of f.users) user.role = 'advising_student';
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  const result = await assignCohort(f.cohort);
+  assert.equal(result.assignedCount, 0);
+  assert.equal(result.studentCount, 0);
+  assert.equal(result.publicationStatus, 'draft');
+  assert.equal(f.state.assignments.length, 0);
+  assert.equal(f.state.publicationWrites, 0);
+});
+
+test('assignment APIs enforce coordinator authorization, cohort validation and populated read responses', async (t) => {
+  const f = fixture(t, 1);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  const previous = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'unit-test-assignment-secret';
+  t.after(() => { if (previous === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previous; });
+  let user;
+  t.mock.method(User, 'findById', () => query(user));
+  const userId = id(); const token = jwt.sign({ sub: userId, ver: 0 }, process.env.JWT_SECRET);
+  const cohort = { academicTermId: f.cohort.academicTerm, majorId: f.cohort.major, semesterNumber: 1 };
+  function request(method, url, { role = 'coordinator', body = {}, query = {}, authenticated = true } = {}) {
+    user = { _id: userId, role, isActive: true, tokenVersion: 0 };
+    return new Promise((resolve, reject) => {
+      const res = response();
+      res.json = function (value) { this.body = value; resolve(this); return this; };
+      assignmentRoutes.handle({ method, url, body, query, get: () => authenticated ? `Bearer ${token}` : '' }, res,
+        (error) => error ? reject(error) : resolve({ statusCode: 404 }));
+    });
+  }
+  for (const [method, url] of [['POST', '/'], ['GET', '/'], ['DELETE', '/cohort'], ['DELETE', `/${f.users[0]._id}`]]) {
+    assert.equal((await request(method, url, { authenticated: false })).statusCode, 401);
+    for (const role of ROLES.filter((role) => role !== 'coordinator')) assert.equal((await request(method, url, { role })).statusCode, 403);
+    assert.equal((await request(method, url)).statusCode, 400);
+    assert.equal((await request(method, url, { body: { ...cohort, semesterNumber: 0 }, query: { ...cohort, extra: 'bad' } })).statusCode, 400);
+  }
+  assert.equal((await request('POST', '/', { body: { studentId: f.users[0]._id, templateId: id() } })).statusCode, 400);
+  assert.equal((await request('DELETE', '/61-0001', { query: cohort })).statusCode, 400);
+  const assigned = await request('POST', '/', { body: cohort });
+  assert.equal(assigned.statusCode, 201);
+  assert.equal(assigned.body.assignedCount, 1);
+  assert.equal((await request('POST', '/', { body: cohort })).statusCode, 200);
+  const listed = await request('GET', '/', { query: cohort });
+  assert.equal(listed.statusCode, 200);
+  assert.equal(listed.body.assignments[0].student.email, f.users[0].email);
+  assert.deepEqual((await request('DELETE', `/${f.users[0]._id}`, { query: cohort })).body, { deletedCount: 1 });
+  assert.deepEqual((await request('DELETE', '/cohort', { query: cohort })).body, { deletedCount: 0 });
 });

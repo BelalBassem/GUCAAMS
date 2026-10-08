@@ -49,6 +49,7 @@ export function consolidateTutorialTemplates(documents) {
       }
     }
     const document = { ...keeper, ...days, offeringIds: [...offeringIds.values()] };
+    if (group.some((entry) => entry.publicationStatus === 'published')) document.publicationStatus = 'published';
     delete document.componentType;
     const changed = group.length > 1 || Object.hasOwn(keeper, 'componentType');
     if (changed) {

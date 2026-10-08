@@ -12,5 +12,6 @@ const schema = new mongoose.Schema({
 schema.index({ student: 1, academicTerm: 1 }, { unique: true });
 schema.index({ academicTerm: 1, major: 1, semesterNumber: 1, groupNumber: 1, tutorialNumber: 1 });
 
-// Assignment and its normal-student/capacity validation are deferred; no write API exists.
+// Coordinator assignment validates normal-student eligibility and reserved
+// capacity under the shared term transaction before writing these references.
 export default mongoose.model('StudentSchedule', schema, 'StudentSchedule');

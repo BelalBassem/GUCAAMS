@@ -29,6 +29,7 @@ export function generatedTemplateSchema(tutorial = false) {
     groupNumber: { ...positiveInteger, immutable: true },
     ...(tutorial ? { tutorialNumber: { ...positiveInteger, immutable: true } } : {}),
     plannedStudentCount: { ...positiveInteger, max: tutorial ? CAPACITIES.TUTORIAL : CAPACITIES.LECTURE, immutable: true },
+    publicationStatus: { type: String, enum: ['draft', 'published'], default: 'draft', required: true },
     ...Object.fromEntries(DAY_FIELDS.map((day) => [day, { type: [slot], required: true, default: undefined,
       validate: { validator: (slots) => slots.length === 5 && slots.every(Boolean), message: 'Each day must contain exactly five non-null slots' } }])),
     // Derived, indexed reference protection. Never accepted from API payloads.
