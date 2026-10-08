@@ -45,12 +45,16 @@ export async function getMyProfile(req, res) {
   res.json(profile);
 }
 
-// Workflow status is calculated from completed workflow actions, never stored (#6).
+// Workflow status is calculated from completed workflow actions (#6).
 // Only #30 schedule assignment exists so far; later workflows (swaps, advising drafts) add their cases here.
 // A normal student without a schedule has no status in the requirement, so it stays null.
+// No advising workflow writes a status yet, so an advising student shows their recorded scheduleStatus
+// (e.g. "Draft" -> DRAFT) when one is set, otherwise NOT_STARTED. The #52 filter matches the same value.
 export function getWorkflowState(student, schedule) {
   if (student.role === 'advising_student') {
-    return { workflowStatus: 'NOT_STARTED', blockingStep: null, updatedAt: student.updatedAt };
+    const recorded = student.scheduleStatus?.trim().toUpperCase().replace(/\s+/g, '_');
+    const workflowStatus = ADVISING_WORKFLOW_STATUSES.includes(recorded) ? recorded : 'NOT_STARTED';
+    return { workflowStatus, blockingStep: null, updatedAt: student.updatedAt };
   }
   if (schedule) {
     return { workflowStatus: 'SCHEDULE_ASSIGNED', blockingStep: null, updatedAt: schedule.updatedAt };
@@ -59,10 +63,13 @@ export function getWorkflowState(student, schedule) {
 }
 
 // All workflow statuses listed in the requirement (normal-student and advising-student), used to validate #8 filters
-const WORKFLOW_STATUSES = [
-  'SCHEDULE_ASSIGNED', 'SWAP_REQUEST_OPEN', 'SWAP_COMPLETED', 'SWAP_WITHDRAWN', 'SWAP_EXPIRED',
+const ADVISING_WORKFLOW_STATUSES = [
   'NOT_STARTED', 'DRAFT', 'READY_FOR_STUDENT_REVIEW', 'CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL',
   'AWAITING_PAYMENT_CHOICE', 'DEFERRED_TO_NEXT_INSTALLMENT', 'READY_TO_PROCESS', 'PROCESSED', 'REOPENED',
+];
+const WORKFLOW_STATUSES = [
+  'SCHEDULE_ASSIGNED', 'SWAP_REQUEST_OPEN', 'SWAP_COMPLETED', 'SWAP_WITHDRAWN', 'SWAP_EXPIRED',
+  ...ADVISING_WORKFLOW_STATUSES,
 ];
 const STUDENT_TYPE_ROLES = { NORMAL: 'normal_student', ADVISING: 'advising_student' };
 // Filter value meaning "not assigned / no status / no blocking step"
@@ -165,7 +172,7 @@ export async function listStudents(req, res) {
   }
 
   const students = await User.find(filter)
-    .select('fullName email role isActive studentId major currentSemester academicStanding assignedAdvisor updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding assignedAdvisor scheduleStatus updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .sort({ fullName: 1 })
@@ -226,7 +233,7 @@ export async function getStudentDetails(req, res) {
   }
 
   const student = await User.findOne({ _id: id, role: { $in: STUDENT_ROLES } })
-    .select('fullName email role isActive studentId major currentSemester academicStanding assignedAdvisor advisorHistory createdAt updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding assignedAdvisor advisorHistory scheduleStatus createdAt updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .populate('advisorHistory.advisor advisorHistory.assignedBy advisorHistory.endedBy', 'fullName email')

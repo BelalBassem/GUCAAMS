@@ -182,7 +182,7 @@ export async function getAdvisingStudent(req, res, next) {
 // Shared by the list (#50-#52) and the details (#53), so both always show the same values
 async function findAdvisingStudents(filter) {
   const students = await User.find(filter)
-    .select('fullName email role studentId major currentSemester scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .sort({ fullName: 1 });
@@ -210,6 +210,8 @@ async function findAdvisingStudents(filter) {
       major: student.major?.name ?? null,
       majorId: student.major?._id ?? null,
       currentSemester: student.currentSemester ?? null,
+      academicStanding: student.academicStanding ?? null,
+      accountStatus: student.isActive ? 'ACTIVE' : 'INACTIVE',
       scheduleStatus: student.scheduleStatus ?? null,
       assignedAdvisor: serializePerson(student.assignedAdvisor),
       advisingReasons: student.advisingReasons ?? [],
