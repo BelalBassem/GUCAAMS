@@ -338,9 +338,12 @@ instructor roster; schedules are generated per term, major and semester.
 
 9.3 Student assignment and student schedules  (PARTLY ANSWERED, 8 Oct)
     POST /schedule-assignments now assigns a whole cohort automatically
-    (section 3 of Schedule Templates). Still open: whether /schedule/* reads
-    the generated schedules for My Schedule, My Courses and Schedule Swap
-    (reqs 31-34, 49); not rechecked on the frontend yet.
+    (section 3 of Schedule Templates). Still open, rechecked 8 Oct 22:40
+    after assigning a cohort: GET /schedule/view/:studentId, /schedule/my-courses
+    and /schedule/swap-eligible-groups still answer 501, so an assigned
+    student sees no schedule. My Schedule, My Courses, Schedule Swap, the
+    student Schedule tab, download and print (reqs 31-34, 49) wait on these
+    three reads being rebuilt on StudentSchedule and the generated templates.
 
 9.4 Generated schedules can't be deleted or generated again  (ANSWERED by Belal, 8 Oct)
     Final: DELETE /lecture-schedule-templates/cohort removes every lecture
