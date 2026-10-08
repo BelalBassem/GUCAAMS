@@ -2,7 +2,7 @@ import Joi from 'joi';
 import mongoose from 'mongoose';
 import User, { ADVISING_REASONS, PENDING_REQUEST_TYPES, closedAdvisorHistory } from '../models/userModel.js';
 import Major from '../models/majorModel.js';
-import Schedule from '../models/scheduleModel.js';
+import StudentSchedule from '../models/studentScheduleModel.js';
 import { getWorkflowState } from './userController.js';
 
 const assignAdvisorSchema = Joi.object({
@@ -188,9 +188,8 @@ async function findAdvisingStudents(filter) {
     .sort({ fullName: 1 });
 
   // Same schedule lookup as #6, so the shared workflow state is calculated from the same input
-  const schedules = await Schedule.find({
+  const schedules = await StudentSchedule.find({
     student: { $in: students.map((student) => student._id) },
-    status: { $in: ['active', 'processed'] },
   })
     .select('student updatedAt')
     .sort({ updatedAt: -1 });
@@ -201,7 +200,7 @@ async function findAdvisingStudents(filter) {
   }
 
   return students.map((student) => {
-    const { workflowStatus, blockingStep } = getWorkflowState(student, scheduleByStudent.get(String(student._id)));
+    const { workflowStatus, workflowStatusLabel, blockingStep } = getWorkflowState(student, scheduleByStudent.get(String(student._id)));
     return {
       id: student._id,
       fullName: student.fullName,
@@ -215,6 +214,7 @@ async function findAdvisingStudents(filter) {
       advisingReasons: student.advisingReasons ?? [],
       pendingRequestTypes: student.pendingRequestTypes ?? [],
       workflowStatus,
+      workflowStatusLabel,
       blockingStep,
       updatedAt: student.updatedAt,
     };

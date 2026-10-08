@@ -3,10 +3,16 @@ import { TEACHING_DAYS, instructorMatches } from './teachingTimetable.js';
 export const DAY_FIELDS = Object.freeze(TEACHING_DAYS.map((day) => day.toLowerCase()));
 export const PATTERN_FIELDS = Object.freeze({ everyWeek: 'EVERY_WEEK', oddWeeks: 'ODD_WEEKS', evenWeeks: 'EVEN_WEEKS' });
 export const CAPACITIES = Object.freeze({ LECTURE: 20, TUTORIAL: 10, LAB: 10 });
+export const NORMAL_ASSIGNMENT_RATIO = 0.8;
+export const NORMAL_CAPACITIES = Object.freeze(Object.fromEntries(
+  Object.entries(CAPACITIES).map(([component, capacity]) => [component, Math.floor(capacity * NORMAL_ASSIGNMENT_RATIO)]),
+));
 export const INSTRUCTOR_CATEGORY = Object.freeze({ LECTURE: 'Lecturer', TUTORIAL: 'TA Tutorial', LAB: 'TA Lab' });
 export const HOUR_FIELDS = Object.freeze({ LECTURE: 'lectureHours', TUTORIAL: 'tutorialHours', LAB: 'labHours' });
 export const templateComponents = (template) => template.tutorialNumber == null ? ['LECTURE'] : ['TUTORIAL', 'LAB'];
 export const idOf = (value) => String(value?._id ?? value);
+export const sameCohort = (entry, cohort) => idOf(entry.academicTerm) === idOf(cohort.academicTerm)
+  && idOf(entry.major) === idOf(cohort.major) && entry.semesterNumber === cohort.semesterNumber;
 export const scheduleError = (message, code = 'SCHEDULE_CONFLICT', status = 409) => Object.assign(new Error(message), { status, code });
 
 export function balancedSizes(count, capacity) {

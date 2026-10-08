@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import mongoose from 'mongoose';
+import User from '../models/userModel.js';
+import Major from '../models/majorModel.js';
+import StudentSchedule from '../models/studentScheduleModel.js';
+import LegacySchedule from '../models/scheduleModel.js';
+import { getMyProfile, listStudents, getStudentDetails } from '../controllers/userController.js';
+import { listAdvisingStudents, getAdvisingStudent } from '../controllers/advisingStudentController.js';
+
+const id = () => String(new mongoose.Types.ObjectId());
+const idOf = (value) => String(value?._id ?? value);
+function matches(row, filter) {
+  return Object.entries(filter).every(([key, value]) => {
+    if (key === '$and') return value.every((condition) => matches(row, condition));
+    if (key === '$or') return value.some((condition) => matches(row, condition));
+    if (value instanceof RegExp) return value.test(row[key]);
+    if (value?.$in) return value.$in.some((item) => idOf(item) === idOf(row[key]));
+    return idOf(value) === idOf(row[key]);
+  });
+}
+function query(rows, { one = false, populate } = {}) {
+  let result = rows.map((row) => ({ ...row }));
+  return {
+    select() { return this; },
+    populate(...args) { if (populate) result = result.map((row) => populate(row, ...args)); return this; },
+    sort(fields) {
+      const [field, direction] = Object.entries(fields)[0];
+      result.sort((a, b) => a[field] < b[field] ? -direction : a[field] > b[field] ? direction : 0);
+      return this;
+    },
+    lean() { return this; },
+    then(resolve, reject) { return Promise.resolve(one ? result[0] ?? null : result).then(resolve, reject); },
+  };
+}
+function response() {
+  return { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+}
+const fail = (error) => { throw error; };
+const assigned = { workflowStatus: 'SCHEDULE_ASSIGNED', workflowStatusLabel: 'Schedule Assigned' };
+const unassigned = { workflowStatus: 'NO_SCHEDULE_YET', workflowStatusLabel: 'No Schedule Yet' };
+function assertWorkflow(row, expected) {
+  assert.equal(row.workflowStatus, expected.workflowStatus);
+  assert.equal(row.workflowStatusLabel, expected.workflowStatusLabel);
+  assert.equal(row.blockingStep, null);
+}
+function fixture(t) {
+  const major = { _id: id(), name: 'Computer Science and Engineering' };
+  const term = { _id: id(), name: 'Winter 2027' };
+  const userUpdatedAt = new Date('2026-10-01T00:00:00Z');
+  const student = { _id: id(), fullName: 'Assigned Normal', email: 'assigned@student.guc.edu.eg', studentId: '61-0001',
+    role: 'normal_student', isActive: true, major, currentSemester: 7, updatedAt: userUpdatedAt };
+  const users = [student,
+    { ...student, _id: id(), fullName: 'Unassigned Normal', email: 'unassigned@student.guc.edu.eg', studentId: '61-0002', scheduleStatus: 'Schedule Assigned' },
+    { ...student, _id: id(), fullName: 'Advising Student', email: 'advising@student.guc.edu.eg', studentId: '61-0003', role: 'advising_student', scheduleStatus: 'Draft' },
+    { ...student, _id: id(), fullName: 'Teaching Staff', email: 'staff@guc.edu.eg', role: 'staff' },
+  ];
+  const latest = { _id: id(), student: student._id, academicTerm: term._id, major: major._id,
+    semesterNumber: 7, groupNumber: 2, tutorialNumber: 1,
+    createdAt: new Date('2026-10-07T00:00:00Z'), updatedAt: new Date('2026-10-08T00:00:00Z') };
+  // Deliberately unsorted to exercise the latest-assignment lookup.
+  const schedules = [{ ...latest, _id: id(), academicTerm: id(), groupNumber: 1, updatedAt: userUpdatedAt }, latest];
+  t.mock.method(User, 'find', (filter) => query(users.filter((row) => matches(row, filter))));
+  t.mock.method(User, 'findOne', (filter) => query(users.filter((row) => matches(row, filter)), { one: true }));
+  t.mock.method(Major, 'findById', (key) => query(idOf(key) === major._id ? [major] : [], { one: true }));
+  const find = t.mock.method(StudentSchedule, 'find', (filter) => query(schedules.filter((row) => matches(row, filter))));
+  const findOne = t.mock.method(StudentSchedule, 'findOne', (filter) => query(schedules.filter((row) => matches(row, filter)), {
+    one: true,
+    populate: (row, path) => path === 'academicTerm' ? { ...row, academicTerm: term } : row,
+  }));
+  for (const method of ['find', 'findOne']) t.mock.method(LegacySchedule, method, () => {
+    throw new Error('Workflow APIs must not read legacy Schedule records');
+  });
+  return { users, major, term, schedules, latest, find, findOne };
+}
+
+test('student directory derives binary workflow from generated assignments, ignoring stale user status', async (t) => {
+  const f = fixture(t);
+  const res = response();
+  await listStudents({ query: {} }, res);
+  assert.equal(res.body.length, 3, 'Staff accounts must not enter the student directory');
+  for (const user of f.users.slice(0, 3)) {
+    const row = res.body.find((entry) => entry.id === user._id);
+    assertWorkflow(row, user === f.users[0] ? assigned : unassigned);
+    assert.equal(row.updatedAt, user === f.users[0] ? f.latest.updatedAt : user.updatedAt);
+  }
+  const filter = f.find.mock.calls[0].arguments[0];
+  assert.deepEqual(Object.keys(filter), ['student']);
+  assert.deepEqual(new Set(filter.student.$in), new Set(f.users.slice(0, 3).map((user) => user._id)));
+});
+
+test('directory filters accept workflow codes, display labels and the existing none alias', async (t) => {
+  fixture(t);
+  for (const workflowStatus of ['SCHEDULE_ASSIGNED', 'Schedule Assigned', ' schedule assigned ']) {
+    const res = response();
+    await listStudents({ query: { workflowStatus } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.length, 1);
+    assertWorkflow(res.body[0], assigned);
+  }
+  for (const workflowStatus of ['NO_SCHEDULE_YET', 'No Schedule Yet', ' no   schedule yet ', 'none']) {
+    const res = response();
+    await listStudents({ query: { workflowStatus } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.length, 2);
+    res.body.forEach((row) => assertWorkflow(row, unassigned));
+  }
+  const invalid = response();
+  await listStudents({ query: { workflowStatus: 'made up' } }, invalid);
+  assert.equal(invalid.statusCode, 400);
+});
+
+test('profiles agree with the student directory for both student roles and omit workflow for staff', async (t) => {
+  const f = fixture(t);
+  for (const [index, user] of f.users.entries()) {
+    const populate = t.mock.fn(async () => {});
+    const res = response();
+    await getMyProfile({ user: { ...user, major: user.major._id, populate } }, res);
+    if (user.role === 'staff') assert.equal(Object.hasOwn(res.body, 'workflowStatus'), false);
+    else assertWorkflow(res.body, index === 0 ? assigned : unassigned);
+    assert.equal(populate.mock.callCount(), user.role === 'advising_student' ? 1 : 0);
+  }
+  assert.equal(f.findOne.mock.callCount(), 3, 'Non-students do not query assignment status');
+});
+
+test('student details expose the latest generated group/tutorial assignment or an explicit empty state', async (t) => {
+  const f = fixture(t);
+  for (const [index, user] of f.users.slice(0, 3).entries()) {
+    const res = response();
+    await getStudentDetails({ params: { id: user._id } }, res);
+    assertWorkflow(res.body, index === 0 ? assigned : unassigned);
+    if (index === 0) {
+      assert.equal(res.body.schedule.id, f.latest._id);
+      assert.deepEqual(res.body.schedule.term, { id: f.term._id, name: f.term.name });
+      assert.equal(res.body.schedule.groupNumber, 2);
+      assert.equal(res.body.schedule.studyGroupNumber, 2);
+      assert.equal(res.body.schedule.tutorialNumber, 1);
+      assert.equal(res.body.schedule.semester, 7);
+      assert.equal(res.body.schedule.status, 'published');
+    } else assert.equal(res.body.schedule, null);
+  }
+  const missing = response();
+  await getStudentDetails({ params: { id: id() } }, missing);
+  assert.equal(missing.statusCode, 404);
+});
+
+test('advising views share assignment workflow while preserving their separate advising-stage field', async (t) => {
+  const f = fixture(t);
+  const advising = f.users[2];
+  for (const hasAssignment of [false, true]) {
+    if (hasAssignment) f.schedules.push({ ...f.latest, _id: id(), student: advising._id });
+    const list = response();
+    await listAdvisingStudents({ query: {}, user: { _id: id() } }, list, fail);
+    const details = response();
+    await getAdvisingStudent({ params: { id: advising._id } }, details, fail);
+    for (const row of [list.body.students[0], details.body.student]) {
+      assertWorkflow(row, hasAssignment ? assigned : unassigned);
+      assert.equal(row.scheduleStatus, 'Draft');
+    }
+  }
+});

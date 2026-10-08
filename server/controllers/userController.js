@@ -1,6 +1,6 @@
 import User, { STUDENT_ROLES } from '../models/userModel.js';
 import Major from '../models/majorModel.js';
-import Schedule from '../models/scheduleModel.js';
+import StudentSchedule from '../models/studentScheduleModel.js';
 import { endAdvising } from './advisorController.js';
 
 // #4 - View my own profile (the user comes from the token, so no one can view another user's profile)
@@ -33,12 +33,13 @@ export async function getMyProfile(req, res) {
     }
 
     // Calculated the same way as the #6 student list, so both always show the same status
-    const schedule = await Schedule.findOne({ student: user._id, status: { $in: ['active', 'processed'] } })
+    const schedule = await StudentSchedule.findOne({ student: user._id })
       .select('updatedAt')
       .sort({ updatedAt: -1 })
       .lean();
-    const { workflowStatus, blockingStep } = getWorkflowState(user, schedule);
+    const { workflowStatus, workflowStatusLabel, blockingStep } = getWorkflowState(user, schedule);
     profile.workflowStatus = workflowStatus;
+    profile.workflowStatusLabel = workflowStatusLabel;
     profile.blockingStep = blockingStep;
   }
 
@@ -46,21 +47,28 @@ export async function getMyProfile(req, res) {
 }
 
 // Workflow status is calculated from completed workflow actions, never stored (#6).
-// Only #30 schedule assignment exists so far; later workflows (swaps, advising drafts) add their cases here.
-// A normal student without a schedule has no status in the requirement, so it stays null.
+// StudentSchedule is the assignment source of truth. Later workflows (swaps,
+// advising drafts) can add their states here without stale User.scheduleStatus values.
 export function getWorkflowState(student, schedule) {
-  if (student.role === 'advising_student') {
-    return { workflowStatus: 'NOT_STARTED', blockingStep: null, updatedAt: student.updatedAt };
-  }
   if (schedule) {
-    return { workflowStatus: 'SCHEDULE_ASSIGNED', blockingStep: null, updatedAt: schedule.updatedAt };
+    return {
+      workflowStatus: 'SCHEDULE_ASSIGNED',
+      workflowStatusLabel: 'Schedule Assigned',
+      blockingStep: null,
+      updatedAt: schedule.updatedAt,
+    };
   }
-  return { workflowStatus: null, blockingStep: null, updatedAt: student.updatedAt };
+  return {
+    workflowStatus: 'NO_SCHEDULE_YET',
+    workflowStatusLabel: 'No Schedule Yet',
+    blockingStep: null,
+    updatedAt: student.updatedAt,
+  };
 }
 
 // All workflow statuses listed in the requirement (normal-student and advising-student), used to validate #8 filters
 const WORKFLOW_STATUSES = [
-  'SCHEDULE_ASSIGNED', 'SWAP_REQUEST_OPEN', 'SWAP_COMPLETED', 'SWAP_WITHDRAWN', 'SWAP_EXPIRED',
+  'SCHEDULE_ASSIGNED', 'NO_SCHEDULE_YET', 'SWAP_REQUEST_OPEN', 'SWAP_COMPLETED', 'SWAP_WITHDRAWN', 'SWAP_EXPIRED',
   'NOT_STARTED', 'DRAFT', 'READY_FOR_STUDENT_REVIEW', 'CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL',
   'AWAITING_PAYMENT_CHOICE', 'DEFERRED_TO_NEXT_INSTALLMENT', 'READY_TO_PROCESS', 'PROCESSED', 'REOPENED',
 ];
@@ -120,8 +128,8 @@ function parseStudentFilters(query) {
         conditions.push({ academicStanding: new RegExp(`^${escapeRegex(value)}$`, 'i') });
         break;
       case 'workflowStatus': {
-        const status = value.toUpperCase();
-        if (value.toLowerCase() === NONE) calculated.workflowStatus = null;
+        const status = value.toUpperCase().replace(/\s+/g, '_');
+        if (value.toLowerCase() === NONE) calculated.workflowStatus = 'NO_SCHEDULE_YET';
         else if (WORKFLOW_STATUSES.includes(status)) calculated.workflowStatus = status;
         else return { error: `workflowStatus must be "none" or one of: ${WORKFLOW_STATUSES.join(', ')}` };
         break;
@@ -171,10 +179,9 @@ export async function listStudents(req, res) {
     .sort({ fullName: 1 })
     .lean();
 
-  // Latest non-archived schedule per student, newest first so the first one seen wins
-  const schedules = await Schedule.find({
+  // Latest retained assignment per student; unassignment removes the record.
+  const schedules = await StudentSchedule.find({
     student: { $in: students.map((student) => student._id) },
-    status: { $in: ['active', 'processed'] },
   })
     .select('student updatedAt')
     .sort({ updatedAt: -1 })
@@ -235,11 +242,10 @@ export async function getStudentDetails(req, res) {
     return res.status(404).json({ error: 'Student not found' });
   }
 
-  // Latest non-archived schedule (same rule as the #6 list)
-  const schedule = await Schedule.findOne({ student: student._id, status: { $in: ['active', 'processed'] } })
-    .select('term studyGroupNumber semester status assignedBy createdAt updatedAt')
-    .populate('term', 'name')
-    .populate('assignedBy', 'fullName email')
+  // Latest retained generated assignment (same rule as the #6 list).
+  const schedule = await StudentSchedule.findOne({ student: student._id })
+    .select('academicTerm groupNumber tutorialNumber semesterNumber createdAt updatedAt')
+    .populate('academicTerm', 'name')
     .sort({ updatedAt: -1 })
     .lean();
 
@@ -272,11 +278,13 @@ export async function getStudentDetails(req, res) {
     schedule: schedule
       ? {
           id: schedule._id,
-          term: schedule.term ? { id: schedule.term._id, name: schedule.term.name } : null,
-          semester: schedule.semester,
-          studyGroupNumber: schedule.studyGroupNumber,
-          status: schedule.status,
-          assignedBy: personSummary(schedule.assignedBy),
+          term: schedule.academicTerm ? { id: schedule.academicTerm._id, name: schedule.academicTerm.name } : null,
+          semester: schedule.semesterNumber,
+          studyGroupNumber: schedule.groupNumber,
+          groupNumber: schedule.groupNumber,
+          tutorialNumber: schedule.tutorialNumber,
+          status: 'published',
+          assignedBy: null,
           assignedAt: schedule.createdAt,
           updatedAt: schedule.updatedAt,
         }

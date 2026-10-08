@@ -9,19 +9,25 @@ import Room from '../models/roomModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { TEACHING_SLOTS } from '../config/teachingTimetable.js';
 import {
-  DAY_FIELDS, CAPACITIES, HOUR_FIELDS, balancedSizes, emptyDays, eligibleOffering,
-  placeMeetings, validateTimetables, combineDays, idOf, scheduleError,
+  DAY_FIELDS, CAPACITIES, NORMAL_CAPACITIES, HOUR_FIELDS, balancedSizes, emptyDays, eligibleOffering,
+  placeMeetings, validateTimetables, combineDays, idOf, sameCohort, scheduleError,
 } from '../config/generatedTimetable.js';
 
 const plain = (document) => document.toObject ? document.toObject() : document;
-const sameCohort = (template, cohort) => idOf(template.academicTerm) === idOf(cohort.academicTerm)
-  && idOf(template.major) === idOf(cohort.major) && template.semesterNumber === cohort.semesterNumber;
-const termState = async (termId, session) => ({
+export const termState = async (termId, session) => ({
   lectures: (await Lecture.find({ academicTerm: termId }).session(session)).map(plain),
   tutorials: (await Tutorial.find({ academicTerm: termId }).session(session)).map(plain),
   offerings: (await CourseOffering.find({ term: termId }).populate('course').session(session)).map(plain),
   rooms: (await Room.find({}).session(session)).map(plain),
 });
+
+async function assertCohortEditable(cohort, state, session) {
+  if ([...state.lectures, ...state.tutorials].some((entry) => sameCohort(entry, cohort) && entry.publicationStatus === 'published')
+      || await StudentSchedule.exists({ academicTerm: cohort.academicTerm, major: cohort.major,
+        semesterNumber: cohort.semesterNumber }).session(session)) {
+    throw scheduleError('Published cohort schedules cannot be changed; unassign all students and delete the cohort to start over', 'SCHEDULE_PUBLISHED');
+  }
+}
 
 async function availableCohort(cohort, session) {
   const term = await AcademicTerm.findById(cohort.academicTerm).session(session);
@@ -45,6 +51,7 @@ export async function generateTemplates(kind, cohort) {
     const state = await termState(cohort.academicTerm, session);
     const current = (kind === 'LECTURE' ? state.lectures : state.tutorials).filter((template) => sameCohort(template, cohort));
     if (current.length) throw scheduleError('Templates already exist for this cohort; edit them instead of generating again', 'TEMPLATES_EXIST');
+    await assertCohortEditable(cohort, state, session);
     const offerings = state.offerings.filter((offering) => eligibleOffering(offering, cohort));
     if (!offerings.length) throw scheduleError('No published offerings match this major and semester');
     const documents = [];
@@ -55,7 +62,7 @@ export async function generateTemplates(kind, cohort) {
       studentCount = await User.countDocuments({ role: { $in: STUDENT_ROLES }, isActive: true, major: cohort.major,
         currentSemester: cohort.semesterNumber }).session(session);
       if (!studentCount) throw scheduleError('No active students match this major and semester');
-      const sizes = balancedSizes(studentCount, CAPACITIES.LECTURE);
+      const sizes = balancedSizes(studentCount, NORMAL_CAPACITIES.LECTURE);
       groupCount = sizes.length;
       sizes.forEach((plannedStudentCount, index) => documents.push({ ...cohort, groupNumber: index + 1, plannedStudentCount, ...emptyDays() }));
     } else {
@@ -66,7 +73,7 @@ export async function generateTemplates(kind, cohort) {
       studentCount = parents.reduce((sum, template) => sum + template.plannedStudentCount, 0);
       groupCount = parents.length;
       for (const parent of parents) {
-        const sizes = balancedSizes(parent.plannedStudentCount, CAPACITIES.TUTORIAL);
+        const sizes = balancedSizes(parent.plannedStudentCount, Math.min(NORMAL_CAPACITIES.TUTORIAL, NORMAL_CAPACITIES.LAB));
         subgroupCount += sizes.length;
         sizes.forEach((plannedStudentCount, index) => {
           documents.push({ ...cohort, groupNumber: parent.groupNumber,
@@ -83,7 +90,7 @@ export async function generateTemplates(kind, cohort) {
     for (const document of models) await document.save({ session });
     const templates = models.map(plain).map((template) => kind === 'LECTURE' ? template : withCombinedSchedule(template, state.lectures));
     return { templates, studentCount, groupCount, subgroupCount,
-      capacities: CAPACITIES, slots: TEACHING_SLOTS };
+      capacities: CAPACITIES, normalCapacities: NORMAL_CAPACITIES, slots: TEACHING_SLOTS };
   }, { lockCurriculum: true });
 }
 
@@ -96,6 +103,7 @@ export async function editTemplate(kind, id, changes) {
     if (!document) throw scheduleError('Template not found', 'NOT_FOUND', 404);
     await availableCohort(document, session);
     const state = await termState(document.academicTerm, session);
+    await assertCohortEditable(document, state, session);
     document.set(changes);
     await document.validate();
     const templates = [...state.lectures, ...state.tutorials].filter((template) => idOf(template) !== idOf(document));
@@ -114,7 +122,7 @@ export async function listTemplates(kind, filter) {
     templates = templates.map((template) => withCombinedSchedule(template, lectures));
   }
   return { templates,
-    capacities: CAPACITIES, slots: TEACHING_SLOTS };
+    capacities: CAPACITIES, normalCapacities: NORMAL_CAPACITIES, slots: TEACHING_SLOTS };
 }
 
 export async function getTemplate(kind, id) {
@@ -126,7 +134,7 @@ export async function getTemplate(kind, id) {
     semesterNumber: document.semesterNumber, groupNumber: document.groupNumber };
   const combinedSchedule = kind === 'LECTURE' ? combineDays([template])
     : withCombinedSchedule(template, (await Lecture.find(filter)).map(plain)).combinedSchedule;
-  return { template, combinedSchedule, capacities: CAPACITIES, slots: TEACHING_SLOTS };
+  return { template, combinedSchedule, capacities: CAPACITIES, normalCapacities: NORMAL_CAPACITIES, slots: TEACHING_SLOTS };
 }
 
 export async function deleteCohortTemplates(cohort) {

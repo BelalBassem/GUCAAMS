@@ -10,9 +10,9 @@ This contract supersedes the deferred legacy scheduling design below. Generation
 | --- | --- |
 | `LectureScheduleTemplates` | `academicTerm`, `major`, `semesterNumber`, `groupNumber`, `plannedStudentCount`, six day arrays. Unique term/major/semester/group. Stores lecture meetings only. |
 | `TutorialScheduleTemplates` | Same cohort/count/day fields plus `tutorialNumber`. Unique term/major/semester/group/tutorial. Stores tutorial and lab meetings in one document; no template-level `componentType`. |
-| `StudentSchedule` | `academicTerm`, `student`, `major`, `semesterNumber`, `groupNumber`, `tutorialNumber`. Unique student/term. Schema only; assignment and its APIs are deferred. |
+| `StudentSchedule` | `academicTerm`, `student`, `major`, `semesterNumber`, `groupNumber`, `tutorialNumber`. Unique student/term. Written by the coordinator cohort assignment API below. |
 
-Templates also have `_id`, timestamps/version, and internally maintained `offeringIds` for reference protection. These support fields cannot be supplied in API payloads. `plannedStudentCount` is an immutable snapshot, not an assigned student roster.
+Templates also have `publicationStatus` (`draft` or `published`), `_id`, timestamps/version, and internally maintained `offeringIds` for reference protection. These support fields cannot be supplied in API payloads. `plannedStudentCount` is an immutable snapshot, not an assigned student roster.
 
 All template endpoints require an active, authenticated **coordinator**. Generation, edits and deletion additionally require the requested term to have `isActive: true` and `isArchived: false`. An inactive term returns 409 with `code: "ACTIVE_TERM_REQUIRED"` for writes; list/detail reads remain available as history.
 
@@ -20,9 +20,9 @@ All template endpoints require an active, authenticated **coordinator**. Generat
 | --- | --- |
 | `POST /api/lecture-schedule-templates/generate` | `{ academicTermId, majorId, semesterNumber }`; generates lecture groups only. |
 | `POST /api/tutorial-schedule-templates/generate` | Same body; requires lecture groups. Generates one combined tutorial/lab document per subgroup. Each returned item also includes `combinedSchedule`. |
-| `GET /api/lecture-schedule-templates` | Query all three cohort fields; returns `{ templates, capacities, slots }`. |
+| `GET /api/lecture-schedule-templates` | Query all three cohort fields; returns `{ templates, capacities, normalCapacities, slots }`. |
 | `GET /api/tutorial-schedule-templates` | Same query/result. Exactly one item per group/tutorial number; each includes its complete `combinedSchedule`. |
-| `GET /api/lecture-schedule-templates/:id` | Returns `{ template, combinedSchedule, capacities, slots }`. |
+| `GET /api/lecture-schedule-templates/:id` | Returns `{ template, combinedSchedule, capacities, normalCapacities, slots }`. |
 | `GET /api/tutorial-schedule-templates/:id` | Same response; `combinedSchedule` merges the parent lectures with this subgroup's tutorial/lab grid. |
 | `PATCH /api/lecture-schedule-templates/:id` | One or more complete day arrays; returns `{ template }`. Identity/count fields are immutable. |
 | `PATCH /api/tutorial-schedule-templates/:id` | Edit the stored tutorial/lab day arrays; returns `{ template, combinedSchedule }`. Edit parent lectures using the lecture endpoint. |
@@ -30,9 +30,9 @@ All template endpoints require an active, authenticated **coordinator**. Generat
 
 The stored subgroup's six top-level day fields contain tutorial/lab meetings. **Use `combinedSchedule` to render the final lecture + tutorial + lab timetable.** Lecture meetings are read from the parent, never copied into subgroup storage, so parent lecture edits are reflected on subsequent final schedule reads.
 
-Generation returns HTTP 201 with `{ templates, studentCount, groupCount, subgroupCount, capacities, slots }`. `subgroupCount` equals the number of combined tutorial documents and is zero during lecture generation. Errors use `{ error, code? }`: invalid payloads return 400, missing records 404, conflicts/duplicates/unavailable resources 409. Duplicate generation uses `TEMPLATES_EXIST` and preserves manual edits.
+Generation returns HTTP 201 with `{ templates, studentCount, groupCount, subgroupCount, capacities, normalCapacities, slots }`. `subgroupCount` equals the number of combined tutorial documents and is zero during lecture generation. Errors use `{ error, code? }`: invalid payloads return 400, missing records 404, conflicts/duplicates/unavailable resources 409. Duplicate generation uses `TEMPLATES_EXIST` and preserves manual edits.
 
-Deletion is coordinator-only and idempotent: an empty cohort returns zero counts. It uses the same term/curriculum transaction locks as generation, removes tutorials and lectures together, and leaves other cohorts/terms and all student records unchanged. A matching `StudentSchedule` blocks deletion with 409 and `code: "STUDENT_SCHEDULE_REFERENCED"`. After successful deletion the same cohort may be generated again. Current templates have no publication state/endpoint and are all pre-publication; publication is deferred.
+Deletion is coordinator-only and idempotent: an empty cohort returns zero counts. It uses the same term/curriculum transaction locks as generation, removes tutorials and lectures together, and leaves other cohorts/terms and all student records unchanged. A matching `StudentSchedule` blocks deletion with 409 and `code: "STUDENT_SCHEDULE_REFERENCED"`. After successful deletion the same cohort may be generated again. Templates start as `draft`. Successful student assignment publishes the whole cohort automatically. Published templates reject all timetable edits with `409 SCHEDULE_PUBLISHED`; unassignment does not unlock them. Unassign everyone, then delete the cohort templates to start over. There is no separate publish/unpublish endpoint.
 
 Day fields are `saturday`, `sunday`, `monday`, `tuesday`, `wednesday`, `thursday`, each with exactly five cells. Index 0 is slot 1. An empty cell is:
 
@@ -53,17 +53,77 @@ A meeting value has this shape; the enclosing key determines its week pattern:
 
 Email is optional. A weekly meeting excludes alternating meetings in its cell; odd/even meetings may share a cell. The meeting component determines its instructor category and room type: Lecturer/LECTURE, TA Tutorial/TUTORIAL or TA Lab/LAB. Instructor matching uses linked `userId`, with normalized email/name fallback for legacy snapshots.
 
-Count active normal and advising students matching `major` and `currentSemester`; term/year does not filter the count. Capacities remain **20 lecture / 10 tutorial / 10 lab**. Groups/subgroups are balanced: 25 students produce lecture groups of 13/12, then subgroup sizes 7/6 and 6/6. That is four final subgroup schedules even when courses have both tutorial and lab hours. Tutorial generation uses the saved lecture count snapshot; it does not recount or assign students.
+Count active normal and advising students matching `major` and `currentSemester`; term/year does not filter the count. Hard capacities remain **20 lecture / 10 tutorial / 10 lab**. Generation and normal assignment use **80% occupancy: 16 lecture / 8 tutorial / 8 lab**, leaving at least 20% empty for advising. Responses include both `capacities` and `normalCapacities`. Groups/subgroups are balanced: 25 students produce lecture groups of 13/12, then subgroup sizes 7/6 and 6/6. That is four final subgroup schedules even when courses have both tutorial and lab hours. Tutorial generation uses the saved lecture count snapshot; it does not recount or assign students.
 
 Generation selects published offerings in the active term whose non-archived course matches both the major and its recommended semester. Each component uses `floor(hours/2)` weekly meetings plus `hours % 2` alternating meetings. Placement and edits check instructor, room and lecture/subgroup conflicts across all generated templates in the term. Distinct subgroups may overlap if staff/rooms permit. Bounded backtracking failure uses `SCHEDULING_SEARCH_LIMIT`; no partial templates are saved.
 
-Reference safeguards remain in place for offering changes and scheduling-related course changes. Publish all curriculum offerings before generating the cohort. Legacy collections and deferred legacy HTTP routes remain unchanged. No frontend changes or live database operations are performed by this implementation.
+Reference safeguards remain in place for offering changes and scheduling-related course changes. Publish all curriculum offerings before generating the cohort. Legacy collections are preserved; generated assignment APIs are described below. Deferred legacy template/student read routes remain unavailable. No frontend changes or live database operations are performed by this implementation.
 
 ### Upgrading existing split tutorial/lab records
 
 If the database contains old separate tutorial/lab documents, stop the API and run `npm run migrate:tutorial-templates` from `server` **before restarting the upgraded server**. The migration reads `server/.env` and uses `MONGO_URL`, consolidates both component grids without moving meetings, keeps the tutorial record's ID when available, unions offering references, and replaces the old component-based unique index with the subgroup-based index. It preserves historical terms and existing student tuple references. Inconsistent counts or overlapping cells abort the template transaction rather than lose meetings. Index creation follows the data transaction and is safe to retry. This command is prepared only; it is not run by unit tests or automatically at startup.
 
 Run `npm run test:schedule-unit` for the mocked regression suite, including migration and deletion checks. A preloaded guard disables database connections. No server, seed command or live database is used. MongoDB's actual transaction/index enforcement is not integration-tested by this command.
+
+## Normal-student cohort assignment — 8 October 2026
+
+All endpoints below require an active authenticated coordinator. Assignment and unassignment require a **non-archived term**; it need not currently be active and no registration/swap deadline is enforced. This differs from the active-term requirement on template generation/edit/deletion. Assignment history remains readable after a term is archived.
+
+Use this cohort body for POST, and the same fields as query parameters for GET/DELETE:
+
+```json
+{ "academicTermId": "<AcademicTerm._id>", "majorId": "<Major._id>", "semesterNumber": 7 }
+```
+
+| Endpoint | Contract |
+| --- | --- |
+| `POST /api/schedule-assignments` | Automatically assigns the cohort's active `normal_student` users to existing group/tutorial pairs. Requires both template stages. Returns 201 if any assignments were created, otherwise 200. |
+| `GET /api/schedule-assignments?academicTermId=...&majorId=...&semesterNumber=...` | Returns `{ assignments, assignedCount, publicationStatus, capacities, normalCapacities }`. Each assignment has the StudentSchedule tuple and populated `student` containing `_id`, `fullName`, `email`, `studentId`, `role`, `isActive` (or null if the account was deleted). |
+| `DELETE /api/schedule-assignments/:studentId?academicTermId=...&majorId=...&semesterNumber=...` | Removes one student's assignment in this exact cohort. `studentId` is **User._id**, not the printed university number. Returns 200 `{ deletedCount: 0 or 1 }`. |
+| `DELETE /api/schedule-assignments/cohort?academicTermId=...&majorId=...&semesterNumber=...` | Removes all assignments only in the requested cohort. Returns 200 `{ deletedCount }`; empty deletions return zero. No body is accepted/needed. |
+
+POST returns:
+
+```text
+{
+  assignments: [ { _id, student: User._id, academicTerm, major, semesterNumber,
+                   groupNumber, tutorialNumber, createdAt, updatedAt, __v } ],
+  studentCount,       // matching active normal users
+  assignedCount,      // newly created assignments
+  unchangedCount,     // matching normal users already assigned to this cohort
+  totalAssignedCount, // all retained + new cohort assignments
+  publicationStatus: "draft" | "published",
+  capacities: { LECTURE: 20, TUTORIAL: 10, LAB: 10 },
+  normalCapacities: { LECTURE: 16, TUTORIAL: 8, LAB: 8 }
+}
+```
+
+The POST assignment list includes all current cohort records. GET populates student identity for review/unassignment. Normal students are sorted by university student number then MongoDB ID; each new student goes to the least occupied available lecture group, then its least occupied tutorial number, with numeric ties. Existing assignments retain their group/tutorial and document ID. Reruns fill only unassigned eligible users and never duplicate or move assigned students. Inactive assigned accounts still occupy seats until explicitly unassigned. Advising, inactive and mismatched-major/semester users are excluded from new assignments; User records are not modified.
+
+The first non-empty successful assignment permanently sets `publicationStatus: "published"` on **all** lecture/tutorial templates in that cohort. Assignment records and publication commit together. Template `PATCH` rejects published cohorts even after the last student is unassigned. Newly eligible normals may still be added to published schedules if the 80% limits permit; assignment changes do not edit timetable meetings. To revise a timetable, unassign all cohort students, delete the cohort templates using `DELETE /api/lecture-schedule-templates/cohort` in the active term, then regenerate/edit and assign again.
+
+Generation still counts **both student roles**, but uses the 16/8 planning limits. Example: 36 normal + 4 advising students generate three lecture groups (14/13/13 planned seats) and six combined tutorial/lab subgroups. Assignment creates 36 StudentSchedule records: 12 normal students per lecture group, 6 per tutorial number; the advising users remain unassigned. An advising-only cohort creates no assignments and stays draft unless already published.
+
+Errors use `{ error, code? }`: malformed input is 400, absent term/major is 404, conflicts are 409. Important codes are `LECTURES_REQUIRED`, `TUTORIALS_REQUIRED`, `NORMAL_CAPACITY_EXCEEDED`, `STUDENT_ALREADY_ASSIGNED`, `SCHEDULE_PUBLISHED`, and `ARCHIVED_TERM`. Capacity failures or same-term assignments in another cohort reject the entire batch without partial writes/publication. Writes share the curriculum/term transaction locks with template edits/deletion. Existing pre-80% templates are preserved: if they cannot fit the cohort, unassign/delete/regenerate them rather than silently changing their schedules. Unassignment does not require the account to remain active or normal.
+
+This supplies #30 assignment storage and coordinator APIs. It does not enable the still-deferred legacy `/api/schedule/*` reads, student swaps, or advising assignment. Mariam can resolve a StudentSchedule's term/major/semester/group/tutorial tuple against the generated templates and their `combinedSchedule`. No frontend files, live database, or seed data are changed by this implementation.
+
+## Student assignment workflow status — 8 October 2026
+
+Owners: Karam (#4, #6–9) and Menna (#50–53), consuming Mazen's #30 assignments. Azar/Mariam should display `workflowStatusLabel`, or map the following codes in their existing status helpers:
+
+| `workflowStatus` | `workflowStatusLabel` | Condition |
+| --- | --- | --- |
+| `SCHEDULE_ASSIGNED` | `Schedule Assigned` | A retained `StudentSchedule` assignment exists. |
+| `NO_SCHEDULE_YET` | `No Schedule Yet` | No assignment exists. |
+
+These fields are returned consistently by `GET /api/users/me` for students, `GET /api/users/students`, `GET /api/users/students/:id`, and the advising-student list/detail endpoints. Authorization is unchanged. Both student roles use this rule, although automatic assignment still excludes advising students. `blockingStep` is null for these two states. The assigned status code remains unchanged; `NO_SCHEDULE_YET` and `workflowStatusLabel` are new. Advising `scheduleStatus` is a separate existing stage field and is not overwritten.
+
+Workflow is derived from assignment records rather than persisted on User. Assigning a student updates the result immediately; removing their last assignment returns `No Schedule Yet`, even though the templates stay published. Merely generating templates does not change the student's status. As with the previous latest-schedule lookup, these APIs use the latest retained assignment across terms rather than filtering to the active term. A retained historical assignment therefore still counts as assigned.
+
+`GET /api/users/students?workflowStatus=NO_SCHEDULE_YET` filters unassigned students. The corresponding assigned code, human labels and existing `none` alias are accepted; `none` now means `NO_SCHEDULE_YET`. Student detail `schedule` resolves the generated term/semester/group/tutorial tuple, adds `groupNumber` and `tutorialNumber`, and retains `studyGroupNumber` as an alias. An unassigned student's `schedule` is null.
+
+Refresh student/profile data after assignment or unassignment. Draft handoff to send: "Karam, Menna and Azar: student workflow now derives from StudentSchedule in profile/directory/advising views. Display workflowStatusLabel (Schedule Assigned / No Schedule Yet), support NO_SCHEDULE_YET in filters, and refresh after assignment/unassignment. Assigned code remains SCHEDULE_ASSIGNED. See this section for the detail response changes." This message has not been sent. Mocked tests cover the APIs and the real service paths for assignment and single/cohort unassignment; no frontend or live database changes are included.
 
 ## Current backend contract — 8 October 2026
 
@@ -100,7 +160,7 @@ Stored publication status is `draft` or `published`. Responses populate course/t
 
 Create/update payloads reject eligibility, group, meeting, timestamp, version and other unknown fields. Publication status is changed through its dedicated endpoint. Instructor identity inputs must be valid; at least one linked instructor with an explicit category is required.
 
-The group/meeting endpoints no longer exist (404). Every existing HTTP operation under `/api/schedule-templates` and `/api/schedule-assignments`, plus `GET /api/schedule/my-courses`, `GET /api/schedule/swap-eligible-groups` and `GET /api/schedule/view/:studentId`, returns 501 with `code: "GROUP_SCHEDULING_UNAVAILABLE"` after its authentication/role checks. The handlers do not read or write scheduling records.
+The group/meeting endpoints no longer exist (404). Every existing HTTP operation under `/api/schedule-templates`, plus `GET /api/schedule/my-courses`, `GET /api/schedule/swap-eligible-groups` and `GET /api/schedule/view/:studentId`, returns 501 with `code: "GROUP_SCHEDULING_UNAVAILABLE"` after its authentication/role checks. Those deferred handlers do not read or write scheduling records. `/api/schedule-assignments` now uses generated templates and StudentSchedule as described above.
 
 Existing template/schedule records are preserved. Unpublishing or deleting an offering remains blocked by non-archived templates and active/processed student schedules. Offering mutations continue to use the shared term transaction lock. No database migration or shared-data cleanup is included; the user reports that the offering collection is empty.
 
