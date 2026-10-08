@@ -162,7 +162,8 @@ STILL OPEN
 
 4.4 Majors for other roles
     GET /majors is for administrators only. Is that staying? Coordinators
-    currently get majors from Mazen's /schedule-templates/options.
+    got majors from Mazen's /schedule-templates/options until it started
+    answering 501 on 8 Oct; see 9.1.
 
 4.5 Archiving
     A course or term that already has offerings can be archived today. Is
@@ -298,15 +299,13 @@ Working against the real API, with no mock data:
   - Academic Terms: list, create, edit (reqs 16, 17)
   - Course Catalogue: list, add, edit, delete, CSV import (reqs 18-21, 128)
   - Course Offerings list with publish and unpublish (reqs 23, 27)
-  - Add offering, with or without its groups (req 22)
-  - Offering page: edit instructors and eligible groups; add, edit and delete
-    groups and their meetings; capacity on published offerings; delete the
-    offering (reqs 23, 25, 26)
-  - Schedule Templates: list, create, place groups on the timetable, save,
-    publish, unpublish and edit a published template (reqs 28, 29)
-  - Group Assignments: list students and groups, assign and move (req 30)
-  - My Schedule, My Courses, Schedule Swap, the student Schedule tab,
-    download and print (reqs 31-34, 49), within the limits in 6.1
+  - Add offering: a course, a term and its instructor accounts by category
+    (req 22)
+  - Offering page: edit the instructor roster, publish, unpublish, delete
+    (reqs 23, 25, 26)
+  - Schedule Templates: choose a term, major and semester, generate lecture
+    schedules, then tutorial and lab schedules, open one and move a session
+    or change its room or instructor (reqs 28, 29), within the limits in 9
   - Advising Students list, search, filters and details (reqs 50-53)
   - Academic History (req 54)
   - Transcript and its PDF (reqs 55, 56)
@@ -314,4 +313,50 @@ Working against the real API, with no mock data:
   - Mandatory Courses tab (req 61)
   - Wallet (req 89)
 
-Page built, waiting for the backend: none.
+Page built, waiting for the backend (the server answers 501 since 8 Oct,
+see 9.3):
+  - Group Assignments (req 30)
+  - My Schedule, My Courses, Schedule Swap, the student Schedule tab,
+    download and print (reqs 31-34, 49)
+
+
+==============================================================================
+9. BELAL - GENERATED SCHEDULES (handoff of 8 Oct)
+==============================================================================
+
+The frontend follows the handoff: offerings are a course, a term and an
+instructor roster; schedules are generated per term, major and semester.
+
+9.1 Coordinators can't read what the schedule pages need  (OPEN)
+    The template endpoints are for coordinators, but a meeting carries only
+    ids and a coordinator may not read what they point to:
+      - GET /offerings?termId= is for administrators only, so a coordinator
+        can't see which course a meeting belongs to, and can't see the
+        offering's roster to change a meeting's instructor. The timetable
+        shows "Ref 4A58" instead of "CSEN501", with a notice saying why.
+      - GET /majors is for administrators only. The major list is taken from
+        GET /users/students for now (every major that has a student).
+    Either open both GETs to coordinators, or populate course { code, name }
+    and the roster in the template responses and add a majors lookup.
+    The frontend already tries both GETs first, so nothing changes on our
+    side once they are open.
+
+9.2 Publishing generated schedules  (OPEN)
+    There is no publication status or endpoint for lecture and tutorial
+    templates. The page says so and has no Publish button.
+
+9.3 Student assignment and student schedules  (OPEN, deferred by backend)
+    /schedule-templates, /schedule-assignments and /schedule/* answer 501.
+    Group Assignments, My Schedule, My Courses, Schedule Swap and the
+    student Schedule tab show the server's message. Reqs 30-34 and 49 do not
+    work until there is an assignment endpoint and a student schedule read.
+
+9.4 Generated schedules can't be deleted or generated again  (OPEN)
+    A second generate answers 409 and there is no DELETE. A cohort generated
+    by mistake, or before all its offerings were published, can't be redone.
+
+9.5 Teaching major on accounts  (OPEN)
+    GET /users carries no teachingMajor, so the instructor picker can't
+    leave out accounts the server will refuse; the refusal is shown under
+    the field. There is no endpoint to create or edit an account, so the
+    frontend has no form to set a teaching major in.
