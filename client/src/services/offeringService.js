@@ -7,7 +7,8 @@ import { toRole } from './authService.js'
 // handoff of 8 Oct 2026, read from server/controllers/courseOfferingController.js.
 // The term shape is Belal's too, from 6 Oct 2026 (see termService.js). Every
 // function calls the server; the functions turn the server's shape into the one
-// the pages use, and back. All offering endpoints are for administrators only.
+// the pages use, and back. The offering endpoints are for administrators only,
+// except the list, which coordinators read for the schedule templates.
 //
 // An offering is a course in a term with its instructor roster and nothing
 // else: days, rooms and groups belong to the generated schedule templates
@@ -78,7 +79,7 @@ export async function getTerms() {
   return { terms: data.terms.map(toTerm).sort(byNewestTerm) }
 }
 
-// GET /offerings?termId=   (Administrator only)
+// GET /offerings?termId=   (Administrator and Coordinator)
 // Every offering of one academic term (reqs 23, 27).
 // Server:   { offerings: [{ _id, course: { _id, code, name, lectureHours, tutorialHours, labHours }, term: { _id, name },
 //             instructors: [{ userId, name, email, instructorType }], publicationStatus ('draft' | 'published'),

@@ -16,10 +16,23 @@ export function groupLabel(type, groupNumber, tutorialNumber) {
   return `${TYPE_PREFIX[type]}${type === SESSION_TYPES.LECTURE ? groupNumber : tutorialNumber}`
 }
 
-// "Lecture group 1", "Group 1 · Tutorial 3", "Group 1 · Lab 3"
+// "Lecture group 1", "Group 1 · Tutorial 3"
 export function templateName(template) {
   if (template.kind === TEMPLATE_KINDS.LECTURE) return `Lecture group ${template.groupNumber}`
-  return `Group ${template.groupNumber} · ${SESSION_TYPE_LABELS[template.type]} ${template.tutorialNumber}`
+  return `Group ${template.groupNumber} · Tutorial ${template.tutorialNumber}`
+}
+
+// Every session of the students of a template: for a tutorial group, its
+// group's lectures with its own tutorials and labs.
+export const finalSessions = (template) => [...template.lectures, ...template.sessions]
+
+// "4 lectures · 3 tutorials · 2 labs", leaving out a type with no session.
+export function sessionCounts(sessions) {
+  return Object.values(SESSION_TYPES)
+    .map((type) => [type, sessions.filter((session) => session.type === type).length])
+    .filter(([, count]) => count)
+    .map(([type, count]) => `${count} ${SESSION_TYPE_LABELS[type].toLowerCase()}${count === 1 ? '' : 's'}`)
+    .join(' · ')
 }
 
 export const templatePath = (template) => `/schedule-templates/${template.kind}/${template.id}`
