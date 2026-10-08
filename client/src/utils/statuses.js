@@ -27,8 +27,10 @@ export const ADVISING_STATUS = {
   REOPENED: 'REOPENED',
 }
 
-// Normal-student workflow.
+// Normal-student workflow. The server gives NO_SCHEDULE_YET to any student,
+// normal or advising, who has no assigned schedule.
 export const NORMAL_STATUS = {
+  NO_SCHEDULE_YET: 'NO_SCHEDULE_YET',
   SCHEDULE_ASSIGNED: 'SCHEDULE_ASSIGNED',
   SWAP_REQUEST_OPEN: 'SWAP_REQUEST_OPEN',
   SWAP_COMPLETED: 'SWAP_COMPLETED',
@@ -86,6 +88,7 @@ export const STATUS_META = {
   [ADVISING_STATUS.PROCESSED]: S('Processed', TONES.DONE),
   [ADVISING_STATUS.REOPENED]: S('Reopened', TONES.OUTLINE),
 
+  [NORMAL_STATUS.NO_SCHEDULE_YET]: S('No Schedule Yet', TONES.NEUTRAL),
   [NORMAL_STATUS.SCHEDULE_ASSIGNED]: S('Schedule Assigned', TONES.SUCCESS),
   [NORMAL_STATUS.SWAP_REQUEST_OPEN]: S('Swap Request Open', TONES.WARNING),
   [NORMAL_STATUS.SWAP_COMPLETED]: S('Swap Completed', TONES.SUCCESS),
