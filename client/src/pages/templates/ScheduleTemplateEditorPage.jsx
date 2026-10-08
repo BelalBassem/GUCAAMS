@@ -13,8 +13,9 @@ import { useToast } from '../../hooks/useToast.js'
 import { getCohortMajors, getTemplate, getTerms, saveTemplate } from '../../services/templateService.js'
 import { cn } from '../../utils/cn.js'
 import { formatRelative } from '../../utils/formatters.js'
+import { INSTRUCTOR_TYPE_FOR } from '../../utils/offerings.js'
 import { TEMPLATE_KINDS, templateName } from '../../utils/templates.js'
-import { SESSION_TYPE_LABELS, weekSummary } from '../../utils/timetable.js'
+import { SESSION_TYPES, SESSION_TYPE_LABELS, weekSummary } from '../../utils/timetable.js'
 import TemplateSessionDialog from './TemplateSessionDialog.jsx'
 
 const LIST = { label: 'Schedule Templates', to: '/schedule-templates' }
@@ -36,8 +37,9 @@ function Fact({ label, mono = false, children }) {
 }
 
 // The editor itself. It is remounted (by its key) when a save returns, so its
-// state starts from the saved template.
-function TemplateEditor({ template, termName, major }) {
+// state starts from the saved template. `lockedReason` says why nothing can be
+// changed, when the template's term is not the active one.
+function TemplateEditor({ template, termName, major, lockedReason }) {
   const toast = useToast()
   const queryClient = useQueryClient()
   const [sessions, setSessions] = useState(template.sessions)
@@ -47,11 +49,14 @@ function TemplateEditor({ template, termName, major }) {
   const name = templateName(template)
   const cohort = `${major ?? 'Major'} semester ${template.semester}`
   const listPath = `/schedule-templates?term=${template.termId}&major=${template.majorId}&semester=${template.semester}`
-  const own = (session) => session.type === template.type
-  const all = [...sessions, ...template.context]
-  const week = weekSummary(all)
+  const tutorial = template.kind === TEMPLATE_KINDS.TUTORIAL
+  // A tutorial group's week is its group's lectures with its own tutorials and labs.
+  const all = [...template.lectures, ...sessions]
+  const week = weekSummary(all, template.slots)
   const dirty = signature(sessions) !== signature(template.sessions)
-  const typeLabel = SESSION_TYPE_LABELS[template.type].toLowerCase()
+  const ownLabel = tutorial ? 'tutorial or lab' : 'lecture'
+  const lectureReason = `Lectures belong to the schedule of lecture group ${template.groupNumber}. Open that schedule from the list to change them.`
+  const lockOf = (session) => lockedReason ?? (tutorial && session.type === SESSION_TYPES.LECTURE ? lectureReason : undefined)
 
   const save = useMutation({
     mutationFn: () => saveTemplate(template, sessions),
@@ -59,6 +64,10 @@ function TemplateEditor({ template, termName, major }) {
       queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
       queryClient.setQueryData(['schedule-templates', 'detail', template.kind, template.id], data)
       toast.success(`Schedule of ${name} saved`, { description: `${cohort} · ${termName ?? ''}` })
+    },
+    // The term was switched off since the page loaded: read which one is active now.
+    onError: (error) => {
+      if (error.code === 'ACTIVE_TERM_REQUIRED') queryClient.invalidateQueries({ queryKey: ['terms'] })
     },
   })
 
@@ -94,7 +103,7 @@ function TemplateEditor({ template, termName, major }) {
                 Back to list
               </Button>
             )}
-            <Button variant="primary" icon="check" loading={save.isPending} disabledReason={dirty ? undefined : 'There are no changes to save'} onClick={() => save.mutate()}>
+            <Button variant="primary" icon="check" loading={save.isPending} disabledReason={lockedReason ?? (dirty ? undefined : 'There are no changes to save')} onClick={() => save.mutate()}>
               Save changes
             </Button>
           </>
@@ -107,17 +116,14 @@ function TemplateEditor({ template, termName, major }) {
             <Card.Header title="This schedule" />
             <Card.Body dense className="py-2">
               <dl className="divide-y divide-line">
-                <Fact label="Planned students" mono>
+                <Fact label="Planned seats" mono>
                   {template.plannedStudents} / {template.capacity}
                 </Fact>
-                <Fact label={`${SESSION_TYPE_LABELS[template.type]} sessions`} mono>
-                  {sessions.length}
-                </Fact>
-                {template.context.length ? (
-                  <Fact label="Sessions in the week" mono>
-                    {week.sessions}
+                {(tutorial ? Object.values(SESSION_TYPES) : [SESSION_TYPES.LECTURE]).map((type) => (
+                  <Fact key={type} label={`${SESSION_TYPE_LABELS[type]} sessions`} mono>
+                    {all.filter((session) => session.type === type).length}
                   </Fact>
-                ) : null}
+                ))}
                 <Fact label={week.daysOff.length > 1 ? 'Days off' : 'Day off'}>{all.length ? week.daysOff.join(', ') || 'None' : 'Not known yet'}</Fact>
                 <Fact label="Earliest start" mono>
                   {week.earliestStart ?? 'None'}
@@ -131,7 +137,7 @@ function TemplateEditor({ template, termName, major }) {
           <Card>
             <Card.Header title="Changing it" />
             <Card.Body dense className="flex flex-col gap-2 text-small text-ink">
-              <p>Select a {typeLabel} session to move it to another day, slot or week, or to change its room or instructor.</p>
+              <p>Select a {ownLabel} session to move it to another day, slot or week, or to change its room or instructor.</p>
               <p className="text-ink-muted">Sessions can't be added or removed: every course keeps the weekly and alternate-week sessions its hours call for.</p>
               <p className="text-ink-muted">Saving is refused when an instructor, a room or these students would be in two places at once, anywhere in the term.</p>
             </Card.Body>
@@ -144,14 +150,16 @@ function TemplateEditor({ template, termName, major }) {
               {save.error.message}. Nothing was saved.
             </Alert>
           ) : null}
-          {!template.coursesKnown ? (
-            <Alert tone="warning" icon="alert" title="Course names can't be shown yet.">
-              The server lets only administrators read course offerings, so sessions are labelled with a short reference instead of the course code.
+          {lockedReason ? (
+            <Alert tone="locked" icon="info" title="This schedule can only be viewed.">
+              {lockedReason}.
             </Alert>
           ) : null}
-          <WeeklyTimetable mode="edit" sessions={all} label={`Schedule of ${name}, ${cohort}`} onSessionClick={setOpenSession} />
+          <WeeklyTimetable mode="edit" sessions={all} slots={template.slots} label={`Schedule of ${name}, ${cohort}`} onSessionClick={setOpenSession} />
           <p className="text-caption text-ink-muted">
-            {template.context.length ? `Shown with the other sessions of the same students. Only the ${typeLabel} sessions belong to this schedule.` : 'These lectures are shared by every tutorial group of this lecture group.'}
+            {tutorial
+              ? `The final week of this tutorial group. Its lectures come from the schedule of lecture group ${template.groupNumber} and are changed there.`
+              : 'These lectures are shared by every tutorial group of this lecture group, whose final schedules follow any change made here.'}
           </p>
         </div>
       </div>
@@ -160,10 +168,11 @@ function TemplateEditor({ template, termName, major }) {
         <TemplateSessionDialog
           key={openSession.id}
           session={openSession}
-          readOnly={!own(openSession)}
+          lockedReason={lockOf(openSession)}
           others={all.filter((session) => session.id !== openSession.id)}
-          rooms={template.rooms}
-          instructors={template.rosters ? (template.rosters[openSession.offeringId] ?? []) : null}
+          slots={template.slots}
+          rooms={template.rooms.filter((room) => room.type === openSession.type)}
+          instructors={(template.rosters[openSession.offeringId] ?? []).filter((instructor) => instructor.instructorType === INSTRUCTOR_TYPE_FOR[openSession.type])}
           onApply={apply}
           onClose={() => setOpenSession(null)}
         />
@@ -187,12 +196,17 @@ export default function ScheduleTemplateEditorPage() {
   const majors = useQuery({ queryKey: ['cohort-majors'], queryFn: getCohortMajors })
 
   if (template) {
+    const term = terms.data?.terms.find((item) => item.id === template.termId)
+    const activeTerm = terms.data?.terms.find((item) => item.active)
+    // Until the terms are read, nothing says the schedule is locked; the server still refuses a save.
+    const lockedReason = !terms.data || term?.active ? undefined : activeTerm ? `Schedules can only be changed in the active term, ${activeTerm.name}` : 'No academic term is active, and an administrator must activate one before schedules can be changed'
     return (
       <TemplateEditor
         key={template.updatedAt}
         template={template}
-        termName={terms.data?.terms.find((term) => term.id === template.termId)?.name}
+        termName={term?.name}
         major={majors.data?.majors.find((major) => major.id === template.majorId)?.code}
+        lockedReason={lockedReason}
       />
     )
   }
@@ -209,7 +223,7 @@ export default function ScheduleTemplateEditorPage() {
         </div>
       ) : (
         <Card>
-          <ErrorState title={missing ? "This schedule doesn't exist" : "Couldn't load the schedule"} error={error ?? new Error('The link is not one of a lecture, tutorial or lab schedule.')} onRetry={missing ? undefined : refetch} />
+          <ErrorState title={missing ? "This schedule doesn't exist" : "Couldn't load the schedule"} error={error ?? new Error('The link is not one of a lecture schedule or a final schedule.')} onRetry={missing ? undefined : refetch} />
           {missing ? (
             <div className="-mt-6 flex justify-center pb-10">
               <Button to={LIST.to} icon="arrow-left">

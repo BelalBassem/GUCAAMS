@@ -134,6 +134,7 @@ function Legend({ showClash, showDifferent }) {
  * print: ink-only layout for printing
  * dropTarget: { day, slot, label } highlights one cell as the place a slot will go
  * onAddSlot(day, slot), onSessionClick(session): edit mode callbacks
+ * slots: [{ slot, start, end }] the slot times, when the server sent its own; defaults to SLOTS
  * showLegend: defaults to true (false in print)
  * label: accessible name ("Schedule for group T7")
  *
@@ -151,6 +152,7 @@ export default function WeeklyTimetable({
   dropTarget,
   onAddSlot,
   onSessionClick,
+  slots = SLOTS,
   showLegend = true,
   label = 'Weekly timetable',
   className,
@@ -191,7 +193,7 @@ export default function WeeklyTimetable({
           ))}
         </div>
 
-        {SLOTS.map((slot) => {
+        {slots.map((slot) => {
           const time = `${slot.start}–${slot.end}`
           return (
             <div key={slot.slot} role="row" className={cn('grid border-t', grid, rule)}>

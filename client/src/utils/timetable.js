@@ -163,8 +163,9 @@ const minutes = (time) => {
 
 // Figures for a "This week" card:
 // { sessions, contactHours, daysOff: [labels], earliestStart, latestFinish }
-export function weekSummary(sessions = []) {
-  const slots = sessions.map((s) => slotTimes(s.slot)).filter(Boolean)
+// `slotList` is the slot times to read them from, when the server sent its own.
+export function weekSummary(sessions = [], slotList = SLOTS) {
+  const slots = sessions.map((s) => slotList.find((slot) => slot.slot === s.slot)).filter(Boolean)
   const contact = slots.reduce((total, slot) => total + minutes(slot.end) - minutes(slot.start), 0)
   return {
     sessions: sessions.length,

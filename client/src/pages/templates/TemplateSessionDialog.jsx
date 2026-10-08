@@ -6,7 +6,7 @@ import Field from '../../components/ui/Field.jsx'
 import Modal from '../../components/ui/Modal.jsx'
 import Select from '../../components/ui/Select.jsx'
 import { sessionsOverlap } from '../../utils/templates.js'
-import { DAYS, SESSION_TYPE_LABELS, SLOTS, WEEK_PATTERNS, WEEK_PATTERN_LABELS, dayLabel, meetingWhen } from '../../utils/timetable.js'
+import { DAYS, SESSION_TYPE_LABELS, SLOTS, WEEK_PATTERNS, WEEK_PATTERN_LABELS, dayLabel, isAlternating } from '../../utils/timetable.js'
 
 const FORM_ID = 'template-session-form'
 const { EVERY_WEEK, ODD_WEEKS, EVEN_WEEKS } = WEEK_PATTERNS
@@ -20,17 +20,20 @@ const sessionName = (session) => `${session.code} ${SESSION_TYPE_LABELS[session.
  * only while it is open.
  *
  * session: the session
- * readOnly: it belongs to another template of the same students, so it only shows the details
+ * lockedReason: why it can't be changed here (it belongs to another schedule, or the term is
+ *   not the active one); the dialog then only shows the details
  * others: the other sessions of the same students, which it must not overlap
+ * slots: [{ slot, start, end }] the slot times; defaults to SLOTS
  * rooms: [{ id, location }] of the session's type
- * instructors: [{ userId, name, email, instructorType }] who may teach it, or null when not known
+ * instructors: [{ userId, name, email, instructorType }] who may teach it, from the offering's roster
  * onApply(session), onClose()
  */
-export default function TemplateSessionDialog({ session, readOnly = false, others = [], rooms = [], instructors, onApply, onClose }) {
+export default function TemplateSessionDialog({ session, lockedReason, others = [], slots = SLOTS, rooms = [], instructors = [], onApply, onClose }) {
   const [values, setValues] = useState({ day: session.day, slot: session.slot, weekPattern: session.weekPattern, roomId: session.roomId, instructor: instructorKey(session.instructor) })
   const weekly = session.weekPattern === EVERY_WEEK
-  // The current instructor stays selectable even when the roster can't be read.
-  const choices = instructors?.some((item) => instructorKey(item) === instructorKey(session.instructor)) ? instructors : [session.instructor, ...(instructors ?? [])]
+  // The current instructor stays selectable after leaving the roster.
+  const choices = instructors.some((item) => instructorKey(item) === instructorKey(session.instructor)) ? instructors : [session.instructor, ...instructors]
+  const time = slots.find((slot) => slot.slot === session.slot)
   const next = { ...session, day: values.day, slot: Number(values.slot), weekPattern: values.weekPattern }
   const taken = others.find((other) => sessionsOverlap(other, next))
   const set = (patch) => setValues((current) => ({ ...current, ...patch }))
@@ -49,7 +52,7 @@ export default function TemplateSessionDialog({ session, readOnly = false, other
       title={`${sessionName(session)} ${session.group}`}
       description={session.name || undefined}
       footer={
-        readOnly ? (
+        lockedReason ? (
           <Button onClick={onClose}>Close</Button>
         ) : (
           <>
@@ -63,11 +66,15 @@ export default function TemplateSessionDialog({ session, readOnly = false, other
         )
       }
     >
-      {readOnly ? (
+      {lockedReason ? (
         <>
           <dl className="grid grid-cols-2 gap-4">
             <Detail label="Day and time">
-              {dayLabel(session.day)} <span className="font-mono">{meetingWhen(session)}</span>
+              {dayLabel(session.day)}{' '}
+              <span className="font-mono">
+                {time ? `${time.start}–${time.end}` : `Slot ${session.slot}`}
+                {isAlternating(session) ? ` · ${WEEK_PATTERN_LABELS[session.weekPattern].toLowerCase()}` : ''}
+              </span>
             </Detail>
             <Detail label="Room" mono>
               {session.room}
@@ -76,7 +83,7 @@ export default function TemplateSessionDialog({ session, readOnly = false, other
               {session.instructor.name}
             </Detail>
           </dl>
-          <p className="text-small text-ink-muted">This session belongs to another schedule of the same students. Open that schedule from the list to change it.</p>
+          <p className="text-small text-ink-muted">{lockedReason}</p>
         </>
       ) : (
         <form id={FORM_ID} noValidate onSubmit={submit} className="flex flex-col gap-4">
@@ -89,7 +96,7 @@ export default function TemplateSessionDialog({ session, readOnly = false, other
           <div className="grid gap-4 sm:grid-cols-3">
             <Field label="Day">{(props) => <Select {...props} value={values.day} options={DAYS.map((day) => ({ value: day.key, label: day.label }))} onChange={(event) => set({ day: event.target.value })} />}</Field>
             <Field label="Slot">
-              {(props) => <Select {...props} value={values.slot} options={SLOTS.map((slot) => ({ value: slot.slot, label: `${slot.slot} · ${slot.start}` }))} onChange={(event) => set({ slot: event.target.value })} />}
+              {(props) => <Select {...props} value={values.slot} options={slots.map((slot) => ({ value: slot.slot, label: `${slot.slot} · ${slot.start}` }))} onChange={(event) => set({ slot: event.target.value })} />}
             </Field>
             <Field label="Weeks" help={weekly ? "Set by the course's hours." : undefined}>
               {(props) => (
@@ -108,7 +115,7 @@ export default function TemplateSessionDialog({ session, readOnly = false, other
           </Field>
           <Field
             label="Instructor"
-            help={instructors ? `From the offering's roster, in the ${session.instructor.instructorType} category.` : "The offering's roster can't be read, so the instructor can't be changed here."}
+            help={`From the offering's roster, in the ${session.instructor.instructorType} category.`}
           >
             {(props) => (
               <Select
