@@ -1,22 +1,35 @@
-import { dayLabel, meetingWhen } from './timetable.js'
+import { SESSION_TYPES, SESSION_TYPE_LABELS, WEEK_PATTERNS } from './timetable.js'
 
-// Helpers for standard schedule templates (reqs 28-30).
+// Helpers for the generated schedule templates (reqs 28, 29).
 
-// "CSEN semester 5, group T7"
+// The two kinds of template. The value is the segment in the page's URL.
+export const TEMPLATE_KINDS = {
+  LECTURE: 'lectures',
+  TUTORIAL: 'tutorials',
+}
+
+const TYPE_PREFIX = { [SESSION_TYPES.LECTURE]: 'L', [SESSION_TYPES.TUTORIAL]: 'T', [SESSION_TYPES.LAB]: 'P' }
+
+// "L1" for lecture group 1; "T3" and "P3" for the tutorial and the lab of
+// tutorial number 3. What a timetable block shows next to the room.
+export function groupLabel(type, groupNumber, tutorialNumber) {
+  return `${TYPE_PREFIX[type]}${type === SESSION_TYPES.LECTURE ? groupNumber : tutorialNumber}`
+}
+
+// "Lecture group 1", "Group 1 · Tutorial 3", "Group 1 · Lab 3"
 export function templateName(template) {
-  return `${template.major} semester ${template.semester}, group ${template.group}`
+  if (template.kind === TEMPLATE_KINDS.LECTURE) return `Lecture group ${template.groupNumber}`
+  return `Group ${template.groupNumber} · ${SESSION_TYPE_LABELS[template.type]} ${template.tutorialNumber}`
 }
 
-// "CSEN501 Tutorial": one lecture, tutorial or lab a template must contain.
-export const requirementKey = (item) => `${item.code}|${item.type}`
+export const templatePath = (template) => `/schedule-templates/${template.kind}/${template.id}`
 
-// "Saturday 13:45–15:15 · C7.203": when and where a group meets, one entry per meeting.
-export function slotMeetings(slot) {
-  return slot.meetings.map((meeting) => `${dayLabel(meeting.day)} ${meetingWhen(meeting)} · ${meeting.room}`)
-}
+// The teaching weeks a session is held in: 1 is an odd week, 2 an even one.
+const weeksOf = (session) => (session.weekPattern === WEEK_PATTERNS.EVERY_WEEK ? [1, 2] : [session.weekPattern === WEEK_PATTERNS.ODD_WEEKS ? 1 : 2])
 
-// "T9 · Saturday 13:45–15:15 · C7.203 · 3 seats left"
-export function slotOptionLabel(slot) {
-  const seats = slot.remaining <= 0 ? 'full' : `${slot.remaining} seats left`
-  return `${slot.group} · ${slotMeetings(slot).join(', ') || 'no meetings'} · ${seats}`
+// Two sessions meet at the same time: same day and slot, in a week both are
+// held in. A weekly session overlaps both alternating ones; an odd-week and an
+// even-week session can share a slot.
+export function sessionsOverlap(a, b) {
+  return a.day === b.day && a.slot === b.slot && weeksOf(a).some((week) => weeksOf(b).includes(week))
 }

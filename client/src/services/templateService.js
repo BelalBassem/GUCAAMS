@@ -1,242 +1,257 @@
 import { majorCode } from '../utils/formatters.js'
-import { TEMPLATE_STATUS } from '../utils/statuses.js'
-import { WEEK_PATTERNS, dayKey } from '../utils/timetable.js'
-import apiClient, { ApiError } from './apiClient.js'
-import { byNewestTerm, toTerm } from './offeringService.js'
+import { INSTRUCTOR_TYPE_FOR } from '../utils/offerings.js'
+import { TEMPLATE_KINDS, groupLabel } from '../utils/templates.js'
+import { DAYS, SESSION_TYPES, WEEK_PATTERNS } from '../utils/timetable.js'
+import apiClient from './apiClient.js'
+import { getOfferings, getTerms } from './offeringService.js'
 
-// Contract status for every function in this file: agreed with Mazen, read
-// from server/controllers/standardScheduleTemplateController.js. Every function
-// calls the server. All endpoints are for coordinators only.
+// Contract status for every function in this file: agreed with Belal, from his
+// handoff of 8 Oct 2026, read from server/controllers/generatedScheduleTemplateService.js
+// and server/config/generatedTimetable.js. Every function calls the server.
+// The template endpoints are for coordinators only.
 //
-// The server stores a template as { courses: [{ offeringId, groupIds }] }. The
-// pages work with groups to place and the sessions they put on the timetable:
+// Schedules are generated, not built by hand. For a cohort (a term, a major
+// and a semester) the server first creates one lecture template per lecture
+// group of up to 200 students, then one tutorial and one lab template per
+// tutorial number of up to 20. A template is a week of six days and five
+// slots; a cell holds one weekly meeting, or an odd-week and an even-week one.
+// Templates are not published and no student is assigned to them yet: the
+// server has neither endpoint (BACKEND_QUESTIONS.txt 9.2, 9.3).
 //
-//   slot (a lecture, tutorial or lab group of a published offering):
-//     { id (group id), offeringId, code, name, type, group ('T7'), number, remaining,
-//       instructors: [fullName], meetings: [{ id, day, slot, weekPattern, room }] }
-//   session (one meeting of a placed group, as WeeklyTimetable draws it):
-//     { id (meeting id), groupId, day, slot, weekPattern, code, name, type, group, room, remaining }
+//   session (one meeting, as WeeklyTimetable draws it):
+//     { id, day ('SAT'), slot (1-5), weekPattern, type ('LECTURE' | 'TUTORIAL' | 'LAB'),
+//       offeringId, code, name,      the course; when it can't be read (see getLookups) the code is
+//                                    'Ref ' and the end of the offering's id, and the name is empty
+//       group ('L1', 'T3', 'P3'),
+//       roomId, room (its location),
+//       instructor: { userId, name, email, instructorType } }
 //   template:
-//     { id, termId, majorId, major (code), majorName, semester, group ('T7'), number,
-//       status ('DRAFT' | 'PUBLISHED'), updatedAt,
-//       assignedStudents,   normal students whose schedule comes from it
-//       remainingSeats,     students it can still take: what its fullest group has left;
-//                           null unless it is published and valid
-//       slotIds,            the groups it holds
-//       sessions,           their meetings
-//       requiredCount,      groups a complete template has: one per lecture, tutorial
-//                           and lab of every published offering the group may take
-//       issues: [text] }    what the server says is still wrong with it
+//     { id, kind (TEMPLATE_KINDS), type (what its sessions are: 'LECTURE', 'TUTORIAL' or 'LAB'),
+//       termId, majorId, semester, groupNumber, tutorialNumber (null for a lecture template),
+//       plannedStudents,   students the group is sized for; nobody is assigned yet
+//       capacity,          200 for lectures, 20 for tutorials and labs
+//       updatedAt, sessions: [session] }
 
-const TYPE_PREFIX = { LECTURE: 'L', TUTORIAL: 'T', LAB: 'P' }
-const HOURS = { LECTURE: 'lectureHours', TUTORIAL: 'tutorialHours', LAB: 'labHours' }
-
-const toMajor = (major) => ({ id: major._id, name: major.name, code: majorCode(major.name) })
-
-function toSlot(group, offeringId, course) {
-  const type = group.type.toUpperCase()
-  return {
-    id: group._id,
-    offeringId,
-    code: course?.code ?? 'Unknown course',
-    name: course?.name ?? '',
-    type,
-    group: `${TYPE_PREFIX[type]}${group.groupNumber}`,
-    number: group.groupNumber,
-    remaining: group.remainingCapacity,
-    instructors: (group.instructors ?? []).map((instructor) => instructor.name),
-    meetings: group.meetings.map((meeting) => ({
-      id: meeting._id,
-      day: dayKey(meeting.day),
-      slot: meeting.slot ?? null,
-      weekPattern: meeting.weekPattern ?? WEEK_PATTERNS.EVERY_WEEK,
-      room: meeting.room,
-    })),
-  }
+const PATHS = {
+  [TEMPLATE_KINDS.LECTURE]: '/lecture-schedule-templates',
+  [TEMPLATE_KINDS.TUTORIAL]: '/tutorial-schedule-templates',
 }
 
-// The timetable sessions of a set of placed groups. A meeting saved before
-// slots existed has no place on the grid and is left out.
-export function sessionsOf(slots) {
-  return slots.flatMap((slot) =>
-    slot.meetings
-      .filter((meeting) => meeting.slot !== null)
-      .map((meeting) => ({ id: meeting.id, groupId: slot.id, day: meeting.day, slot: meeting.slot, weekPattern: meeting.weekPattern, code: slot.code, name: slot.name, type: slot.type, group: slot.group, room: meeting.room, remaining: slot.remaining })),
-  )
+// The server names a cell's meeting by the weeks it is held in.
+const PATTERN_FIELDS = {
+  everyWeek: WEEK_PATTERNS.EVERY_WEEK,
+  oddWeeks: WEEK_PATTERNS.ODD_WEEKS,
+  evenWeeks: WEEK_PATTERNS.EVEN_WEEKS,
 }
 
-// What a major and semester may take in a term, from the options endpoint:
-// the groups that can be placed, and one requirement per part of each course.
-function toCatalogue(offerings) {
-  const availableSlots = offerings.flatMap((offering) => offering.groups.map((group) => toSlot(group, offering.offeringId, offering.course)))
-  const requirements = offerings.flatMap((offering) =>
-    Object.keys(HOURS)
-      .filter((type) => offering.course[HOURS[type]] > 0)
-      .map((type) => ({ code: offering.course.code, name: offering.course.name, type })),
-  )
-  return { availableSlots, requirements }
-}
+// 'saturday' for 'SAT': the server's field for each day.
+const dayField = (day) => day.label.toLowerCase()
 
-function toTemplate(template, { summary, catalogue, issues = [] }) {
-  const slotIds = template.courses.flatMap((course) => course.groupIds.map(String))
-  const placed = catalogue.availableSlots.filter((slot) => slotIds.includes(slot.id))
-  return {
-    id: template._id,
-    termId: template.term?._id ?? template.term,
-    majorId: template.major?._id ?? null,
-    major: majorCode(template.major?.name),
-    majorName: template.major?.name ?? '',
-    semester: template.semester,
-    group: `T${template.studyGroupNumber}`,
-    number: template.studyGroupNumber,
-    status: template.status === 'published' ? TEMPLATE_STATUS.PUBLISHED : TEMPLATE_STATUS.DRAFT,
-    updatedAt: template.updatedAt,
-    assignedStudents: summary?.assignedStudentCount ?? 0,
-    remainingSeats: summary?.remainingCapacity ?? null,
-    slotIds,
-    sessions: sessionsOf(placed),
-    requiredCount: catalogue.requirements.length,
-    issues: issues.length ? issues : (summary?.validationIssues ?? []),
-  }
-}
+const toServerCohort = ({ termId, majorId, semester }) => ({ academicTermId: termId, majorId, semesterNumber: Number(semester) })
 
-async function getCatalogue(termId, majorId, semester) {
-  const { data } = await apiClient.get('/schedule-templates/options', { params: { termId, majorId, semester } })
-  return toCatalogue(data.offerings)
-}
-
-// GET /schedule-assignments?termId=
-// Server:   { templates: [{ templateId, assignedStudentCount, remainingCapacity, validationIssues, ... }], assignments }
-// Returns:  the template summaries by template id
-async function getSummaries(termId) {
-  const { data } = await apiClient.get('/schedule-assignments', { params: { termId } })
-  return new Map(data.templates.map((summary) => [String(summary.templateId), summary]))
-}
-
-// GET /schedule-templates/options
-// What the template pages choose from. GET /terms and GET /majors are for
-// administrators only, so coordinators read them here.
-// Server:   { terms: [{ _id, name, isActive, ...the term dates }], majors: [{ _id, name }], offerings: [] }
-// Returns:  { terms: [{ id, name, active, ...dates }], majors: [{ id, name, code }] }, terms newest first
-export async function getTemplateOptions() {
-  const { data } = await apiClient.get('/schedule-templates/options')
-  const terms = data.terms.map(toTerm).sort(byNewestTerm)
-  return { terms, majors: data.majors.map(toMajor) }
-}
-
-// The terms a coordinator may build templates for. Returns { terms }.
-export async function getTerms() {
-  const { terms } = await getTemplateOptions()
-  return { terms }
-}
-
-// GET /schedule-templates?termId=
-// The standard schedule templates of a term, archived ones left out (reqs 28, 29).
-// Also reads GET /schedule-assignments?termId= for the student counts, and
-// GET /schedule-templates/options?termId=&majorId=&semester= once per major
-// and semester for what each template still needs.
-// Server:   { templates: [{ _id, term, major: { _id, name }, semester, studyGroupNumber,
-//             status ('draft' | 'published'), courses: [{ offeringId, groupIds }], updatedAt }] }
-// Returns:  { templates: [template] }
-export async function getTemplates(termId) {
-  const [{ data }, summaries] = await Promise.all([apiClient.get('/schedule-templates', { params: { termId } }), getSummaries(termId)])
-  const cohorts = new Map()
-  for (const template of data.templates) {
-    const key = `${template.major?._id}|${template.semester}`
-    if (template.major && !cohorts.has(key)) cohorts.set(key, getCatalogue(termId, template.major._id, template.semester))
-  }
-  const templates = []
-  for (const template of data.templates) {
-    const catalogue = (await cohorts.get(`${template.major?._id}|${template.semester}`)) ?? { availableSlots: [], requirements: [] }
-    templates.push(toTemplate(template, { summary: summaries.get(String(template._id)), catalogue }))
-  }
-  return { templates }
-}
-
-// GET /schedule-templates/:id
-// One template with what the editor needs (reqs 28, 29).
-// Server:   { template, validationIssues, readyForPublication }
-// Returns:  a template, plus
-//   requirements: [{ code, name, type }]   one per lecture, tutorial and lab of
-//                                          every published offering the group may take
-//   availableSlots: [slot]                 every group of those offerings
-// Errors:   404
-export async function getTemplate(id) {
-  const { data } = await apiClient.get(`/schedule-templates/${id}`)
-  const { template } = data
-  const [catalogue, summaries] = await Promise.all([getCatalogue(template.term._id, template.major._id, template.semester), getSummaries(template.term._id)])
-  return { ...toTemplate(template, { summary: summaries.get(String(template._id)), catalogue, issues: data.validationIssues }), ...catalogue }
-}
-
-// [{ offeringId, groupIds }] for a set of placed groups.
-function toCourses(slots) {
-  const courses = new Map()
-  for (const slot of slots) courses.set(slot.offeringId, [...(courses.get(slot.offeringId) ?? []), slot.id])
-  return [...courses].map(([offeringId, groupIds]) => ({ offeringId, groupIds }))
-}
-
-// The usual groups of a study group: the first lecture of each course, and
-// the tutorial and lab that carry the group's number.
-function ownSlots(availableSlots, number) {
-  const lectures = new Map()
-  for (const slot of availableSlots) {
-    if (slot.type === 'LECTURE' && (!lectures.has(slot.offeringId) || slot.number < lectures.get(slot.offeringId).number)) lectures.set(slot.offeringId, slot)
-  }
-  return [...lectures.values(), ...availableSlots.filter((slot) => slot.type !== 'LECTURE' && slot.number === number)]
-}
-
-// POST /schedule-templates
-// Creates a draft template identified by major, semester and study group (req 28).
-// Takes:    { termId, majorId, semester, group ('T7'), prefill }   prefill: start
-//           with the group's own lecture, tutorial and lab groups
-// Request:  { termId, majorId, semester, studyGroupNumber, courses: [{ offeringId, groupIds }] }
-// Server:   201 { template, validationIssues, readyForPublication }
-// Returns:  the template (as getTemplate)
-// Errors:   409 a template for that group already exists (fieldErrors.group)
-export async function createTemplate({ termId, majorId, semester, group, prefill }) {
-  const number = Number(group.slice(1))
-  const courses = prefill ? toCourses(ownSlots((await getCatalogue(termId, majorId, semester)).availableSlots, number)) : []
+// Answers with `fallback` when the signed-in role may not read the endpoint.
+async function optional(request, fallback) {
   try {
-    const { data } = await apiClient.post('/schedule-templates', { termId, majorId, semester, studyGroupNumber: number, courses })
-    return getTemplate(data.template._id)
+    return await request()
   } catch (error) {
-    if (!/already exists/i.test(error.message)) throw error
-    const message = `A template for group ${group} of this major and semester already exists. Open it from the list to change it.`
-    throw new ApiError({ message, status: error.status, fieldErrors: { group: message }, cause: error })
+    if (error.status === 403) return fallback
+    throw error
   }
 }
 
-// PATCH /schedule-templates/:id               { courses: [{ offeringId, groupIds }] }
-// PATCH /schedule-templates/:id/publication   { status: 'PUBLISHED' }
-// Saves a template's groups (req 29), then publishes it when asked. A draft
-// may be incomplete. A published template stays published: it must remain
-// complete and free of clashes, and every student whose schedule comes from
-// it is moved to the new groups in the same request.
-// Takes:    the template as loaded, and { slotIds: [group ids], publish }
-// Server:   { template, validationIssues, readyForPublication, updatedScheduleCount }
-// Returns:  the template (as getTemplate), plus
-//   updatedSchedules   student schedules the save changed (0 for a draft)
-// Errors:   409 it can't be published, or a published template would stop
-//           being complete: a part of a course has no group, or two sessions
-//           clash; 409 a group it moves to has too few seats for the assigned
-//           students. The message says which. When publishing is refused the
-//           draft has still been saved; when a published edit is refused
-//           nothing has changed.
-export async function saveTemplate(template, { slotIds, publish = false }) {
-  const slots = template.availableSlots.filter((slot) => slotIds.includes(slot.id))
-  const { data } = await apiClient.patch(`/schedule-templates/${template.id}`, { courses: toCourses(slots) })
-  if (publish) await apiClient.patch(`/schedule-templates/${template.id}/publication`, { status: 'PUBLISHED' })
-  return { ...(await getTemplate(template.id)), updatedSchedules: data.updatedScheduleCount ?? 0 }
+// GET /rooms   (every signed-in role)
+// Server:   { rooms: [{ _id, roomType ('LECTURE' | 'TUTORIAL' | 'LAB'), roomLocation }] }, by type then location
+// Returns:  [{ id, type, location }]
+async function getRooms() {
+  const { data } = await apiClient.get('/rooms')
+  return data.rooms.map((room) => ({ id: String(room._id), type: room.roomType, location: room.roomLocation }))
 }
 
-// PATCH /schedule-templates/:id/publication   { status: 'UNPUBLISHED' }
-// Turns a published template back into a draft.
+// What turns the ids of a meeting into names: the rooms, and the term's course
+// offerings with their instructor rosters. GET /offerings is for
+// administrators only, so for a coordinator `offerings` is null and sessions
+// can't name their course (BACKEND_QUESTIONS.txt 9.1).
+// Returns:  { rooms: [room], offerings: Map(offering id -> offering) | null }
+async function getLookups(termId) {
+  const [rooms, offered] = await Promise.all([getRooms(), optional(() => getOfferings(termId), null)])
+  return { rooms, offerings: offered ? new Map(offered.offerings.map((offering) => [offering.id, offering])) : null }
+}
+
+// The sessions of a week of cells: { saturday: [{ everyWeek, oddWeeks, evenWeeks }] x 5, ... }.
+function toSessions(days, { groupNumber, tutorialNumber }, lookups) {
+  const sessions = []
+  for (const day of DAYS) {
+    for (const [index, cell] of (days[dayField(day)] ?? []).entries()) {
+      for (const [field, weekPattern] of Object.entries(PATTERN_FIELDS)) {
+        const meeting = cell?.[field]
+        if (!meeting) continue
+        const offeringId = String(meeting.courseOffering)
+        const course = lookups.offerings?.get(offeringId)?.course
+        sessions.push({
+          id: `${meeting.componentType}-${day.key}-${index + 1}-${weekPattern}`,
+          day: day.key,
+          slot: index + 1,
+          weekPattern,
+          type: meeting.componentType,
+          offeringId,
+          code: course?.code ?? `Ref ${offeringId.slice(-4).toUpperCase()}`,
+          name: course?.name ?? '',
+          group: groupLabel(meeting.componentType, groupNumber, tutorialNumber),
+          roomId: String(meeting.room),
+          room: lookups.rooms.find((room) => room.id === String(meeting.room))?.location ?? 'Unknown room',
+          instructor: meeting.instructor,
+        })
+      }
+    }
+  }
+  return sessions
+}
+
+function toTemplate(kind, template, capacities, lookups) {
+  const type = kind === TEMPLATE_KINDS.LECTURE ? SESSION_TYPES.LECTURE : template.componentType
+  return {
+    id: String(template._id),
+    kind,
+    type,
+    termId: String(template.academicTerm),
+    majorId: String(template.major),
+    semester: template.semesterNumber,
+    groupNumber: template.groupNumber,
+    tutorialNumber: template.tutorialNumber ?? null,
+    plannedStudents: template.plannedStudentCount,
+    capacity: capacities[type],
+    updatedAt: template.updatedAt,
+    sessions: toSessions(template, template, lookups),
+  }
+}
+
+// The terms a coordinator may generate schedules for. Returns { terms }.
+export { getTerms }
+
+// GET /majors   (Administrator only)
+// The majors a cohort can be chosen from. A coordinator may not read
+// GET /majors, so for that role they come from the students
+// (GET /users/students): every major that has a student, which are also the
+// only ones a schedule can be generated for (BACKEND_QUESTIONS.txt 9.1).
+// Server:   { majors: [{ _id, name }] }, or [{ majorId, major (name), ... }] for the students
+// Returns:  { majors: [{ id, name, code ('CSEN') }] }, by code
+export async function getCohortMajors() {
+  const listed = await optional(async () => (await apiClient.get('/majors')).data.majors.map((major) => [String(major._id), major.name]), null)
+  const entries = listed ?? (await apiClient.get('/users/students')).data.filter((student) => student.majorId).map((student) => [String(student.majorId), student.major])
+  const majors = [...new Map(entries)].map(([id, name]) => ({ id, name, code: majorCode(name) }))
+  return { majors: majors.sort((a, b) => a.code.localeCompare(b.code)) }
+}
+
+// GET /lecture-schedule-templates?academicTermId=&majorId=&semesterNumber=
+// GET /tutorial-schedule-templates?academicTermId=&majorId=&semesterNumber=
+// The generated templates of one cohort (reqs 28, 29). Also reads GET /rooms
+// and, when the role may, GET /offerings?termId= for the names.
+// Takes:    { termId, majorId, semester }
+// Server:   { templates: [{ _id, academicTerm, major, semesterNumber, groupNumber, tutorialNumber?, componentType?,
+//             plannedStudentCount, saturday ... thursday: [{ everyWeek, oddWeeks, evenWeeks }] x 5, updatedAt }],
+//             capacities: { LECTURE, TUTORIAL, LAB }, slots }, by group, tutorial number and component.
+//           A meeting is { courseOffering (id), componentType, instructor: { userId, name, email, instructorType }, room (id) }.
+// Returns:  { lectures: [template], tutorials: [template],
+//             coursesKnown }   false when the course of a session can't be named
+// Errors:   400 the cohort is not valid
+export async function getCohortTemplates(cohort) {
+  const params = toServerCohort(cohort)
+  const [lectures, tutorials, lookups] = await Promise.all([
+    apiClient.get(PATHS[TEMPLATE_KINDS.LECTURE], { params }),
+    apiClient.get(PATHS[TEMPLATE_KINDS.TUTORIAL], { params }),
+    getLookups(cohort.termId),
+  ])
+  return {
+    lectures: lectures.data.templates.map((template) => toTemplate(TEMPLATE_KINDS.LECTURE, template, lectures.data.capacities, lookups)),
+    tutorials: tutorials.data.templates.map((template) => toTemplate(TEMPLATE_KINDS.TUTORIAL, template, tutorials.data.capacities, lookups)),
+    coursesKnown: Boolean(lookups.offerings),
+  }
+}
+
+// POST /lecture-schedule-templates/generate
+// POST /tutorial-schedule-templates/generate
+// Generates and saves the templates of a cohort (req 28): all of them, or none.
+// Lectures come first; tutorials and labs are fitted around the saved lectures.
+// Takes:    the kind, and { termId, majorId, semester }
+// Request:  { academicTermId, majorId, semesterNumber }
+// Server:   201 { templates, studentCount, groupCount, subgroupCount, capacities, slots }
+// Returns:  { templateCount, studentCount (active students of the major and semester, both types),
+//             groupCount (lecture groups), subgroupCount (tutorial numbers over all groups; 0 for lectures) }
+// Errors:   409 templates already exist for the cohort (they are edited, never
+//           generated again); 409 no published offering or no active student
+//           matches; 409 a course has no instructor of the category a part
+//           needs, or no room of that type exists; 409 lecture templates must be
+//           generated first; 409 no collision-free timetable could be found;
+//           404 the term or major doesn't exist. The message says which.
+export async function generateTemplates(kind, cohort) {
+  const { data } = await apiClient.post(`${PATHS[kind]}/generate`, toServerCohort(cohort))
+  return { templateCount: data.templates.length, studentCount: data.studentCount, groupCount: data.groupCount, subgroupCount: data.subgroupCount }
+}
+
+// GET /lecture-schedule-templates/:id
+// GET /tutorial-schedule-templates/:id
+// One template with what the editor needs (reqs 28, 29).
+// Server:   { template, combinedSchedule, capacities, slots }. combinedSchedule is a week of cells: for a tutorial
+//           or lab template, the lectures of its group with the tutorials and labs of its tutorial number.
+// Returns:  a template, plus
+//   context: [session]     the other sessions of the same students, which its own must not overlap
+//   rooms: [room]          the rooms a session of this template can be held in
+//   rosters: { offeringId: [instructor] } | null   who may teach each course's sessions of this type;
+//                          null when the offerings can't be read
+//   coursesKnown
+// Errors:   404
+export async function getTemplate(kind, id) {
+  const { data } = await apiClient.get(`${PATHS[kind]}/${id}`)
+  const lookups = await getLookups(String(data.template.academicTerm))
+  const template = toTemplate(kind, data.template, data.capacities, lookups)
+  const category = INSTRUCTOR_TYPE_FOR[template.type]
+  return {
+    ...template,
+    context: toSessions(data.combinedSchedule, data.template, lookups).filter((session) => session.type !== template.type),
+    rooms: lookups.rooms.filter((room) => room.type === template.type),
+    rosters: lookups.offerings
+      ? Object.fromEntries(
+          [...lookups.offerings].map(([offeringId, offering]) => [
+            offeringId,
+            offering.instructors.filter((instructor) => instructor.type === category).map((instructor) => ({ userId: instructor.userId, name: instructor.name, email: instructor.email, instructorType: instructor.type })),
+          ]),
+        )
+      : null,
+    coursesKnown: Boolean(lookups.offerings),
+  }
+}
+
+// A meeting as the server takes it. It refuses any field it doesn't know.
+function toServerMeeting(session) {
+  const { userId, name, email, instructorType } = session.instructor
+  return {
+    courseOffering: session.offeringId,
+    componentType: session.type,
+    instructor: { ...(userId ? { userId: String(userId) } : {}), name, ...(email ? { email } : {}), instructorType },
+    room: session.roomId,
+  }
+}
+
+// PATCH /lecture-schedule-templates/:id
+// PATCH /tutorial-schedule-templates/:id
+// Saves a template's week (req 29): sessions moved to another day, slot or
+// week, or given another room or instructor. Every course keeps the number of
+// weekly and alternating sessions its hours call for.
+// Takes:    the template as loaded, and its sessions as they now are
+// Request:  { saturday ... thursday: [{ everyWeek, oddWeeks, evenWeeks }] x 5 }, each a meeting or null
+// Server:   { template }
 // Returns:  the template (as getTemplate)
-// Errors:   409 students get their schedule from it
-export async function unpublishTemplate(id) {
-  await apiClient.patch(`/schedule-templates/${id}/publication`, { status: 'UNPUBLISHED' })
-  return getTemplate(id)
+// Errors:   409 an instructor, a room or the students of the group are already
+//           busy at that day, slot and week, anywhere in the term; 409 a
+//           session's room is not of its type, or its instructor is not on the
+//           offering's roster in the right category; 409 the template changed
+//           since it was loaded. The message says which. Nothing is saved.
+export async function saveTemplate(template, sessions) {
+  const week = Object.fromEntries(DAYS.map((day) => [dayField(day), Array.from({ length: 5 }, () => ({ everyWeek: null, oddWeeks: null, evenWeeks: null }))]))
+  for (const session of sessions) {
+    const field = Object.keys(PATTERN_FIELDS).find((key) => PATTERN_FIELDS[key] === session.weekPattern)
+    week[dayField(DAYS.find((day) => day.key === session.day))][session.slot - 1][field] = toServerMeeting(session)
+  }
+  await apiClient.patch(`${PATHS[template.kind]}/${template.id}`, week)
+  return getTemplate(template.kind, template.id)
 }
-
-// Not available: deleting a template. The server has no endpoint for it
-// (BACKEND_QUESTIONS.txt 2.5).
