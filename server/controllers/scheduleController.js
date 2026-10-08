@@ -105,6 +105,7 @@ export async function getMyRegisteredCourses(req, res, next) {
     return res.json({
       totalCreditHours,
       courses: registeredCourses,
+      term: currentTerm.name,
     });
   } catch (error) {
     return next(error);
