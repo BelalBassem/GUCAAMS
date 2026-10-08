@@ -32,7 +32,8 @@ function toUser(user) {
     majorId: user.majorId,
     semester: user.currentSemester,
     academicStanding: toStatus(user.academicStanding),
-    scheduleStatus: toStatus(user.scheduleStatus),
+    scheduleStatus: toStatus(user.workflowStatus),
+    blockingStep: user.blockingStep ?? null,
     advisor: user.assignedAdvisor ?? null,
   }
 }
@@ -49,8 +50,9 @@ export async function login({ email, password }) {
 // GET /users/me
 // Response: { id, fullName, email, role } plus, for students,
 //   { studentId, studentType, major (name), majorId, currentSemester, academicStanding (free
-//     text), scheduleStatus (free text), assignedAdvisor: { fullName, email } | null (advising students only) }
-// Returns { user } in the app's shape.
+//     text), workflowStatus (calculated as in the student list; null for a normal student with
+//     no schedule), blockingStep, assignedAdvisor: { fullName, email } | null (advising students only) }
+// Returns { user } in the app's shape; the workflow status is the user's scheduleStatus.
 export async function getCurrentUser() {
   const { data } = await apiClient.get('/users/me')
   return { user: toUser(data) }

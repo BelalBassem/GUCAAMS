@@ -49,6 +49,8 @@ export default function UserAccountsPage() {
       // Student lists and details show the account status too.
       queryClient.invalidateQueries({ queryKey: ['students'] })
       queryClient.invalidateQueries({ queryKey: ['student', account.id] })
+      // A deactivated advisor leaves the advising system.
+      queryClient.invalidateQueries({ queryKey: ['advisors'] })
       setPending(null)
       toast.success(accountStatus === ACTIVE ? 'Account activated' : 'Account deactivated', {
         description: accountStatus === ACTIVE ? `${account.fullName} can sign in again.` : `${account.fullName} can no longer sign in. Their history is kept.`,
@@ -203,7 +205,7 @@ export default function UserAccountsPage() {
         description={
           target
             ? deactivating
-              ? `${target.fullName} (${ROLE_LABELS[target.role]}, ${target.email}) will be signed out and won't be able to sign in. All their records and history are kept, and you can activate the account again at any time.`
+              ? `${target.fullName} (${ROLE_LABELS[target.role]}, ${target.email}) will be signed out and won't be able to sign in. ${target.role === ROLES.ADVISOR ? 'They also leave the advising system: their students will have no advisor until a coordinator assigns a new one, and a coordinator must add them again after reactivation. ' : ''}All their records and history are kept, and you can activate the account again at any time.`
               : `${target.fullName} (${ROLE_LABELS[target.role]}, ${target.email}) will be able to sign in again, with all their records as they were.`
             : ''
         }
