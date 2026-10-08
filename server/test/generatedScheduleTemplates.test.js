@@ -13,9 +13,10 @@ import User, { ROLES } from '../models/userModel.js';
 import OfferingTermLock from '../models/offeringTermLockModel.js';
 import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
 import Schedule from '../models/scheduleModel.js';
+import StudentSchedule from '../models/studentScheduleModel.js';
 import { registerOfferingReferenceModels, offeringReferenceBlocker } from '../config/offeringReferences.js';
 import { assertScheduledCourseChangeAllowed } from '../config/generatedScheduleReferences.js';
-import { generateTemplates, editTemplate, getTemplate, listTemplates } from '../controllers/generatedScheduleTemplateService.js';
+import { generateTemplates, editTemplate, getTemplate, listTemplates, deleteCohortTemplates } from '../controllers/generatedScheduleTemplateService.js';
 import { generatedTemplateRoutes } from '../routes/generatedScheduleTemplateRoutes.js';
 import { archiveCourse, updateCourse } from '../controllers/courseController.js';
 import { importCourses } from '../controllers/courseImportController.js';
@@ -43,9 +44,9 @@ function matches(document, filter) {
   });
 }
 
-function fixture(t, studentCount = 205) {
+function fixture(t, studentCount = 25) {
   const cohort = { academicTerm: id(), major: id(), semesterNumber: 1 };
-  const term = { _id: cohort.academicTerm, name: 'Winter 2027', isArchived: false };
+  const term = { _id: cohort.academicTerm, name: 'Winter 2027', isArchived: false, isActive: true };
   const major = { _id: cohort.major, name: 'Computer Science and Engineering' };
   const course = { _id: id(), code: 'CSEN101', name: 'Programming', courseType: 'CORE', lectureHours: 2, tutorialHours: 2, labHours: 1,
     majors: [cohort.major], recommendedSemesters: [{ major: cohort.major, semester: 1 }], prerequisites: [], isArchived: false };
@@ -55,7 +56,7 @@ function fixture(t, studentCount = 205) {
   const users = Array.from({ length: studentCount }, () => ({ _id: id(), role: 'normal_student', isActive: true, major: cohort.major, currentSemester: 1 }));
   const majors = [major];
   const lectures = new Map(); const tutorials = new Map();
-  const state = { failOnWrite: 0, writes: 0 };
+  const state = { failOnWrite: 0, writes: 0, failOnDelete: null, assignments: [] };
   const session = { endSession: t.mock.fn(async () => {}), withTransaction: t.mock.fn(async (work, options) => {
     assert.equal(options.readConcern.level, 'snapshot');
     assert.equal(options.writeConcern.w, 'majority');
@@ -79,6 +80,16 @@ function fixture(t, studentCount = 205) {
     t.mock.method(Model, 'find', (filter) => query([...store.values()].filter((entry) => matches(entry, filter)).map((entry) => Model.hydrate(entry))));
     t.mock.method(Model, 'findById', (key) => query(store.has(idOf(key)) ? Model.hydrate(store.get(idOf(key))) : null));
     t.mock.method(Model, 'exists', (filter) => query([...store.values()].find((entry) => matches(entry, filter)) ?? null));
+    t.mock.method(Model, 'deleteMany', async (filter, { session: activeSession }) => {
+      assert.equal(activeSession, session);
+      if (state.failOnDelete === Model.modelName) throw new Error('Simulated delete failure');
+      let deletedCount = 0;
+      for (const [key, value] of store) if (matches(value, filter)) {
+        store.delete(key);
+        deletedCount += 1;
+      }
+      return { deletedCount };
+    });
     t.mock.method(Model.prototype, 'save', async function ({ session: activeSession }) {
       assert.equal(activeSession, session);
       await this.validate();
@@ -97,11 +108,12 @@ function fixture(t, studentCount = 205) {
   t.mock.method(Course, 'findById', () => query(course));
   t.mock.method(StandardScheduleTemplate, 'exists', () => query(null));
   t.mock.method(Schedule, 'exists', () => query(null));
+  t.mock.method(StudentSchedule, 'exists', (filter) => query(state.assignments.find((entry) => matches(entry, filter)) ?? null));
   return { cohort, term, major, course, offerings, rooms, users, majors, lectures, tutorials, state, session, locks, count };
 }
 
 test('generation counts both active student roles and balances lecture/tutorial/lab sizes', async (t) => {
-  const f = fixture(t, 200);
+  const f = fixture(t, 20);
   f.users.push(...Array.from({ length: 5 }, () => ({ ...f.users[0], _id: id(), role: 'advising_student' })));
   f.users.push(...ROLES.filter((role) => !['normal_student', 'advising_student'].includes(role))
     .map((role) => ({ ...f.users[0], _id: id(), role })));
@@ -113,19 +125,29 @@ test('generation counts both active student roles and balances lecture/tutorial/
     ]);
   }
   const result = await generateTemplates('LECTURE', f.cohort);
-  assert.equal(result.studentCount, 205);
+  assert.equal(result.studentCount, 25);
   assert.equal(result.groupCount, 2);
-  assert.deepEqual(result.templates.map((entry) => entry.plannedStudentCount), [103, 102]);
+  assert.deepEqual(result.templates.map((entry) => entry.plannedStudentCount), [13, 12]);
+  assert.deepEqual(result.capacities, { LECTURE: 20, TUTORIAL: 10, LAB: 10 });
+  assert.equal(f.tutorials.size, 0, 'Lecture generation must not generate subgroup templates');
   assert.deepEqual(f.count.mock.calls[0].arguments[0], { role: { $in: ['normal_student', 'advising_student'] }, isActive: true, major: f.cohort.major, currentSemester: 1 });
   const subdivisions = await generateTemplates('TUTORIAL', f.cohort);
-  assert.equal(subdivisions.studentCount, 205);
-  assert.equal(subdivisions.subgroupCount, 12);
-  assert.equal(subdivisions.templates.length, 24); // Both tutorial and lab records for each subgroup.
-  for (const groupNumber of [1, 2]) for (const componentType of ['TUTORIAL', 'LAB']) {
-    const selected = subdivisions.templates.filter((entry) => entry.groupNumber === groupNumber && entry.componentType === componentType);
-    assert.equal(selected.length, 6);
-    assert.equal(selected.reduce((sum, entry) => sum + entry.plannedStudentCount, 0), groupNumber === 1 ? 103 : 102);
-    assert.ok(selected.every((entry) => entry.plannedStudentCount <= 20));
+  assert.equal(subdivisions.studentCount, 25);
+  assert.equal(subdivisions.subgroupCount, 4);
+  assert.equal(subdivisions.templates.length, 4);
+  for (const groupNumber of [1, 2]) {
+    const selected = subdivisions.templates.filter((entry) => entry.groupNumber === groupNumber);
+    assert.equal(selected.length, 2);
+    assert.equal(selected.reduce((sum, entry) => sum + entry.plannedStudentCount, 0), groupNumber === 1 ? 13 : 12);
+    assert.ok(selected.every((entry) => entry.plannedStudentCount <= 10));
+    for (const template of selected) {
+      assert.equal(template.componentType, undefined);
+      assert.deepEqual(flattenTemplate(template).map((entry) => entry.componentType).sort(), ['LAB', 'TUTORIAL']);
+      assert.deepEqual(flattenTemplate({ ...template, ...template.combinedSchedule }).map((entry) => entry.componentType).sort(), ['LAB', 'LECTURE', 'TUTORIAL']);
+      const stored = f.tutorials.get(idOf(template));
+      assert.equal(stored.combinedSchedule, undefined);
+      assert.ok(flattenTemplate(stored).every((entry) => entry.componentType !== 'LECTURE'));
+    }
   }
   validateTimetables([...f.lectures.values(), ...f.tutorials.values()], f.offerings, f.rooms);
   const lockIds = f.locks.mock.calls.filter((call) => call.arguments[1].$inc).map((call) => call.arguments[0]._id);
@@ -134,6 +156,11 @@ test('generation counts both active student roles and balances lecture/tutorial/
   assert.equal(flattenTemplate({ ...subdivisions.templates[0], ...detail.combinedSchedule }).length, 3);
   const listed = await listTemplates('LECTURE', f.cohort);
   assert.equal(listed.templates.length, 2);
+  const finalSchedules = await listTemplates('TUTORIAL', f.cohort);
+  assert.equal(finalSchedules.templates.length, 4);
+  for (const template of finalSchedules.templates) {
+    assert.equal(flattenTemplate({ ...template, ...template.combinedSchedule }).length, 3);
+  }
 });
 
 test('generation handles an advising-only cohort, rejects duplicates and never changes student records', async (t) => {
@@ -152,18 +179,98 @@ test('generation handles an advising-only cohort, rejects duplicates and never c
   assert.equal(JSON.stringify(f.users), studentsBefore);
 });
 
-test('800 normal students generate four lecture groups and forty tutorial/lab subgroup schedules', async (t) => {
-  const f = fixture(t, 800);
+test('inactive-term templates remain readable but generation, editing and deletion require the active term', async (t) => {
+  const f = fixture(t, 1);
+  const lectures = await generateTemplates('LECTURE', f.cohort);
+  const tutorials = await generateTemplates('TUTORIAL', f.cohort);
+  const before = JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]);
+  f.term.isActive = false;
+  for (const kind of ['LECTURE', 'TUTORIAL']) {
+    const template = kind === 'LECTURE' ? lectures.templates[0] : tutorials.templates[0];
+    assert.equal((await listTemplates(kind, f.cohort)).templates.length, 1);
+    assert.equal(idOf((await getTemplate(kind, template._id)).template), idOf(template));
+    await assert.rejects(generateTemplates(kind, f.cohort), (error) => error.code === 'ACTIVE_TERM_REQUIRED');
+    await assert.rejects(editTemplate(kind, template._id, {}), (error) => error.code === 'ACTIVE_TERM_REQUIRED');
+  }
+  await assert.rejects(deleteCohortTemplates(f.cohort), (error) => error.code === 'ACTIVE_TERM_REQUIRED');
+  assert.equal(JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]), before);
+});
+
+test('final schedule reads follow parent lecture edits without duplicating stored lecture meetings', async (t) => {
+  const f = fixture(t, 1);
+  const lectures = await generateTemplates('LECTURE', f.cohort);
+  const tutorials = await generateTemplates('TUTORIAL', f.cohort);
+  const lecture = lectures.templates[0]; const tutorial = tutorials.templates[0];
+  const storedBefore = JSON.stringify([...f.tutorials.values()]);
+  const occupied = flattenTemplate({ ...tutorial, ...tutorial.combinedSchedule });
+  const destination = DAY_FIELDS.flatMap((day) => [1, 2, 3, 4, 5].map((slot) => ({ day, slot })))
+    .find((cell) => !occupied.some((entry) => entry.day === cell.day && entry.slot === cell.slot));
+  const meeting = flattenTemplate(lecture)[0];
+  const changes = emptyDays();
+  changes[destination.day][destination.slot - 1].everyWeek = lecture[meeting.day][meeting.slot - 1].everyWeek;
+  await editTemplate('LECTURE', lecture._id, changes);
+  assert.equal(JSON.stringify([...f.tutorials.values()]), storedBefore);
+  const detail = await getTemplate('TUTORIAL', tutorial._id);
+  const listed = (await listTemplates('TUTORIAL', f.cohort)).templates[0];
+  for (const combined of [detail.combinedSchedule, listed.combinedSchedule]) {
+    assert.equal(combined[destination.day][destination.slot - 1].everyWeek.componentType, 'LECTURE');
+    assert.equal(combined[meeting.day][meeting.slot - 1].everyWeek, null);
+    assert.deepEqual(flattenTemplate({ ...tutorial, ...combined }).map((entry) => entry.componentType).sort(), ['LAB', 'LECTURE', 'TUTORIAL']);
+  }
+});
+
+test('cohort deletion removes both template collections, preserves other cohorts and permits regeneration', async (t) => {
+  const f = fixture(t);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  const other = { ...f.cohort, major: id(), semesterNumber: 3 };
+  f.majors.push({ _id: other.major });
+  f.users.push({ ...f.users[0], major: other.major, currentSemester: other.semesterNumber });
+  f.offerings.push({ ...f.offerings[0], _id: id(), course: { ...f.course, _id: id(), code: 'DMET301', majors: [other.major],
+    recommendedSemesters: [{ major: other.major, semester: other.semesterNumber }] } });
+  await generateTemplates('LECTURE', other);
+  await generateTemplates('TUTORIAL', other);
+  f.state.assignments.push({ ...other, student: id() });
+  const historicalTerm = id();
+  for (const store of [f.lectures, f.tutorials]) {
+    const copy = { ...structuredClone(store.values().next().value), _id: id(), academicTerm: historicalTerm };
+    store.set(copy._id, copy);
+  }
+  const remaining = [f.lectures, f.tutorials].map((store) => JSON.stringify([...store.values()].filter((entry) => !matches(entry, f.cohort))));
+  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 2, deletedTutorialTemplates: 4 });
+  for (const [index, store] of [f.lectures, f.tutorials].entries()) assert.equal(JSON.stringify([...store.values()]), remaining[index]);
+  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 0, deletedTutorialTemplates: 0 });
+  assert.equal((await generateTemplates('LECTURE', f.cohort)).groupCount, 2);
+  assert.equal((await generateTemplates('TUTORIAL', f.cohort)).subgroupCount, 4);
+  assert.equal(f.state.assignments.length, 1);
+});
+
+test('cohort deletion protects assigned students and rolls back both collections when deletion fails', async (t) => {
+  const f = fixture(t);
+  await generateTemplates('LECTURE', f.cohort);
+  await generateTemplates('TUTORIAL', f.cohort);
+  const before = JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]);
+  f.state.assignments.push({ ...f.cohort, student: id() });
+  await assert.rejects(deleteCohortTemplates(f.cohort), (error) => error.code === 'STUDENT_SCHEDULE_REFERENCED');
+  assert.equal(JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]), before);
+  f.state.assignments.length = 0;
+  f.state.failOnDelete = Lecture.modelName;
+  await assert.rejects(deleteCohortTemplates(f.cohort), /Simulated delete failure/);
+  assert.equal(JSON.stringify([...f.lectures.values(), ...f.tutorials.values()]), before);
+});
+
+test('80 normal students generate four lecture groups and eight combined subgroup schedules', async (t) => {
+  const f = fixture(t, 80);
   f.offerings[0].instructors.push({ name: 'Second Tutorial Assistant', instructorType: 'TA Tutorial' });
   const lectures = await generateTemplates('LECTURE', f.cohort);
-  assert.deepEqual(lectures.templates.map((entry) => entry.plannedStudentCount), [200, 200, 200, 200]);
+  assert.deepEqual(lectures.templates.map((entry) => entry.plannedStudentCount), [20, 20, 20, 20]);
   const tutorials = await generateTemplates('TUTORIAL', f.cohort);
-  assert.equal(tutorials.subgroupCount, 40);
-  assert.equal(tutorials.templates.length, 80);
+  assert.equal(tutorials.subgroupCount, 8);
+  assert.equal(tutorials.templates.length, 8);
   for (const groupNumber of [1, 2, 3, 4]) {
-    const selected = tutorials.templates.filter((entry) => entry.groupNumber === groupNumber && entry.componentType === 'TUTORIAL');
-    assert.equal(selected.length, 10);
-    assert.ok(selected.every((entry) => entry.plannedStudentCount === 20));
+    const selected = tutorials.templates.filter((entry) => entry.groupNumber === groupNumber);
+    assert.equal(selected.length, 2);
+    assert.ok(selected.every((entry) => entry.plannedStudentCount === 10));
   }
   validateTimetables([...f.lectures.values(), ...f.tutorials.values()], f.offerings, f.rooms);
 });
@@ -231,9 +338,9 @@ test('tutorial and parent lecture edits reject subgroup collisions', async (t) =
   const lectures = await generateTemplates('LECTURE', f.cohort);
   const tutorials = await generateTemplates('TUTORIAL', f.cohort);
   const lecture = lectures.templates[0];
-  const tutorial = tutorials.templates.find((entry) => entry.componentType === 'TUTORIAL');
+  const tutorial = tutorials.templates[0];
   const lectureMeeting = flattenTemplate(lecture)[0];
-  const tutorialMeeting = flattenTemplate(tutorial)[0];
+  const tutorialMeeting = flattenTemplate(tutorial).find((entry) => entry.componentType === 'TUTORIAL');
   const days = emptyDays();
   days[lectureMeeting.day][lectureMeeting.slot - 1].everyWeek = tutorial[tutorialMeeting.day][tutorialMeeting.slot - 1].everyWeek;
   await assert.rejects(editTemplate('TUTORIAL', tutorial._id, days), /student group/);
@@ -338,6 +445,7 @@ test('course archive and normalized CSV import reject scheduled curriculum chang
 });
 
 test('both template APIs require active authenticated coordinators and reject malformed edits', async (t) => {
+  const f = fixture(t, 1);
   const previous = process.env.JWT_SECRET;
   process.env.JWT_SECRET = 'unit-test-secret';
   t.after(() => { if (previous === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previous; });
@@ -345,24 +453,33 @@ test('both template APIs require active authenticated coordinators and reject ma
   t.mock.method(User, 'findById', () => query(user));
   const userId = id();
   const token = jwt.sign({ sub: userId, ver: 0 }, process.env.JWT_SECRET);
-  async function request(router, method, url, role, body = {}, authenticated = true) {
+  async function request(router, method, url, role, body = {}, authenticated = true, queryValues = {}) {
     user = { _id: userId, isActive: true, role, tokenVersion: 0 };
     return new Promise((resolve, reject) => {
       const res = response();
       res.json = function (result) { this.body = result; resolve(this); return this; };
-      const req = { method, url, body, query: {}, get: () => authenticated ? `Bearer ${token}` : '' };
+      const req = { method, url, body, query: queryValues, get: () => authenticated ? `Bearer ${token}` : '' };
       router.handle(req, res, (error) => error ? reject(error) : resolve({ statusCode: 404 }));
     });
   }
   for (const kind of ['LECTURE', 'TUTORIAL']) {
     const router = generatedTemplateRoutes(kind);
-    for (const [method, url] of [['POST', '/generate'], ['GET', '/'], ['GET', '/bad'], ['PATCH', '/bad']]) {
+    const endpoints = [['POST', '/generate'], ['GET', '/'], ['GET', '/bad'], ['PATCH', '/bad']];
+    if (kind === 'LECTURE') endpoints.push(['DELETE', '/cohort']);
+    for (const [method, url] of endpoints) {
       assert.equal((await request(router, method, url, 'coordinator', {}, false)).statusCode, 401);
       for (const role of ROLES.filter((role) => role !== 'coordinator')) assert.equal((await request(router, method, url, role)).statusCode, 403);
       assert.equal((await request(router, method, url, 'coordinator')).statusCode, 400);
     }
     for (const body of [{ groupNumber: 2 }, { friday: [] }, { monday: [] }, { monday: [null, null, null, null, null] }, { offeringIds: [] }]) {
       assert.equal((await request(router, 'PATCH', `/${id()}`, 'coordinator', body)).statusCode, 400);
+    }
+    if (kind === 'LECTURE') {
+      const query = { academicTermId: f.cohort.academicTerm, majorId: f.cohort.major, semesterNumber: 1 };
+      const deleted = await request(router, 'DELETE', '/cohort', 'coordinator', {}, true, query);
+      assert.equal(deleted.statusCode, 200);
+      assert.deepEqual(deleted.body, { deletedLectureTemplates: 0, deletedTutorialTemplates: 0 });
+      assert.equal((await request(router, 'DELETE', '/cohort', 'coordinator', {}, true, { ...query, semesterNumber: 0 })).statusCode, 400);
     }
   }
 });

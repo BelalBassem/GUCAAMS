@@ -52,5 +52,11 @@ export function templateControllers(kind) {
       try { return res.json(await service.editTemplate(kind, req.params.id, value)); }
       catch (error) { return handleTemplateError(error, res, next); }
     },
+    async removeCohort(req, res, next) {
+      const { error, value } = cohortSchema.validate(req.query);
+      if (error) return res.status(400).json({ error: error.details[0].message });
+      try { return res.json(await service.deleteCohortTemplates(toCohort(value))); }
+      catch (error) { return handleTemplateError(error, res, next); }
+    },
   };
 }

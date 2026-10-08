@@ -45,7 +45,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/terms', authenticate, termRoutes);
 app.use('/api/courses', authenticate, requireAdmin, courseRoutes);
 app.use('/api/faculties', authenticate, requireAdmin, facultyRoutes);
-app.use('/api/majors', authenticate, requireAdmin, majorRoutes);
+app.use('/api/majors', majorRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/academic-history', academicRecordRoutes);
 app.use('/api/wallet', walletRoutes);

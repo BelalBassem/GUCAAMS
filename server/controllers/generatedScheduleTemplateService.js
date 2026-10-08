@@ -4,6 +4,7 @@ import CourseOffering from '../models/courseOfferingModel.js';
 import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
 import User, { STUDENT_ROLES } from '../models/userModel.js';
+import StudentSchedule from '../models/studentScheduleModel.js';
 import Room from '../models/roomModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { TEACHING_SLOTS } from '../config/teachingTimetable.js';
@@ -26,7 +27,14 @@ async function availableCohort(cohort, session) {
   const term = await AcademicTerm.findById(cohort.academicTerm).session(session);
   if (!term) throw scheduleError('Academic term not found', 'NOT_FOUND', 404);
   if (term.isArchived) throw scheduleError('A non-archived academic term is required');
+  if (!term.isActive) throw scheduleError('Schedule changes require the active academic term', 'ACTIVE_TERM_REQUIRED');
   if (!await Major.exists({ _id: cohort.major }).session(session)) throw scheduleError('Major not found', 'NOT_FOUND', 404);
+}
+
+function withCombinedSchedule(template, lectures) {
+  const parent = lectures.find((lecture) => sameCohort(lecture, template) && lecture.groupNumber === template.groupNumber);
+  if (!parent) throw scheduleError('The parent lecture schedule is missing', 'LECTURES_REQUIRED');
+  return { ...template, combinedSchedule: combineDays([parent, template]) };
 }
 
 export async function generateTemplates(kind, cohort) {
@@ -61,8 +69,8 @@ export async function generateTemplates(kind, cohort) {
         const sizes = balancedSizes(parent.plannedStudentCount, CAPACITIES.TUTORIAL);
         subgroupCount += sizes.length;
         sizes.forEach((plannedStudentCount, index) => {
-          for (const componentType of components) documents.push({ ...cohort, groupNumber: parent.groupNumber,
-            tutorialNumber: index + 1, componentType, plannedStudentCount, ...emptyDays() });
+          documents.push({ ...cohort, groupNumber: parent.groupNumber,
+            tutorialNumber: index + 1, plannedStudentCount, ...emptyDays() });
         });
       }
     }
@@ -73,7 +81,8 @@ export async function generateTemplates(kind, cohort) {
     for (const document of models) await document.validate();
     // All scheduling/validation precedes writes, and the term lock prevents races.
     for (const document of models) await document.save({ session });
-    return { templates: models.map(plain), studentCount, groupCount, subgroupCount,
+    const templates = models.map(plain).map((template) => kind === 'LECTURE' ? template : withCombinedSchedule(template, state.lectures));
+    return { templates, studentCount, groupCount, subgroupCount,
       capacities: CAPACITIES, slots: TEACHING_SLOTS };
   }, { lockCurriculum: true });
 }
@@ -92,13 +101,19 @@ export async function editTemplate(kind, id, changes) {
     const templates = [...state.lectures, ...state.tutorials].filter((template) => idOf(template) !== idOf(document));
     validateTimetables([...templates, plain(document)], state.offerings, state.rooms);
     await document.save({ session });
-    return { template: plain(document) };
+    const template = plain(document);
+    return kind === 'LECTURE' ? { template } : { template, combinedSchedule: withCombinedSchedule(template, state.lectures).combinedSchedule };
   }, { lockCurriculum: true });
 }
 
 export async function listTemplates(kind, filter) {
   const Model = kind === 'LECTURE' ? Lecture : Tutorial;
-  return { templates: await Model.find(filter).sort({ groupNumber: 1, tutorialNumber: 1, componentType: 1 }),
+  let templates = (await Model.find(filter).sort({ groupNumber: 1, tutorialNumber: 1 })).map(plain);
+  if (kind !== 'LECTURE' && templates.length) {
+    const lectures = (await Lecture.find(filter)).map(plain);
+    templates = templates.map((template) => withCombinedSchedule(template, lectures));
+  }
+  return { templates,
     capacities: CAPACITIES, slots: TEACHING_SLOTS };
 }
 
@@ -109,11 +124,21 @@ export async function getTemplate(kind, id) {
   const template = plain(document);
   const filter = { academicTerm: document.academicTerm, major: document.major,
     semesterNumber: document.semesterNumber, groupNumber: document.groupNumber };
-  const components = kind === 'LECTURE' ? [template] : [
-    ...(await Lecture.find(filter)).map(plain),
-    ...(await Tutorial.find({ ...filter, tutorialNumber: document.tutorialNumber })).map(plain),
-  ];
-  return { template, combinedSchedule: combineDays(components), capacities: CAPACITIES, slots: TEACHING_SLOTS };
+  const combinedSchedule = kind === 'LECTURE' ? combineDays([template])
+    : withCombinedSchedule(template, (await Lecture.find(filter)).map(plain)).combinedSchedule;
+  return { template, combinedSchedule, capacities: CAPACITIES, slots: TEACHING_SLOTS };
+}
+
+export async function deleteCohortTemplates(cohort) {
+  return withOfferingTermTransaction(cohort.academicTerm, async (session) => {
+    await availableCohort(cohort, session);
+    if (await StudentSchedule.exists(cohort).session(session)) {
+      throw scheduleError('Student schedules reference this cohort; its templates cannot be deleted', 'STUDENT_SCHEDULE_REFERENCED');
+    }
+    const tutorials = await Tutorial.deleteMany(cohort, { session });
+    const lectures = await Lecture.deleteMany(cohort, { session });
+    return { deletedLectureTemplates: lectures.deletedCount, deletedTutorialTemplates: tutorials.deletedCount };
+  }, { lockCurriculum: true });
 }
 
 export { DAY_FIELDS };

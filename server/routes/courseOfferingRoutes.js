@@ -7,7 +7,7 @@ import {
 } from '../controllers/courseOfferingController.js';
 
 const router = Router();
-router.get('/', requireAuth, requireRole('administrator'), listCourseOfferings);
+router.get('/', requireAuth, requireRole('administrator', 'coordinator'), listCourseOfferings);
 router.get('/:id', requireAuth, requireRole('administrator'), getCourseOffering);
 router.post('/', requireAuth, requireRole('administrator'), createCourseOffering);
 router.patch('/:id/publication', requireAuth, requireRole('administrator'), setOfferingPublication);

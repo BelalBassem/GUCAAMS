@@ -7,6 +7,7 @@ export function generatedTemplateRoutes(kind) {
   const handlers = templateControllers(kind);
   router.use(requireAuth, requireRole('coordinator'));
   router.post('/generate', handlers.generate);
+  if (kind === 'LECTURE') router.delete('/cohort', handlers.removeCohort);
   router.get('/', handlers.list);
   router.get('/:id', handlers.detail);
   router.patch('/:id', handlers.edit);
