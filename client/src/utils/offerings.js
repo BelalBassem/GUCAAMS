@@ -1,36 +1,26 @@
 import { SESSION_TYPES, SESSION_TYPE_LABELS } from './timetable.js'
 
-// Figures derived from an offering's slots, shared by the offerings pages.
+// Figures derived from an offering's course and instructor roster, shared by
+// the offerings pages and the schedule templates.
 
-const TYPE_LETTERS = [
-  [SESSION_TYPES.LECTURE, 'L'],
-  [SESSION_TYPES.TUTORIAL, 'T'],
-  [SESSION_TYPES.LAB, 'P'],
-]
+const TYPE_ORDER = [SESSION_TYPES.LECTURE, SESSION_TYPES.TUTORIAL, SESSION_TYPES.LAB]
 
-// "L 1 · T 6 · P 6": how many lecture, tutorial and lab groups an offering has.
-export function groupCounts(offering) {
-  return TYPE_LETTERS.map(([type, letter]) => [letter, offering.slots.filter((slot) => slot.type === type).length])
-    .filter(([, count]) => count > 0)
-    .map(([letter, count]) => `${letter} ${count}`)
-    .join(' · ')
+// What an instructor does on an offering. Agreed with Belal, from his handoff
+// of 8 Oct 2026 (server/models/courseOfferingModel.js). The values are the
+// server's own and are also what is shown.
+export const INSTRUCTOR_TYPES = {
+  LECTURER: 'Lecturer',
+  TA_TUTORIAL: 'TA Tutorial',
+  TA_LAB: 'TA Lab',
 }
 
-// Seats of an offering: every student takes one lecture, so the lecture groups
-// give the capacity and the number assigned. A course with no lecture hours is
-// counted by its tutorial groups, or else its lab groups.
-// { capacity, assigned, remaining }
-export function seatTotals(offering) {
-  const type = TYPE_LETTERS.map(([key]) => key).find((key) => offering.slots.some((slot) => slot.type === key))
-  const groups = offering.slots.filter((slot) => slot.type === type)
-  const capacity = groups.reduce((total, slot) => total + slot.capacity, 0)
-  const assigned = groups.reduce((total, slot) => total + slot.assigned, 0)
-  return { capacity, assigned, remaining: capacity - assigned }
-}
+export const INSTRUCTOR_TYPE_OPTIONS = Object.values(INSTRUCTOR_TYPES).map((type) => ({ value: type, label: type }))
 
-// "CSEN, DMET": the majors an offering is open to.
-export function eligibleMajors(offering) {
-  return [...new Set(offering.eligibleGroups.map((group) => group.major))]
+// The category that teaches each part of a course.
+export const INSTRUCTOR_TYPE_FOR = {
+  [SESSION_TYPES.LECTURE]: INSTRUCTOR_TYPES.LECTURER,
+  [SESSION_TYPES.TUTORIAL]: INSTRUCTOR_TYPES.TA_TUTORIAL,
+  [SESSION_TYPES.LAB]: INSTRUCTOR_TYPES.TA_LAB,
 }
 
 const HOURS_FIELD = {
@@ -46,7 +36,7 @@ export function weeklyHours(course, type) {
 
 // The session types a course is taught in: those it has weekly hours for.
 export function taughtTypes(course) {
-  return TYPE_LETTERS.map(([type]) => type).filter((type) => weeklyHours(course, type) > 0)
+  return TYPE_ORDER.filter((type) => weeklyHours(course, type) > 0)
 }
 
 // "Lecture 2 h · Tutorial 2 h · Lab 2 h"
@@ -54,4 +44,18 @@ export function hoursSummary(course) {
   return taughtTypes(course)
     .map((type) => `${SESSION_TYPE_LABELS[type]} ${weeklyHours(course, type)} h`)
     .join(' · ')
+}
+
+// The roster entries of one category, in the order they were added.
+export function instructorsOfType(instructors, type) {
+  return instructors.filter((instructor) => instructor.type === type)
+}
+
+// The categories a course needs and its roster doesn't have yet: schedule
+// generation refuses a course whose lecture, tutorial or lab has nobody to
+// teach it. ['TA Lab']
+export function rosterGaps(course, instructors) {
+  return taughtTypes(course)
+    .map((type) => INSTRUCTOR_TYPE_FOR[type])
+    .filter((type) => !instructorsOfType(instructors, type).length)
 }

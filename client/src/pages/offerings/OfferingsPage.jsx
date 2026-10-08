@@ -6,43 +6,36 @@ import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
+import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
-import Meter from '../../components/ui/Meter.jsx'
 import Select from '../../components/ui/Select.jsx'
 import { useToast } from '../../hooks/useToast.js'
 import { getOfferings, getTerms, setOfferingPublication } from '../../services/offeringService.js'
-import { plural } from '../../utils/formatters.js'
-import { eligibleMajors, groupCounts, seatTotals } from '../../utils/offerings.js'
+import { INSTRUCTOR_TYPE_OPTIONS, hoursSummary, rosterGaps } from '../../utils/offerings.js'
 import { PUBLICATION_STATUS, statusOptions } from '../../utils/statuses.js'
 
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Course Offerings' }]
 const PAGE_SIZE = 10
 const { PUBLISHED, UNPUBLISHED } = PUBLICATION_STATUS
 
-// The Major filter is added on the page, from the majors of the term's offerings.
 const FILTERS = [
   { key: 'status', label: 'Publication', options: statusOptions(PUBLICATION_STATUS) },
   {
-    key: 'seats',
-    label: 'Seats',
+    key: 'roster',
+    label: 'Roster',
     options: [
-      { value: 'free', label: 'Has free seats' },
-      { value: 'full', label: 'Full' },
+      { value: 'complete', label: 'Complete' },
+      { value: 'incomplete', label: 'Missing a category' },
     ],
   },
 ]
 
 const SORTERS = {
   course: (a, b) => a.course.code.localeCompare(b.course.code),
-  seats: (a, b) => a.seats.assigned / (a.seats.capacity || 1) - b.seats.assigned / (b.seats.capacity || 1),
 }
 
-// What the line under the course name says about the offering.
-function readiness(offering) {
-  if (offering.status === PUBLISHED) return offering.seats.capacity ? `${plural(offering.seats.remaining, 'seat')} free` : 'No groups yet'
-  return offering.publishBlockedReason ? `Not ready: ${offering.publishBlockedReason}` : 'Ready to publish'
-}
+const joinNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0])
 
 // Course offerings of one term, with publish and unpublish (reqs 22, 27).
 export default function OfferingsPage() {
@@ -86,22 +79,20 @@ export default function OfferingsPage() {
     )
 
   const search = params.get('q') ?? ''
-  const values = { major: params.get('major') ?? '', status: params.get('status') ?? '', seats: params.get('seats') ?? '' }
-  const all = (offerings.data?.offerings ?? []).map((offering) => ({ ...offering, seats: seatTotals(offering) }))
+  const values = { status: params.get('status') ?? '', roster: params.get('roster') ?? '' }
+  // gaps: the categories the course needs and the roster doesn't have yet.
+  const all = (offerings.data?.offerings ?? []).map((offering) => ({ ...offering, gaps: rosterGaps(offering.course, offering.instructors) }))
   const needle = search.trim().toLowerCase()
   const matching = all
     .filter((offering) => !needle || `${offering.course.code} ${offering.course.name}`.toLowerCase().includes(needle))
-    .filter((offering) => !values.major || offering.eligibleGroups.some((group) => group.majorId === values.major))
     .filter((offering) => !values.status || offering.status === values.status)
-    .filter((offering) => !values.seats || (values.seats === 'free') === offering.seats.remaining > 0)
+    .filter((offering) => !values.roster || (values.roster === 'complete') === !offering.gaps.length)
     .sort((a, b) => SORTERS[sort.key](a, b) * (sort.direction === 'asc' ? 1 : -1))
   const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
   const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  const majors = new Map(all.flatMap((offering) => offering.eligibleGroups.map((group) => [group.majorId, group.major])))
-  const filters = [{ key: 'major', label: 'Major', options: [...majors].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)) }, ...FILTERS]
   const published = all.filter((offering) => offering.status === PUBLISHED).length
-  const filtered = Boolean(needle || values.major || values.status || values.seats)
+  const filtered = Boolean(needle || values.status || values.roster)
   const newOfferingPath = term ? `/offerings/new?term=${term.id}` : '/offerings/new'
 
   const clearFilters = () => setParams(term ? { term: term.id } : {}, { replace: true })
@@ -116,35 +107,31 @@ export default function OfferingsPage() {
           <span className="font-medium text-ink-strong">
             <span className="font-mono">{offering.course.code}</span> {offering.course.name}
           </span>
-          <span className="text-caption text-ink-muted">{readiness(offering)}</span>
+          <span className="text-caption text-ink-muted">{hoursSummary(offering.course) || 'No weekly hours'}</span>
         </span>
       ),
     },
-    { key: 'major', header: 'Major', render: (offering) => eligibleMajors(offering).join(', ') },
     {
-      key: 'instructor',
-      header: 'Instructor',
+      key: 'instructors',
+      header: 'Instructors',
       render: (offering) => (
-        <>
-          {offering.instructors[0] ?? <span className="text-ink-muted">Not set</span>}
-          {offering.instructors.length > 1 ? <span className="text-ink-muted"> +{offering.instructors.length - 1}</span> : null}
-        </>
-      ),
-    },
-    { key: 'groups', header: 'Groups', mono: true, render: (offering) => groupCounts(offering) || <span className="font-sans text-ink-muted">None yet</span> },
-    {
-      key: 'seats',
-      header: 'Seats assigned',
-      sortable: true,
-      width: '220px',
-      render: (offering) => (
-        <span className="flex items-center gap-2">
-          <Meter className="flex-1" value={offering.seats.assigned} max={offering.seats.capacity} label={`Seats assigned in ${offering.course.code}`} />
-          <span className="w-17 text-right font-mono text-caption">
-            {offering.seats.assigned} / {offering.seats.capacity}
-          </span>
+        <span className="flex flex-wrap gap-1.5 py-2">
+          {INSTRUCTOR_TYPE_OPTIONS.map(({ value: type }) => {
+            const names = offering.instructors.filter((instructor) => instructor.type === type).map((instructor) => instructor.name)
+            return names.length ? (
+              <Badge key={type} tone="outline" dot={false}>
+                {type}: {names[0]}
+                {names.length > 1 ? ` +${names.length - 1}` : ''}
+              </Badge>
+            ) : null
+          })}
         </span>
       ),
+    },
+    {
+      key: 'roster',
+      header: 'Roster',
+      render: (offering) => (offering.gaps.length ? <Badge tone="warning">Needs {joinNames(offering.gaps)}</Badge> : <Badge tone="success">Complete</Badge>),
     },
     { key: 'status', header: 'Publication', render: (offering) => <StatusBadge status={offering.status} /> },
     {
@@ -170,7 +157,7 @@ export default function OfferingsPage() {
                 Unpublish
               </Button>
             ) : (
-              <Button size="sm" variant="dark" loading={busy} disabledReason={offering.publishBlockedReason ?? undefined} onClick={() => publication.mutate({ offering, status: PUBLISHED })}>
+              <Button size="sm" variant="dark" loading={busy} onClick={() => publication.mutate({ offering, status: PUBLISHED })}>
                 Publish
               </Button>
             )}
@@ -190,7 +177,7 @@ export default function OfferingsPage() {
       <PageHeader
         breadcrumbs={BREADCRUMBS}
         title="Course Offerings"
-        meta={[all.length ? `${published} of ${all.length} published` : null, 'Only published offerings appear in schedule templates and student schedules']}
+        meta={[all.length ? `${published} of ${all.length} published` : null, 'Schedules are generated from published offerings only']}
         actions={
           <>
             <label className="flex items-center gap-2 text-small font-medium text-ink-strong">
@@ -212,7 +199,7 @@ export default function OfferingsPage() {
 
       <FilterBar
         search={{ value: search, onChange: (text) => setParam('q', text), placeholder: 'Search by code or name' }}
-        filters={filters}
+        filters={FILTERS}
         values={values}
         onChange={setParam}
         onClear={clearFilters}
@@ -249,7 +236,7 @@ export default function OfferingsPage() {
             : {
                 icon: 'layers',
                 title: term ? `No offerings for ${term.name} yet` : 'No academic terms yet',
-                description: term ? 'Add the first course offering of this term, then its lecture, tutorial and lab groups.' : 'Create an academic term first; offerings belong to a term.',
+                description: term ? 'Add the first course offering of this term, with the instructors who teach it.' : 'Create an academic term first; offerings belong to a term.',
                 action: term ? (
                   <Button size="sm" icon="plus" to={newOfferingPath}>
                     Add offering
@@ -263,8 +250,8 @@ export default function OfferingsPage() {
         }
       />
 
-      <Alert tone="locked" icon="info" title="Unpublishing hides an offering from new templates and draft schedules.">
-        It is refused when students' active or processed schedules already use the offering.
+      <Alert tone="locked" icon="info" title="Publish every offering of a term before its schedules are generated.">
+        Once a coordinator has generated lecture schedules for a major and semester, no further offering can be published for it, and an offering those schedules use can't be unpublished or changed.
       </Alert>
 
       <ConfirmDialog
@@ -272,7 +259,7 @@ export default function OfferingsPage() {
         tone="danger"
         icon="eye"
         title={unpublishing ? `Unpublish ${unpublishing.course.code} ${unpublishing.course.name}?` : ''}
-        description={`It will no longer be available to schedule templates and draft schedules for ${term?.name}. Its groups and slots are kept, and you can publish it again.`}
+        description={`It will be left out when schedules are generated for ${term?.name}. Its instructors are kept, and you can publish it again.`}
         confirmLabel="Unpublish offering"
         loading={publication.isPending}
         error={publication.error?.message}
