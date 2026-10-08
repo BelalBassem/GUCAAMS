@@ -44,10 +44,12 @@ export default function OfferingDetailPage() {
   const change = useMutation({
     mutationFn: ({ run }) => run(),
     onSuccess: (data, { message, leave }) => {
-      queryClient.invalidateQueries({ queryKey: ['offerings'] })
       if (leave) {
+        // The offering is gone: refresh the lists, but don't ask for it again.
+        queryClient.invalidateQueries({ queryKey: ['offerings'], predicate: (query) => query.queryKey[1] !== 'detail' })
         navigate(listPath)
       } else {
+        queryClient.invalidateQueries({ queryKey: ['offerings'] })
         if (data) queryClient.setQueryData(queryKey, data)
         setDialog(null)
       }

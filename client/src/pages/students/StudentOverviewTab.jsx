@@ -105,7 +105,7 @@ export default function StudentOverviewTab({ student }) {
             <Card.Header title="Scheduling workflow" />
             <Card.Body className="flex flex-col gap-4">
               <dl className="grid gap-5 sm:grid-cols-2">
-                <Detail label="Workflow status">{student.workflowStatus ? <StatusBadge status={student.workflowStatus} /> : 'Not available'}</Detail>
+                <Detail label="Workflow status">{student.workflowStatus ? <StatusBadge status={student.workflowStatus} /> : advising ? 'Not available' : 'No schedule yet'}</Detail>
                 <Detail label="Blocking step">{student.blockingStep || 'None'}</Detail>
                 <Detail label="Last update">{formatDateTime(student.updatedAt, 'Not available')}</Detail>
               </dl>

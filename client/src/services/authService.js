@@ -2,6 +2,9 @@ import { ROLES, STUDENT_TYPES } from '../utils/roles.js'
 import { STATUS_META } from '../utils/statuses.js'
 import apiClient from './apiClient.js'
 
+// Why the app signed the user out by itself ('deactivated'), for the sign-in page.
+export { clearSignedOutNotice, readSignedOutNotice } from './apiClient.js'
+
 // Contract status for every function in this file: agreed with Karam (read
 // from server/controllers/authController.js and userController.js).
 

@@ -7,7 +7,9 @@ import router from './routes/router.jsx'
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      // One more try when the server couldn't be reached or failed; a refusal (4xx)
+      // or an endpoint that isn't implemented (501) answers the same the second time.
+      retry: (failures, error) => failures < 1 && (!error?.status || (error.status >= 500 && error.status !== 501)),
       staleTime: 30 * 1000,
       refetchOnWindowFocus: false,
     },

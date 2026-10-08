@@ -2,6 +2,7 @@ import { createBrowserRouter } from 'react-router-dom'
 import AppShell from '../layouts/AppShell.jsx'
 import AuthLayout from '../layouts/AuthLayout.jsx'
 import LandingRedirect from './LandingRedirect.jsx'
+import NotFound from './NotFound.jsx'
 import { lazyPage } from './lazyPage.jsx'
 import ProtectedRoute from './ProtectedRoute.jsx'
 import PublicOnlyRoute from './PublicOnlyRoute.jsx'
@@ -41,12 +42,16 @@ const router = createBrowserRouter([
         <AppShell />
       </ProtectedRoute>
     ),
-    children: enabledRoutes().map((route) => ({
-      path: route.path,
-      element: <ProtectedRoute roles={route.roles}>{pageElement(route, 'app')}</ProtectedRoute>,
-    })),
+    children: [
+      ...enabledRoutes().map((route) => ({
+        path: route.path,
+        element: <ProtectedRoute roles={route.roles}>{pageElement(route, 'app')}</ProtectedRoute>,
+      })),
+      // An address that is no page: said so inside the app, with a way back. A signed-out user goes to /login.
+      { path: '*', element: <NotFound /> },
+    ],
   },
-  { path: '*', element: <LandingRedirect /> },
+  { path: '/', element: <LandingRedirect /> },
 ])
 
 export default router

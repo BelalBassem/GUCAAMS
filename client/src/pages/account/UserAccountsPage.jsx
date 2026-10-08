@@ -117,7 +117,7 @@ export default function UserAccountsPage() {
       header: 'Student ID',
       mono: true,
       width: '130px',
-      render: (u) => (isStudent(u.role) ? u.studentId : <span className="font-sans text-ink-muted">Staff</span>),
+      render: (u) => (isStudent(u.role) ? u.studentId : <span className="font-sans text-ink-muted">Not applicable</span>),
     },
     { key: 'status', header: 'Account status', width: '150px', render: (u) => <StatusBadge status={u.accountStatus} /> },
     {

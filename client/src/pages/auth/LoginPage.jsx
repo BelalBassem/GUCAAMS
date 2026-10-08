@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Input from '../../components/ui/Input.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
+import { clearSignedOutNotice, readSignedOutNotice } from '../../services/authService.js'
 import { isGucEmail, landingPathFor } from '../../utils/roles.js'
 
 // Checks the form before anything is sent. Returns { fieldName: 'message' };
@@ -17,6 +18,8 @@ function validate(form) {
   return errors
 }
 
+const DEACTIVATED = { title: 'Your account was deactivated.', message: 'You were signed out. You cannot sign in until an administrator reactivates it.' }
+
 // Sign-in page (req 1): GUC email and password, no sign-up. An inactive
 // account is refused by the server (403) and gets its own message.
 export default function LoginPage() {
@@ -28,7 +31,11 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   // The server's refusal, shown above the form: { title, message } or null.
-  const [serverError, setServerError] = useState(null)
+  // It starts with the reason when the app signed the user out itself.
+  const [serverError, setServerError] = useState(() => (readSignedOutNotice() === 'deactivated' ? DEACTIVATED : null))
+
+  // The reason is shown once: a later visit to this page starts clean.
+  useEffect(() => clearSignedOutNotice(), [])
 
   const errors = validate(form)
   const shown = (name) => (touched[name] ? errors[name] : undefined)
