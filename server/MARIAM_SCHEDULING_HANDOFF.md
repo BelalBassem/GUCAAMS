@@ -4,61 +4,66 @@ Owner: Mazen (#22, #23, #25–30). Consumers: Mariam (#31–34, #49) and Azar (o
 
 ## Generated schedule templates — 8 October 2026
 
-This contract supersedes the deferred legacy scheduling design below. The offering remains a course/term/staff/publication record. Schedule meetings now live in three explicitly named collections:
+This contract supersedes the deferred legacy scheduling design below. Generation is a two-step flow: generate and edit the lecture groups first, then generate one final subgroup schedule per group/tutorial number.
 
 | Collection | Fields and identity |
 | --- | --- |
-| `LectureScheduleTemplates` | `academicTerm`, `major`, `semesterNumber`, `groupNumber`, `plannedStudentCount`, six day arrays. Unique term/major/semester/group. |
-| `TutorialScheduleTemplates` | The same fields, plus `tutorialNumber` and `componentType` (`TUTORIAL` or `LAB`). Unique term/major/semester/group/tutorial/component. |
-| `StudentSchedule` | `academicTerm`, `student`, `major`, `semesterNumber`, `groupNumber`, `tutorialNumber`. Unique student/term. Schema only: assignment and its APIs are deferred. |
+| `LectureScheduleTemplates` | `academicTerm`, `major`, `semesterNumber`, `groupNumber`, `plannedStudentCount`, six day arrays. Unique term/major/semester/group. Stores lecture meetings only. |
+| `TutorialScheduleTemplates` | Same cohort/count/day fields plus `tutorialNumber`. Unique term/major/semester/group/tutorial. Stores tutorial and lab meetings in one document; no template-level `componentType`. |
+| `StudentSchedule` | `academicTerm`, `student`, `major`, `semesterNumber`, `groupNumber`, `tutorialNumber`. Unique student/term. Schema only; assignment and its APIs are deferred. |
 
-Templates also have MongoDB `_id`, timestamps/version, and internally maintained `offeringIds` for reference protection. The latter retains every eligible offering at generation, including offerings with zero hours for the template's component. These support fields cannot be supplied in API payloads. `plannedStudentCount` is an immutable count snapshot, not a list of assigned students.
+Templates also have `_id`, timestamps/version, and internally maintained `offeringIds` for reference protection. These support fields cannot be supplied in API payloads. `plannedStudentCount` is an immutable snapshot, not an assigned student roster.
 
-All new template endpoints require an active, authenticated **coordinator**:
+All template endpoints require an active, authenticated **coordinator**. Generation, edits and deletion additionally require the requested term to have `isActive: true` and `isArchived: false`. An inactive term returns 409 with `code: "ACTIVE_TERM_REQUIRED"` for writes; list/detail reads remain available as history.
 
 | Endpoint | Request and result |
 | --- | --- |
-| `POST /api/lecture-schedule-templates/generate` | `{ academicTermId, majorId, semesterNumber }`; generates all lecture groups for the cohort. |
-| `POST /api/tutorial-schedule-templates/generate` | Same body; requires existing lecture groups and creates tutorial/lab records for all their subgroups. |
-| `GET /api/lecture-schedule-templates` | Query `academicTermId`, `majorId`, `semesterNumber`; returns `{ templates, capacities, slots }`. |
-| `GET /api/tutorial-schedule-templates` | Same query/result; contains both component types. |
+| `POST /api/lecture-schedule-templates/generate` | `{ academicTermId, majorId, semesterNumber }`; generates lecture groups only. |
+| `POST /api/tutorial-schedule-templates/generate` | Same body; requires lecture groups. Generates one combined tutorial/lab document per subgroup. Each returned item also includes `combinedSchedule`. |
+| `GET /api/lecture-schedule-templates` | Query all three cohort fields; returns `{ templates, capacities, slots }`. |
+| `GET /api/tutorial-schedule-templates` | Same query/result. Exactly one item per group/tutorial number; each includes its complete `combinedSchedule`. |
 | `GET /api/lecture-schedule-templates/:id` | Returns `{ template, combinedSchedule, capacities, slots }`. |
-| `GET /api/tutorial-schedule-templates/:id` | Same response; `combinedSchedule` merges parent lectures and this tutorial number's tutorial/lab records. |
+| `GET /api/tutorial-schedule-templates/:id` | Same response; `combinedSchedule` merges the parent lectures with this subgroup's tutorial/lab grid. |
 | `PATCH /api/lecture-schedule-templates/:id` | One or more complete day arrays; returns `{ template }`. Identity/count fields are immutable. |
-| `PATCH /api/tutorial-schedule-templates/:id` | Same edit contract, with the same resource and student-conflict validation. |
+| `PATCH /api/tutorial-schedule-templates/:id` | Edit the stored tutorial/lab day arrays; returns `{ template, combinedSchedule }`. Edit parent lectures using the lecture endpoint. |
+| `DELETE /api/lecture-schedule-templates/cohort` | Query `academicTermId`, `majorId`, `semesterNumber`; atomically deletes all lecture and tutorial templates for this cohort. Returns `{ deletedLectureTemplates, deletedTutorialTemplates }`. |
 
-Generation returns HTTP 201 with `{ templates, studentCount, groupCount, subgroupCount, capacities, slots }`. `subgroupCount` counts distinct tutorial numbers, not tutorial/lab documents, and is zero during lecture generation. Other errors use `{ error, code? }`: invalid payloads return 400, missing records 404, and duplicates/conflicts/unavailable resources 409. No template publication step or assignment endpoint is added.
+The stored subgroup's six top-level day fields contain tutorial/lab meetings. **Use `combinedSchedule` to render the final lecture + tutorial + lab timetable.** Lecture meetings are read from the parent, never copied into subgroup storage, so parent lecture edits are reflected on subsequent final schedule reads.
 
-The lowercase day fields are `saturday`, `sunday`, `monday`, `tuesday`, `wednesday`, `thursday`, each with exactly five cells. Cell index 0 is slot 1. An empty cell is:
+Generation returns HTTP 201 with `{ templates, studentCount, groupCount, subgroupCount, capacities, slots }`. `subgroupCount` equals the number of combined tutorial documents and is zero during lecture generation. Errors use `{ error, code? }`: invalid payloads return 400, missing records 404, conflicts/duplicates/unavailable resources 409. Duplicate generation uses `TEMPLATES_EXIST` and preserves manual edits.
+
+Deletion is coordinator-only and idempotent: an empty cohort returns zero counts. It uses the same term/curriculum transaction locks as generation, removes tutorials and lectures together, and leaves other cohorts/terms and all student records unchanged. A matching `StudentSchedule` blocks deletion with 409 and `code: "STUDENT_SCHEDULE_REFERENCED"`. After successful deletion the same cohort may be generated again. Current templates have no publication state/endpoint and are all pre-publication; publication is deferred.
+
+Day fields are `saturday`, `sunday`, `monday`, `tuesday`, `wednesday`, `thursday`, each with exactly five cells. Index 0 is slot 1. An empty cell is:
 
 ```json
 { "everyWeek": null, "oddWeeks": null, "evenWeeks": null }
 ```
 
-Replace a cell value with a meeting shaped as follows; the enclosing key determines its week pattern:
+A meeting value has this shape; the enclosing key determines its week pattern:
 
 ```json
 {
   "courseOffering": "<CourseOffering._id>",
-  "componentType": "LECTURE",
-  "instructor": { "userId": "<User._id>", "name": "Teacher name", "email": "teacher@guc.edu.eg", "instructorType": "Lecturer" },
+  "componentType": "TUTORIAL",
+  "instructor": { "userId": "<User._id>", "name": "Teacher name", "email": "teacher@guc.edu.eg", "instructorType": "TA Tutorial" },
   "room": "<Room._id>"
 }
 ```
 
-Email is optional. A weekly meeting excludes both alternating values in its cell. Odd/even meetings can share a cell. Rooms and offerings are ObjectId references. New generated meetings retain the linked instructor userId. Instructor matching compares userId when both snapshots have one, falling back to case/whitespace-normalized email or name for legacy snapshots; renamed account snapshots still represent the same instructor. The generator maps Lecturer → LECTURE, TA Tutorial → TUTORIAL and TA Lab → LAB. This overrides the earlier descriptive-only placement rule; roster persistence itself stays unchanged.
+Email is optional. A weekly meeting excludes alternating meetings in its cell; odd/even meetings may share a cell. The meeting component determines its instructor category and room type: Lecturer/LECTURE, TA Tutorial/TUTORIAL or TA Lab/LAB. Instructor matching uses linked `userId`, with normalized email/name fallback for legacy snapshots.
 
-Active `normal_student` and `advising_student` users with matching `major` and `currentSemester` are counted (user override, 2026-10-08). The student count is not filtered by academic year or term; the requested academic term scopes templates and offering eligibility. This includes advising students in capacity planning only; student assignment remains deferred. Capacities are hardcoded at 200 lecture / 20 tutorial / 20 lab. Compute the minimum lecture-group count and balance student counts evenly, then compute and balance subgroups within each group. For 205 students, generate lecture group sizes 103/102 and six subgroups in each, for 12 tutorial numbers. If both tutorial and lab components exist, that produces 24 component records. No user or StudentSchedule record is written.
+Count active normal and advising students matching `major` and `currentSemester`; term/year does not filter the count. Capacities remain **20 lecture / 10 tutorial / 10 lab**. Groups/subgroups are balanced: 25 students produce lecture groups of 13/12, then subgroup sizes 7/6 and 6/6. That is four final subgroup schedules even when courses have both tutorial and lab hours. Tutorial generation uses the saved lecture count snapshot; it does not recount or assign students.
 
-Generation selects only published offerings in the requested non-archived term whose non-archived course includes both the major link and matching recommended semester. The term need not be active. Each component schedules `floor(hours/2)` weekly meetings and `hours % 2` alternating meetings. Existing 90-minute periods and week conventions are reused. Tutorial/lab generation uses the saved lecture count snapshot, even if the student roster changes later.
+Generation selects published offerings in the active term whose non-archived course matches both the major and its recommended semester. Each component uses `floor(hours/2)` weekly meetings plus `hours % 2` alternating meetings. Placement and edits check instructor, room and lecture/subgroup conflicts across all generated templates in the term. Distinct subgroups may overlap if staff/rooms permit. Bounded backtracking failure uses `SCHEDULING_SEARCH_LIMIT`; no partial templates are saved.
 
-Randomized, bounded backtracking assigns available roster staff and room types and checks every new timetable in the term. It prevents overlapping rooms, instructors, lecture cohorts and individual tutorial subgroups, including lecture/subgroup conflicts. Distinct subgroups may meet simultaneously when rooms/staff permit. `SCHEDULING_SEARCH_LIMIT` means the bounded search was exhausted; no partial templates are saved. Edit validation also preserves required meeting counts.
+Reference safeguards remain in place for offering changes and scheduling-related course changes. Publish all curriculum offerings before generating the cohort. Legacy collections and deferred legacy HTTP routes remain unchanged. No frontend changes or live database operations are performed by this implementation.
 
-Duplicate generation returns `TEMPLATES_EXIST` without overwriting edits. All generation/edit writes use transactions and the existing OfferingTermLock collection, acquiring a shared curriculum sentinel before the term lock. Course update/archive/import use the same curriculum lock. Referenced offerings cannot be unpublished/deleted or have their roster replaced. Hours/major/semester/archive changes that affect generated cohorts are blocked; unchanged CSV curriculum values and non-scheduling course metadata remain permitted. Publish every course before generating its cohort, because adding a published course afterward would invalidate complete schedules.
+### Upgrading existing split tutorial/lab records
 
-Legacy collections/records and their reference protection are preserved. Legacy `/api/schedule-templates`, assignment and schedule routes remain deferred (501). There is no frontend implementation or migration in this change. Future #30 work must assign active normal students within the saved balanced capacities, and Mariam's consumers must read the new term/group/tutorial identity rather than legacy embedded offering groups.
+If the database contains old separate tutorial/lab documents, stop the API and run `npm run migrate:tutorial-templates` from `server` **before restarting the upgraded server**. The migration reads `server/.env` and uses `MONGO_URL`, consolidates both component grids without moving meetings, keeps the tutorial record's ID when available, unions offering references, and replaces the old component-based unique index with the subgroup-based index. It preserves historical terms and existing student tuple references. Inconsistent counts or overlapping cells abort the template transaction rather than lose meetings. Index creation follows the data transaction and is safe to retry. This command is prepared only; it is not run by unit tests or automatically at startup.
 
-Run the manually initiated unit checks from `server` with `npm run test:schedule-unit`. The command preloads a database-access guard and uses mocked models/transactions and in-memory fixtures only. It does not start the server, seed records or connect to any database. Actual MongoDB index enforcement and transaction behavior are not integration-tested by this command.
+Run `npm run test:schedule-unit` for the mocked regression suite, including migration and deletion checks. A preloaded guard disables database connections. No server, seed command or live database is used. MongoDB's actual transaction/index enforcement is not integration-tested by this command.
 
 ## Current backend contract — 8 October 2026
 

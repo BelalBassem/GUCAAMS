@@ -5,6 +5,7 @@ export const PATTERN_FIELDS = Object.freeze({ everyWeek: 'EVERY_WEEK', oddWeeks:
 export const CAPACITIES = Object.freeze({ LECTURE: 20, TUTORIAL: 10, LAB: 10 });
 export const INSTRUCTOR_CATEGORY = Object.freeze({ LECTURE: 'Lecturer', TUTORIAL: 'TA Tutorial', LAB: 'TA Lab' });
 export const HOUR_FIELDS = Object.freeze({ LECTURE: 'lectureHours', TUTORIAL: 'tutorialHours', LAB: 'labHours' });
+export const templateComponents = (template) => template.tutorialNumber == null ? ['LECTURE'] : ['TUTORIAL', 'LAB'];
 export const idOf = (value) => String(value?._id ?? value);
 export const scheduleError = (message, code = 'SCHEDULE_CONFLICT', status = 409) => Object.assign(new Error(message), { status, code });
 
@@ -73,7 +74,7 @@ export function validateTimetables(templates, offerings, rooms) {
   const roomMap = new Map(rooms.map((room) => [idOf(room), room]));
   const busy = occupancy([]);
   for (const template of templates) {
-    const component = template.componentType ?? 'LECTURE';
+    const components = templateComponents(template);
     const meetings = flattenTemplate(template);
     for (const day of DAY_FIELDS) {
       if (!Array.isArray(template[day]) || template[day].length !== 5) throw scheduleError(`${day} must contain exactly five slots`, 'INVALID_TIMETABLE', 400);
@@ -82,9 +83,10 @@ export function validateTimetables(templates, offerings, rooms) {
       }
     }
     for (const meeting of meetings) {
+      const component = meeting.componentType;
       const offering = offeringMap.get(idOf(meeting.courseOffering));
       if (!offering || !eligibleOffering(offering, template)) throw scheduleError('Every meeting requires a published offering for this term, major and semester');
-      if (meeting.componentType !== component) throw scheduleError('Meeting component does not match its template');
+      if (!components.includes(component)) throw scheduleError('Meeting component does not match its template');
       if (!offering.instructors.some((staff) => staff.instructorType === INSTRUCTOR_CATEGORY[component]
           && instructorMatches(staff, meeting.instructor) && staff.instructorType === meeting.instructor.instructorType)) {
         throw scheduleError(`Meeting requires an offering roster member categorized as ${INSTRUCTOR_CATEGORY[component]}`);
@@ -94,10 +96,10 @@ export function validateTimetables(templates, offerings, rooms) {
       if (conflict) throw scheduleError(`Conflicting ${conflict} on ${meeting.day}, slot ${meeting.slot}`);
       busy.add(meeting);
     }
-    for (const offering of offerings.filter((entry) => eligibleOffering(entry, template))) {
+    for (const offering of offerings.filter((entry) => eligibleOffering(entry, template))) for (const component of components) {
       const hours = offering.course[HOUR_FIELDS[component]];
       if (!Number.isInteger(hours) || hours < 0) throw scheduleError('Course component hours are invalid');
-      const entries = meetings.filter((meeting) => idOf(meeting.courseOffering) === idOf(offering));
+      const entries = meetings.filter((meeting) => idOf(meeting.courseOffering) === idOf(offering) && meeting.componentType === component);
       if (entries.filter((meeting) => meeting.weekPattern === 'EVERY_WEEK').length !== Math.floor(hours / 2)
           || entries.filter((meeting) => meeting.weekPattern !== 'EVERY_WEEK').length !== hours % 2) {
         throw scheduleError(`${offering.course.code}: ${component} requires ${Math.floor(hours / 2)} weekly and ${hours % 2} alternating meetings`);
@@ -119,8 +121,7 @@ function shuffled(values, random) {
 export function placeMeetings(templates, offerings, rooms, existing, { random = Math.random, maxNodes = 100000, maxMilliseconds = 5000 } = {}) {
   const busy = occupancy(existing.flatMap(flattenTemplate));
   const tasks = [];
-  for (const template of templates) for (const offering of offerings) {
-    const component = template.componentType ?? 'LECTURE';
+  for (const template of templates) for (const offering of offerings) for (const component of templateComponents(template)) {
     const hours = offering.course[HOUR_FIELDS[component]];
     if (!Number.isInteger(hours) || hours < 0) throw scheduleError('Course component hours are invalid');
     if (!hours) continue;

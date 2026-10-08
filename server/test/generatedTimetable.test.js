@@ -18,7 +18,7 @@ function fixture() {
     instructors: Object.values(INSTRUCTOR_CATEGORY).map((instructorType) => ({ name: instructorType, email: `${instructorType.replaceAll(' ', '')}@guc.edu.eg`, instructorType })) };
   const rooms = ['LECTURE', 'TUTORIAL', 'LAB'].map((roomType) => ({ _id: id(), roomType }));
   const template = (componentType = 'LECTURE', groupNumber = 1, tutorialNumber = 1) => ({ ...cohort, groupNumber, plannedStudentCount: 20, ...emptyDays(),
-    ...(componentType !== 'LECTURE' ? { componentType, tutorialNumber } : {}) });
+    ...(componentType !== 'LECTURE' ? { tutorialNumber, plannedStudentCount: 10 } : {}) });
   const meeting = (componentType = 'LECTURE') => ({ courseOffering: offering._id, componentType,
     room: rooms.find((room) => room.roomType === componentType)._id,
     instructor: offering.instructors.find((staff) => staff.instructorType === INSTRUCTOR_CATEGORY[componentType]) });
@@ -31,7 +31,7 @@ test('models use exactly the requested collection names and cohort/student uniqu
   assert.equal(Tutorial.collection.name, 'TutorialScheduleTemplates');
   assert.equal(StudentSchedule.collection.name, 'StudentSchedule');
   for (const [Model, value] of [[Lecture, template()], [Tutorial, template('LAB')]]) {
-    const component = value.componentType ?? 'LECTURE';
+    const component = value.tutorialNumber ? 'LAB' : 'LECTURE';
     value.saturday[0].oddWeeks = meeting(component);
     const document = new Model(value);
     await document.validate();
@@ -48,8 +48,18 @@ test('models use exactly the requested collection names and cohort/student uniqu
   const weeklyConflict = template();
   weeklyConflict.saturday[0] = { everyWeek: meeting(), oddWeeks: meeting(), evenWeeks: null };
   await assert.rejects(new Lecture(weeklyConflict).validate(), /cannot share/);
-  await assert.rejects(new Tutorial({ ...template('LAB'), componentType: 'LECTURE' }).validate());
-  await assert.rejects(new Lecture({ ...template(), plannedStudentCount: 201 }).validate());
+  assert.throws(() => new Tutorial({ ...template('LAB'), componentType: 'LAB' }), /not in schema/);
+  const invalidComponent = template('TUTORIAL');
+  invalidComponent.saturday[0].everyWeek = meeting('LECTURE');
+  await assert.rejects(new Tutorial(invalidComponent).validate(), /Meeting component/);
+  await assert.rejects(new Lecture({ ...template(), plannedStudentCount: 21 }).validate());
+  await assert.rejects(new Tutorial({ ...template('TUTORIAL'), plannedStudentCount: 11 }).validate());
+  const mixed = template('TUTORIAL');
+  mixed.saturday[0].everyWeek = meeting('TUTORIAL');
+  mixed.sunday[0].everyWeek = meeting('LAB');
+  await new Tutorial(mixed).validate();
+  const [tutorialIndex] = Tutorial.schema.indexes().find(([, options]) => options.unique);
+  assert.deepEqual(tutorialIndex, { academicTerm: 1, major: 1, semesterNumber: 1, groupNumber: 1, tutorialNumber: 1 });
   const assignment = new StudentSchedule({ ...cohort, student: id(), groupNumber: 1, tutorialNumber: 1 });
   await assignment.validate();
   assert.ok(StudentSchedule.schema.indexes().some(([fields, options]) => fields.student === 1 && fields.academicTerm === 1 && options.unique));
@@ -58,12 +68,12 @@ test('models use exactly the requested collection names and cohort/student uniqu
 });
 
 test('balanced cohort sizes respect capacity and handle partial and empty cohorts', () => {
-  assert.deepEqual(balancedSizes(800, 200), [200, 200, 200, 200]);
-  assert.deepEqual(balancedSizes(205, 200), [103, 102]);
-  assert.deepEqual(balancedSizes(103, 20), [18, 17, 17, 17, 17, 17]);
-  assert.deepEqual(balancedSizes(5, 20), [5]);
-  assert.deepEqual(balancedSizes(0, 200), []);
-  assert.throws(() => balancedSizes(-1, 200));
+  assert.deepEqual(balancedSizes(80, 20), [20, 20, 20, 20]);
+  assert.deepEqual(balancedSizes(25, 20), [13, 12]);
+  assert.deepEqual(balancedSizes(13, 10), [7, 6]);
+  assert.deepEqual(balancedSizes(5, 10), [5]);
+  assert.deepEqual(balancedSizes(0, 20), []);
+  assert.throws(() => balancedSizes(-1, 20));
 });
 
 test('course selection requires published, non-archived term/major/semester eligibility', () => {
@@ -79,6 +89,9 @@ test('course selection requires published, non-archived term/major/semester elig
 test('all components follow the 0–5 hour weekly/alternating rule with correct staff and rooms', () => {
   for (const component of ['LECTURE', 'TUTORIAL', 'LAB']) for (let hours = 0; hours <= 5; hours += 1) {
     const { offering, rooms, template } = fixture();
+    offering.course.lectureHours = 0;
+    offering.course.tutorialHours = 0;
+    offering.course.labHours = 0;
     offering.course[HOUR_FIELDS[component]] = hours;
     const docs = [template(component)];
     placeMeetings(docs, [offering], rooms, []);
@@ -106,17 +119,22 @@ test('opposite alternating weeks share a slot, while weekly or same-week collisi
 
 test('student collisions span lectures, tutorials and labs, while separate subgroups can overlap', () => {
   const { offering, rooms, template, meeting } = fixture();
-  const lecture = template(); const tutorial = template('TUTORIAL'); const lab = template('LAB');
+  const lecture = template(); const tutorial = template('TUTORIAL');
   lecture.saturday[0].everyWeek = meeting(); tutorial.saturday[0].everyWeek = meeting('TUTORIAL');
   assert.throws(() => validateTimetables([lecture, tutorial], [offering], rooms), /student group/);
   lecture.saturday[0].everyWeek = null; lecture.sunday[0].everyWeek = meeting();
-  lab.saturday[0].everyWeek = meeting('LAB');
-  assert.throws(() => validateTimetables([lecture, tutorial, lab], [offering], rooms), /student group/);
-  lab.tutorialNumber = 2;
-  validateTimetables([lecture, tutorial, lab], [offering], rooms);
+  tutorial.saturday[0].oddWeeks = meeting('LAB');
+  assert.throws(() => validateTimetables([lecture, tutorial], [offering], rooms), /cannot share/);
+  tutorial.saturday[0].oddWeeks = null;
+  tutorial.monday[0].everyWeek = meeting('LAB');
+  const second = template('TUTORIAL', 1, 2);
+  second.saturday[0].everyWeek = meeting('LAB');
+  second.monday[0].everyWeek = meeting('TUTORIAL');
+  validateTimetables([lecture, tutorial, second], [offering], rooms);
   const combined = combineDays([lecture, tutorial]);
   assert.equal(combined.saturday[0].everyWeek.componentType, 'TUTORIAL');
   assert.equal(combined.sunday[0].everyWeek.componentType, 'LECTURE');
+  assert.equal(combined.monday[0].everyWeek.componentType, 'LAB');
 });
 
 test('instructor conflicts work across majors/courses and normalize staff identity', () => {

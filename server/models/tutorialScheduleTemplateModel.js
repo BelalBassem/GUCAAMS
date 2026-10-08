@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { generatedTemplateSchema } from './generatedTemplateSchema.js';
 
-// Tutorials and labs use separate component records for the same tutorialNumber.
-// Readers combine both records with their parent lecture timetable.
+// Each subgroup stores its tutorial and lab meetings together. Readers merge
+// the parent lecture timetable without storing duplicate lecture meetings.
 export default mongoose.model('TutorialScheduleTemplate', generatedTemplateSchema(true), 'TutorialScheduleTemplates');
