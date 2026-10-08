@@ -121,8 +121,8 @@ test('Req #61 isolated mandatory-course candidates', async (t) => {
   });
   for (const [name, role, membership, status] of [
     ['member Advisor', 'advisor', { isMember: true }, 200],
-    ['removed Advisor', 'advisor', { isMember: false }, 403],
-    ['missing membership', 'advisor', undefined, 403],
+    ['staff not in the advising system', 'staff', undefined, 403],
+    ['Advisor (role advisor means currently in the advising system)', 'advisor', undefined, 200],
     ['Coordinator', 'coordinator', undefined, 200],
     ['Advising Student', 'advising_student', undefined, 403],
     ['normal Student', 'normal_student', undefined, 403],

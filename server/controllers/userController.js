@@ -1,6 +1,7 @@
 import User, { STUDENT_ROLES } from '../models/userModel.js';
 import Major from '../models/majorModel.js';
 import Schedule from '../models/scheduleModel.js';
+import { endAdvising } from './advisorController.js';
 
 // #4 - View my own profile (the user comes from the token, so no one can view another user's profile)
 export async function getMyProfile(req, res) {
@@ -293,6 +294,9 @@ export async function setAccountStatus(req, res) {
   if (!isActive && String(req.user._id) === id) {
     return res.status(400).json({ error: 'You cannot deactivate your own account' });
   }
+  // A deactivated advisor leaves the advising system: back to 'staff', students unassigned (#12).
+  // Reactivation does not make them an advisor again; a Coordinator must add them (#11).
+  if (!isActive) await endAdvising(id, req.user._id);
 
   const user = await User.findByIdAndUpdate(id, { $set: { isActive } }, { new: true })
     .select('fullName email role isActive')

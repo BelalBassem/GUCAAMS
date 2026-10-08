@@ -147,8 +147,8 @@ test('Req #58 isolated staff preferences endpoint', async (t) => {
 
   const accessCases = [
     ['member Advisor', 'advisor', { isMember: true }, 200],
-    ['removed Advisor', 'advisor', { isMember: false }, 403],
-    ['Advisor without membership', 'advisor', undefined, 403],
+    ['staff not in the advising system', 'staff', undefined, 403],
+    ['Advisor (role advisor means currently in the advising system)', 'advisor', undefined, 200],
     ['Coordinator without membership', 'coordinator', undefined, 200],
     ['Advising Student', 'advising_student', undefined, 403],
     ['normal Student', 'normal_student', undefined, 403],

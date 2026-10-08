@@ -22,7 +22,8 @@ const TEST_PASSWORD = 'Test@1234';
 const CS = 'Computer Science and Engineering';
 const DMET = 'Digital Media Engineering and Technology';
 
-export const TEST_ADVISOR = { fullName: 'ACL Test Advisor', email: 'acl.test.advisor@guc.edu.eg', role: 'advisor' };
+// Created as an ordinary staff member; adding it through #11 (below) makes it an advisor
+export const TEST_ADVISOR = { fullName: 'ACL Test Advisor', email: 'acl.test.advisor@guc.edu.eg', role: 'staff' };
 
 // ADVISOR column: who the student should be assigned to through #14 after seeding
 export const TEST_STUDENTS = [
@@ -52,7 +53,7 @@ export async function runAdvisingFilterSeed({ apply = false } = {}) {
   // Preflight: refuse to touch a user who is not one of ours
   const problems = [];
   const testAdvisor = await User.findOne({ email: TEST_ADVISOR.email });
-  if (testAdvisor && testAdvisor.role !== 'advisor') problems.push(`${TEST_ADVISOR.email} exists with role ${testAdvisor.role}`);
+  if (testAdvisor && !['staff', 'advisor'].includes(testAdvisor.role)) problems.push(`${TEST_ADVISOR.email} exists with role ${testAdvisor.role}`);
   for (const row of TEST_STUDENTS) {
     const byEmail = await User.findOne({ email: row.email });
     if (byEmail && byEmail.role !== 'advising_student') problems.push(`${row.email} exists with role ${byEmail.role}`);

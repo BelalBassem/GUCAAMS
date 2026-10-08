@@ -1,7 +1,9 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
-export const ROLES = ['normal_student', 'advising_student', 'advisor', 'coordinator', 'administrator'];
+// 'staff' is an ordinary staff member. A Coordinator adds a staff member to the advising system,
+// which makes their role 'advisor', and removing them makes it 'staff' again (#11, #12).
+export const ROLES = ['normal_student', 'advising_student', 'staff', 'advisor', 'coordinator', 'administrator'];
 export const STUDENT_ROLES = ['normal_student', 'advising_student'];
 
 export const STAFF_EMAIL_DOMAIN = '@guc.edu.eg';
@@ -15,17 +17,6 @@ export const ADVISING_REASONS = ['PROBATION', 'FAILED_COURSES', 'UNATTENDED_COUR
 export const PENDING_REQUEST_TYPES = ['SLOT_CHANGE', 'MANDATORY_COURSE_REMOVAL', 'EXTRA_HOURS', 'EXIT_EXAM', 'NONE'];
 
 const isUnique = (values) => values === undefined || new Set(values).size === values.length;
-
-// Advisor participation in the advising system (#11, #12). Separate from isActive, which is the
-// whole account (#10): a removed advisor can still log in but is no longer an advising-system member.
-const advisingMembershipSchema = new mongoose.Schema(
-  {
-    isMember: { type: Boolean, required: true },
-    addedAt: { type: Date },
-    removedAt: { type: Date },
-  },
-  { _id: false }
-);
 
 // One entry per advisor an advising student has had (#14); endedAt is null for the current one
 const advisorHistoryEntrySchema = new mongoose.Schema(
@@ -72,8 +63,6 @@ const userSchema = new mongoose.Schema(
     major: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
     currentSemester: { type: Number, min: 1 },
     academicStanding: { type: String, trim: true },
-    // Only applies to advisors; missing means not an advising-system member
-    advisingMembership: { type: advisingMembershipSchema, default: undefined },
     // Current advisor, set by advisor assignment (#14); only applies to advising students
     assignedAdvisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     advisorHistory: { type: [advisorHistoryEntrySchema], default: undefined },
@@ -109,12 +98,9 @@ const userSchema = new mongoose.Schema(
 // Used when an advisor is removed and when filtering students by advisor
 userSchema.index({ assignedAdvisor: 1 });
 
-// Advising fields only belong to their roles. Checked only when they change, so saves elsewhere
+// The assigned advisor only belongs to advising students. Checked only when it changes, so saves elsewhere
 // (e.g. password reset) never fail because of existing data.
 userSchema.pre('validate', function () {
-  if (this.isModified('advisingMembership') && this.advisingMembership && this.role !== 'advisor') {
-    this.invalidate('advisingMembership', 'Only advisors can be advising-system members');
-  }
   const advisingChanged =
     (this.isModified('assignedAdvisor') && this.assignedAdvisor) ||
     (this.isModified('advisorHistory') && this.advisorHistory?.length);

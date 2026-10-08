@@ -75,14 +75,15 @@ export async function assignAdvisor(req, res, next) {
 
     const advisor = await User.findById(value.advisorId);
     if (!advisor) return res.status(404).json({ error: 'Advisor not found' });
+    // A staff member must first be added to the advising system (#11) to become an advisor
+    if (advisor.role === 'staff') {
+      return res.status(409).json({ error: 'This staff member is not in the advising system' });
+    }
     if (advisor.role !== 'advisor') {
       return res.status(400).json({ error: 'The selected user is not an advisor' });
     }
     if (!advisor.isActive) {
       return res.status(409).json({ error: 'This advisor account is deactivated' });
-    }
-    if (!advisor.advisingMembership?.isMember) {
-      return res.status(409).json({ error: 'This advisor is not in the advising system' });
     }
 
     const previousAdvisorId = student.assignedAdvisor ?? null;
@@ -224,7 +225,7 @@ async function findAdvisingStudents(filter) {
 export async function getFilterOptions(req, res, next) {
   try {
     const [advisors, majors] = await Promise.all([
-      User.find({ role: 'advisor', 'advisingMembership.isMember': true }).select('fullName email').sort({ fullName: 1 }),
+      User.find({ role: 'advisor' }).select('fullName email').sort({ fullName: 1 }),
       Major.find().select('name').sort({ name: 1 }),
     ]);
     return res.json({
