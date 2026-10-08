@@ -1,187 +1,295 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
-import FilterBar from '../../components/FilterBar.jsx'
+import EmptyState from '../../components/EmptyState.jsx'
+import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
-import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
+import Card from '../../components/ui/Card.jsx'
+import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
+import Field from '../../components/ui/Field.jsx'
 import Meter from '../../components/ui/Meter.jsx'
 import Select from '../../components/ui/Select.jsx'
-import { getTemplates, getTerms } from '../../services/templateService.js'
-import { formatRelative } from '../../utils/formatters.js'
-import { SEMESTERS, TEMPLATE_STATUS, statusOptions } from '../../utils/statuses.js'
-import { templateName } from '../../utils/templates.js'
-import { weekSummary } from '../../utils/timetable.js'
+import Tabs from '../../components/ui/Tabs.jsx'
+import { useToast } from '../../hooks/useToast.js'
+import { generateTemplates, getCohortMajors, getCohortTemplates, getTerms } from '../../services/templateService.js'
+import { formatRelative, plural } from '../../utils/formatters.js'
+import { SEMESTERS } from '../../utils/statuses.js'
+import { TEMPLATE_KINDS, templateName, templatePath } from '../../utils/templates.js'
+import { SESSION_TYPE_LABELS, weekSummary } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Setup' }, { label: 'Schedule Templates' }]
 const PAGE_SIZE = 10
+const ALL = 'ALL'
+const { LECTURE, TUTORIAL } = TEMPLATE_KINDS
 
-// The Major filter is added on the page, from the majors of the term's templates.
-const FILTERS = [
-  { key: 'semester', label: 'Semester', options: SEMESTERS.map((semester) => ({ value: String(semester), label: `Semester ${semester}` })) },
-  { key: 'status', label: 'Status', options: statusOptions(TEMPLATE_STATUS) },
-]
-
-const SORTERS = {
-  template: (a, b) => a.major.localeCompare(b.major) || a.semester - b.semester || a.group.localeCompare(b.group, 'en', { numeric: true }),
-  updatedAt: (a, b) => new Date(a.updatedAt) - new Date(b.updatedAt),
+const KIND_TEXT = {
+  [LECTURE]: { noun: 'lecture schedules', title: 'Lectures' },
+  [TUTORIAL]: { noun: 'tutorial and lab schedules', title: 'Tutorials and labs' },
 }
 
-// Standard schedule templates of a term, one per major, semester and study
-// group (reqs 28, 29). Each opens in the template editor.
+const daysOff = (template) => (template.sessions.length ? weekSummary(template.sessions).daysOff.join(', ') || 'None' : <span className="text-ink-muted">No sessions</span>)
+
+const sharedColumns = [
+  {
+    key: 'students',
+    header: 'Planned students',
+    width: '200px',
+    render: (template) => (
+      <span className="flex items-center gap-2">
+        <Meter className="flex-1" tone="neutral" value={template.plannedStudents} max={template.capacity} label={`Planned students of ${templateName(template)}`} />
+        <span className="w-17 text-right font-mono text-caption">
+          {template.plannedStudents} / {template.capacity}
+        </span>
+      </span>
+    ),
+  },
+  { key: 'sessions', header: 'Sessions', align: 'right', mono: true, render: (template) => template.sessions.length },
+  { key: 'daysOff', header: 'Days off', render: daysOff },
+  { key: 'updatedAt', header: 'Last update', render: (template) => <span className="text-ink-muted">{formatRelative(template.updatedAt)}</span> },
+]
+
+const LECTURE_COLUMNS = [{ key: 'group', header: 'Lecture group', render: (template) => <span className="font-medium text-ink-strong">Group {template.groupNumber}</span> }, ...sharedColumns]
+
+const TUTORIAL_COLUMNS = [
+  {
+    key: 'group',
+    header: 'Tutorial group',
+    render: (template) => (
+      <span className="font-medium text-ink-strong">
+        Group {template.groupNumber} · Tutorial {template.tutorialNumber}
+      </span>
+    ),
+  },
+  { key: 'type', header: 'Sessions of', render: (template) => SESSION_TYPE_LABELS[template.type] },
+  ...sharedColumns,
+]
+
+// The generated schedules of one cohort (a term, a major and a semester):
+// lectures first, then tutorials and labs fitted around them (reqs 28, 29).
+// Each template opens in the editor.
 export default function ScheduleTemplatesPage() {
+  const toast = useToast()
   const navigate = useNavigate()
-  // Term, search, filters and page live in the URL, so the editor's Back link
-  // returns to the same list.
+  const queryClient = useQueryClient()
+  // The cohort lives in the URL, so the editor's Back link returns to it.
   const [params, setParams] = useSearchParams()
-  const [sort, setSort] = useState({ key: 'template', direction: 'asc' })
+  const [group, setGroup] = useState(ALL)
+  const [page, setPage] = useState(1)
+  // The kind of schedule waiting for confirmation before it is generated.
+  const [confirming, setConfirming] = useState(null)
 
   const terms = useQuery({ queryKey: ['terms'], queryFn: getTerms })
+  const majors = useQuery({ queryKey: ['cohort-majors'], queryFn: getCohortMajors })
   const termList = terms.data?.terms ?? []
+  const majorList = majors.data?.majors ?? []
   const term = termList.find((item) => item.id === params.get('term')) ?? termList.find((item) => item.active) ?? termList[0]
-  const templates = useQuery({ queryKey: ['schedule-templates', term?.id], queryFn: () => getTemplates(term.id), enabled: Boolean(term) })
+  const major = majorList.find((item) => item.id === params.get('major')) ?? majorList[0]
+  const semester = SEMESTERS.includes(Number(params.get('semester'))) ? Number(params.get('semester')) : null
+  const cohort = term && major && semester ? { termId: term.id, majorId: major.id, semester } : null
+  const cohortName = cohort ? `${major.code} semester ${semester}` : ''
 
-  const setParam = (key, value) =>
+  const queryKey = ['schedule-templates', cohort?.termId, cohort?.majorId, cohort?.semester]
+  const templates = useQuery({ queryKey, queryFn: () => getCohortTemplates(cohort), enabled: Boolean(cohort) })
+  const lectures = templates.data?.lectures ?? []
+  const tutorials = templates.data?.tutorials ?? []
+
+  const generation = useMutation({
+    mutationFn: (kind) => generateTemplates(kind, cohort),
+    onSuccess: (result, kind) => {
+      queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
+      setConfirming(null)
+      const groups = kind === LECTURE ? plural(result.groupCount, 'lecture group') : `${plural(result.subgroupCount, 'tutorial group')} in ${plural(result.groupCount, 'lecture group')}`
+      toast.success(`Generated the ${KIND_TEXT[kind].noun} of ${cohortName}`, { description: `${groups} for ${plural(result.studentCount, 'student')}` })
+    },
+  })
+
+  const setParam = (key, value) => {
+    setGroup(ALL)
+    setPage(1)
     setParams(
       (current) => {
         const next = new URLSearchParams(current)
         if (value) next.set(key, value)
         else next.delete(key)
-        if (key !== 'page') next.delete('page')
         return next
       },
       { replace: true },
     )
+  }
 
-  const search = params.get('q') ?? ''
-  const values = { major: params.get('major') ?? '', semester: params.get('semester') ?? '', status: params.get('status') ?? '' }
-  const all = templates.data?.templates ?? []
-  const needle = search.trim().toLowerCase()
-  const matching = all
-    .filter((template) => !needle || templateName(template).toLowerCase().includes(needle))
-    .filter((template) => !values.major || template.majorId === values.major)
-    .filter((template) => !values.semester || String(template.semester) === values.semester)
-    .filter((template) => !values.status || template.status === values.status)
-    .sort((a, b) => SORTERS[sort.key](a, b) * (sort.direction === 'asc' ? 1 : -1))
-  const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
-  const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
-  const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  const majors = new Map(all.map((template) => [template.majorId, template.major]))
-  const filters = [{ key: 'major', label: 'Major', options: [...majors].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)) }, ...FILTERS]
-  const published = all.filter((template) => template.status === TEMPLATE_STATUS.PUBLISHED).length
-  const filtered = Boolean(needle || values.major || values.semester || values.status)
-  const newTemplatePath = term ? `/schedule-templates/new?term=${term.id}` : '/schedule-templates/new'
+  const openConfirm = (kind) => {
+    generation.reset()
+    setConfirming(kind)
+  }
 
-  const clearFilters = () => setParams(term ? { term: term.id } : {}, { replace: true })
-
-  const columns = [
-    {
-      key: 'template',
-      header: 'Template',
-      sortable: true,
-      render: (template) => (
-        <span className="font-medium text-ink-strong">
-          {template.major} · Semester {template.semester} · Group <span className="font-mono">{template.group}</span>
-        </span>
-      ),
-    },
-    {
-      key: 'slots',
-      header: 'Groups placed',
-      width: '220px',
-      render: (template) => (
-        <span className="flex items-center gap-2">
-          <Meter className="flex-1" tone="neutral" value={template.slotIds.length} max={template.requiredCount} label={`Groups placed for ${templateName(template)}`} />
-          <span className="w-17 text-right font-mono text-caption">
-            {template.slotIds.length} of {template.requiredCount}
-          </span>
-        </span>
-      ),
-    },
-    {
-      key: 'daysOff',
-      header: 'Days off',
-      render: (template) => (template.sessions.length ? weekSummary(template.sessions).daysOff.join(', ') || 'None' : <span className="text-ink-muted">Nothing placed</span>),
-    },
-    { key: 'assignedStudents', header: 'Students', align: 'right', mono: true },
-    { key: 'status', header: 'Status', render: (template) => <StatusBadge status={template.status} /> },
-    { key: 'updatedAt', header: 'Last update', sortable: true, render: (template) => <span className="text-ink-muted">{formatRelative(template.updatedAt)}</span> },
-  ]
+  const groupNumbers = [...new Set(tutorials.map((template) => template.groupNumber))]
+  const visible = tutorials.filter((template) => group === ALL || template.groupNumber === group)
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
+  const currentPage = Math.min(page, pageCount)
+  const loading = Boolean(cohort) && templates.isPending
+  const open = (template) => navigate(templatePath(template))
+  const setupError = terms.error ?? majors.error
 
   return (
     <>
       <PageHeader
         breadcrumbs={BREADCRUMBS}
         title="Schedule Templates"
-        meta={[all.length ? `${published} of ${all.length} published` : null, "A normal student's schedule comes from their group's published template"]}
-        actions={
-          <>
-            <label className="flex items-center gap-2 text-small font-medium text-ink-strong">
-              Term
+        meta={[cohort ? `${term.name} · ${cohortName}` : null, 'Generated from the published course offerings of a major and semester']}
+      />
+
+      <Card>
+        <Card.Body className="grid gap-4 md:grid-cols-3">
+          <Field label="Academic term">
+            {(props) => (
               <Select
-                className="w-48"
+                {...props}
                 value={term?.id ?? ''}
                 disabled={!termList.length}
                 options={termList.map((item) => ({ value: item.id, label: item.active ? `${item.name} (active)` : item.name }))}
-                onChange={(event) => setParams({ term: event.target.value }, { replace: true })}
+                onChange={(event) => setParam('term', event.target.value)}
               />
-            </label>
-            <Button variant="primary" icon="plus" to={newTemplatePath}>
-              New template
-            </Button>
-          </>
-        }
-      />
+            )}
+          </Field>
+          <Field label="Major">
+            {(props) => (
+              <Select {...props} value={major?.id ?? ''} disabled={!majorList.length} options={majorList.map((item) => ({ value: item.id, label: item.code }))} onChange={(event) => setParam('major', event.target.value)} />
+            )}
+          </Field>
+          <Field label="Semester">
+            {(props) => (
+              <Select
+                {...props}
+                placeholder="Choose a semester"
+                value={semester ?? ''}
+                options={SEMESTERS.map((item) => ({ value: item, label: `Semester ${item}` }))}
+                onChange={(event) => setParam('semester', event.target.value)}
+              />
+            )}
+          </Field>
+        </Card.Body>
+      </Card>
 
-      <FilterBar search={{ value: search, onChange: (text) => setParam('q', text), placeholder: 'Search by major or group' }} filters={filters} values={values} onChange={setParam} onClear={clearFilters} />
+      {setupError ? (
+        <Card>
+          <ErrorState title="Couldn't load the terms and majors" error={setupError} onRetry={() => (terms.error ? terms.refetch() : majors.refetch())} />
+        </Card>
+      ) : !cohort ? (
+        <Card>
+          <EmptyState
+            icon="calendar"
+            title={terms.isPending || majors.isPending ? 'Loading the terms and majors' : !term ? 'No academic terms yet' : !major ? 'No majors with students yet' : 'Choose a semester'}
+            description="Schedules are generated for one term, major and semester at a time, from the published course offerings recommended for that semester."
+          />
+        </Card>
+      ) : templates.error ? (
+        <Card>
+          <ErrorState title="Couldn't load the schedules" error={templates.error} onRetry={templates.refetch} />
+        </Card>
+      ) : (
+        <>
+          {templates.data && !templates.data.coursesKnown && lectures.length ? (
+            <Alert tone="warning" icon="alert" title="Course names can't be shown yet.">
+              The server lets only administrators read course offerings, so sessions are labelled with a short reference instead of the course code.
+            </Alert>
+          ) : null}
 
-      <DataTable
-        caption={term ? `Schedule templates for ${term.name}` : 'Schedule templates'}
-        columns={columns}
-        rows={rows}
-        loading={terms.isPending || (Boolean(term) && templates.isPending)}
-        error={terms.error ?? templates.error}
-        errorTitle="Couldn't load the schedule templates"
-        onRetry={() => (terms.error ? terms.refetch() : templates.refetch())}
-        skeletonRows={6}
-        sort={sort}
-        onSortChange={setSort}
-        page={page}
-        pageSize={PAGE_SIZE}
-        total={matching.length}
-        onPageChange={(next) => setParam('page', next > 1 ? String(next) : '')}
-        onRowClick={(template) => navigate(`/schedule-templates/${template.id}`)}
-        rowLabel={(template) => `Open the template for ${templateName(template)}`}
-        empty={
-          filtered
-            ? {
-                title: 'No templates match these filters',
-                description: 'Try removing a filter or changing the search.',
-                action: (
-                  <Button size="sm" icon="x" onClick={clearFilters}>
-                    Clear all filters
-                  </Button>
-                ),
-              }
-            : {
+          <section className="flex min-w-0 flex-col gap-3" aria-label="Lecture schedules">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-section font-semibold text-ink-strong">1. Lectures</h2>
+                <p className="text-small text-ink-muted">One schedule per lecture group of up to 200 students.</p>
+              </div>
+              <Button variant={lectures.length ? 'secondary' : 'primary'} disabledReason={loading ? 'Loading the schedules' : lectures.length ? 'Lecture schedules already exist for this cohort. Open one to change it.' : undefined} onClick={() => openConfirm(LECTURE)}>
+                Generate lecture schedules
+              </Button>
+            </div>
+            <DataTable
+              caption={`Lecture schedules of ${cohortName}`}
+              columns={LECTURE_COLUMNS}
+              rows={lectures}
+              loading={loading}
+              skeletonRows={2}
+              onRowClick={open}
+              rowLabel={(template) => `Open the schedule of ${templateName(template)}`}
+              empty={{
                 icon: 'calendar',
-                title: term ? `No templates for ${term.name} yet` : 'No academic terms yet',
-                description: 'A template is the weekly schedule of one study group, built from the slots of published course offerings.',
-                action: (
-                  <Button size="sm" icon="plus" to={newTemplatePath}>
-                    New template
-                  </Button>
-                ),
-              }
+                title: `No lecture schedules for ${cohortName} yet`,
+                description: 'Generating places every lecture of the published offerings in a free slot, with a lecturer from the offering and a lecture room.',
+              }}
+            />
+          </section>
+
+          <section className="flex min-w-0 flex-col gap-3" aria-label="Tutorial and lab schedules">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-section font-semibold text-ink-strong">2. Tutorials and labs</h2>
+                <p className="text-small text-ink-muted">Each lecture group is split into tutorial groups of up to 20 students, fitted around its lectures.</p>
+              </div>
+              <Button
+                variant={lectures.length && !tutorials.length ? 'primary' : 'secondary'}
+                disabledReason={loading ? 'Loading the schedules' : !lectures.length ? 'Generate the lecture schedules first' : tutorials.length ? 'Tutorial and lab schedules already exist for this cohort. Open one to change it.' : undefined}
+                onClick={() => openConfirm(TUTORIAL)}
+              >
+                Generate tutorial and lab schedules
+              </Button>
+            </div>
+            {groupNumbers.length > 1 ? (
+              <Tabs
+                label="Lecture group"
+                value={group}
+                onChange={(next) => {
+                  setGroup(next)
+                  setPage(1)
+                }}
+                tabs={[{ key: ALL, label: 'All groups', count: tutorials.length }, ...groupNumbers.map((number) => ({ key: number, label: `Group ${number}`, count: tutorials.filter((template) => template.groupNumber === number).length }))]}
+              />
+            ) : null}
+            <DataTable
+              caption={`Tutorial and lab schedules of ${cohortName}`}
+              columns={TUTORIAL_COLUMNS}
+              rows={visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)}
+              loading={loading}
+              skeletonRows={3}
+              page={currentPage}
+              pageSize={PAGE_SIZE}
+              total={visible.length}
+              onPageChange={setPage}
+              onRowClick={open}
+              rowLabel={(template) => `Open the schedule of ${templateName(template)}`}
+              empty={{
+                icon: 'calendar',
+                title: `No tutorial or lab schedules for ${cohortName} yet`,
+                description: lectures.length ? 'Generating gives every tutorial group its tutorials and labs, with a teaching assistant from the offering and a room of the right type.' : 'They are generated after the lecture schedules, which they are fitted around.',
+              }}
+            />
+          </section>
+
+          <Alert tone="locked" icon="info" title="These schedules can't be published or given to students yet.">
+            The server has no publication or student-assignment step for generated schedules. They are saved as generated and can be reviewed and changed here.
+          </Alert>
+        </>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(confirming)}
+        tone="default"
+        icon="calendar"
+        title={confirming ? `Generate the ${KIND_TEXT[confirming].noun} of ${cohortName}?` : ''}
+        description={
+          confirming === LECTURE
+            ? `Every published offering recommended for ${cohortName} in ${term?.name} gets its lectures placed. Publish all of them first: afterwards no further offering can be published for this cohort, and the schedules can be changed but not generated again.`
+            : `Every tutorial group of ${cohortName} gets its tutorials and labs placed around the saved lectures. The schedules can be changed afterwards but not generated again.`
         }
+        confirmLabel="Generate schedules"
+        loading={generation.isPending}
+        error={generation.error?.message}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => generation.mutate(confirming)}
       />
-
-      <Alert tone="locked" icon="info" title="Templates are built from published course offerings.">
-        A count below the total means a course still has a lecture, tutorial or lab group to place before the template can be published.
-      </Alert>
-
     </>
   )
 }

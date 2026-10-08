@@ -1,10 +1,14 @@
 import { majorCode } from '../utils/formatters.js'
 import { STUDENT_TYPES } from '../utils/roles.js'
 import { ACCOUNT_STATUS } from '../utils/statuses.js'
-import { DAYS } from '../utils/timetable.js'
 import apiClient, { ApiError } from './apiClient.js'
-import { getTemplates } from './templateService.js'
 
+// Deferred by the backend since 8 Oct 2026 (Belal's handoff): /schedule-assignments
+// answers 501 until students can be assigned to the generated schedule
+// templates, so the Group Assignments page shows the server's reason and
+// nothing else. The contract below is the one from before that change
+// (BACKEND_QUESTIONS.txt 9.3).
+//
 // Contract status for every function in this file: agreed with Mazen (read
 // from server/controllers/standardScheduleAssignmentController.js) and Karam
 // (the student list, server/controllers/userController.js). Every function
@@ -40,25 +44,14 @@ async function getGroupNumbers(termId) {
   return new Map(data.assignments.map((assignment) => [String(assignment.studentId), assignment.studyGroupNumber]))
 }
 
-const toGroup = (template) => ({
-  templateId: template.id,
-  major: template.major,
-  semester: template.semester,
-  group: template.group,
-  status: template.status,
-  assigned: template.assignedStudents,
-  capacity: template.remainingSeats === null ? null : template.assignedStudents + template.remainingSeats,
-  daysOff: DAYS.map((day) => day.key).filter((day) => !template.sessions.some((session) => session.day === day)),
-})
-
 // The normal students and the standard schedule groups of a term (req 30).
-// Reads the term's templates (templateService.getTemplates), GET /users/students
-// and GET /schedule-assignments?termId=.
+// Reads GET /users/students and GET /schedule-assignments?termId=. The groups
+// came from the group-based templates, which no longer exist, so there are none.
 // Returns:  { groups: [group], students: [student] }
 export async function getGroupAssignments(termId) {
-  const [{ templates }, students, groupNumbers] = await Promise.all([getTemplates(termId), getNormalStudents(), getGroupNumbers(termId)])
+  const [students, groupNumbers] = await Promise.all([getNormalStudents(), getGroupNumbers(termId)])
   return {
-    groups: templates.map(toGroup),
+    groups: [],
     students: students.map((student) => {
       const number = groupNumbers.get(String(student.id))
       return {

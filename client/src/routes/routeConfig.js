@@ -40,8 +40,8 @@ export const ROUTES = [
   // ---- Coordinator: setup
   { path: '/advisors', load: () => import('../pages/advisors/AdvisorsPage.jsx'), roles: [COORDINATOR], label: 'Advisors', group: 'Setup', icon: 'user', owner: 'Alaa', reqs: '11, 12' },
   { path: '/schedule-templates', load: () => import('../pages/templates/ScheduleTemplatesPage.jsx'), roles: [COORDINATOR], label: 'Schedule Templates', group: 'Setup', icon: 'calendar', owner: 'Omar', reqs: '28, 29' },
-  { path: '/schedule-templates/new', load: () => import('../pages/templates/ScheduleTemplateEditorPage.jsx'), roles: [COORDINATOR], label: 'New template', owner: 'Omar', reqs: '28, 29' },
-  { path: '/schedule-templates/:templateId', load: () => import('../pages/templates/ScheduleTemplateEditorPage.jsx'), roles: [COORDINATOR], label: 'Edit template', owner: 'Omar', reqs: '28, 29' },
+  // :kind is 'lectures' or 'tutorials' (TEMPLATE_KINDS in utils/templates.js).
+  { path: '/schedule-templates/:kind/:templateId', load: () => import('../pages/templates/ScheduleTemplateEditorPage.jsx'), roles: [COORDINATOR], label: 'Schedule', owner: 'Omar', reqs: '28, 29' },
 
   // ---- Administrator: academics
   { path: '/terms', load: () => import('../pages/terms/TermsPage.jsx'), roles: [ADMINISTRATOR], label: 'Academic Terms', group: 'Academics', icon: 'calendar', owner: 'Loay', reqs: '16, 17' },
