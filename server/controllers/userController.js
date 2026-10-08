@@ -32,7 +32,14 @@ export async function getMyProfile(req, res) {
         : null;
     }
 
-    profile.scheduleStatus = user.scheduleStatus ?? null;
+    // Calculated the same way as the #6 student list, so both always show the same status
+    const schedule = await Schedule.findOne({ student: user._id, status: { $in: ['active', 'processed'] } })
+      .select('updatedAt')
+      .sort({ updatedAt: -1 })
+      .lean();
+    const { workflowStatus, blockingStep } = getWorkflowState(user, schedule);
+    profile.workflowStatus = workflowStatus;
+    profile.blockingStep = blockingStep;
   }
 
   res.json(profile);
