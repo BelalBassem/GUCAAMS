@@ -1,194 +1,461 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFile } from 'node:fs/promises';
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import express from 'express';
-import { connectDB } from '../config/db.js';
 import preferencesRoutes from '../routes/preferencesRoutes.js';
-import studentDataRoutes from '../routes/studentDataRoutes.js';
-import AcademicTerm from '../models/termModel.js';
+import { authenticate } from '../config/authMiddleware.js';
 import User from '../models/userModel.js';
-import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
-import Major from '../models/majorModel.js';
-import Course from '../models/courseModel.js';
-import CourseOffering from '../models/courseOfferingModel.js';
+import AcademicTerm from '../models/termModel.js';
 import Preference from '../models/preferenceModel.js';
+import LectureScheduleTemplate from '../models/lectureScheduleTemplateModel.js';
 
-async function request(method, path, body = null, user = null) {
-  return new Promise((resolve, reject) => {
-    const app = express();
-    app.use(express.json());
+// Run with: node --import ./test/noDatabase.js --test test/req57.test.js
+const STUDENT_ID = '111111111111111111111111';
+const TERM_ID = '333333333333333333333333';
+const MAJOR_ID = '444444444444444444444444';
+const SECRET = 'req57-isolated-test-secret';
+const DAY = 86400000;
+const EMPTY = { days: {}, timeRanges: [], groups: [], note: '', priority: [] };
+const VALID = {
+  days: { MON: 'PREFER', THU: 'DAY_OFF' },
+  timeRanges: [{ id: 't1', kind: 'AVOID', from: '08:15', to: '09:45' }],
+  groups: ['3', '1'],
+  note: 'Prefer later classes.',
+  priority: ['groups', 'time:t1', 'day:THU', 'day:MON'],
+};
 
-    app.use('/api/preferences', (req, res, next) => {
-      if (user) {
-        req.user = user;
-      }
-      next();
-    }, preferencesRoutes);
-
-    app.use('/api/students', (req, res, next) => {
-      if (user) {
-        req.user = user;
-      }
-      next();
-    }, studentDataRoutes);
-
-    const server = app.listen(0, '127.0.0.1', async () => {
-      const { port } = server.address();
-      try {
-        const response = await fetch("http://127.0.0.1:" + port + path, {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: body ? JSON.stringify(body) : null,
-        });
-        const data = await response.json();
-        resolve({ status: response.status, body: data });
-      } catch (e) {
-        reject(e);
-      } finally {
-        server.close();
-      }
-    });
+function setup(t) {
+  const previousSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = SECRET;
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
   });
+
+  // Fail immediately on any real connection, query or write.
+  const forbidden = () => { throw new Error('Database access is forbidden in Req #57 tests'); };
+  t.mock.method(mongoose, 'connect', forbidden);
+  t.mock.method(mongoose, 'createConnection', forbidden);
+  t.mock.method(mongoose.Query.prototype, 'exec', forbidden);
+  t.mock.method(mongoose.Model.prototype, 'save', forbidden);
+  const writes = ['create', 'insertMany', 'bulkWrite', 'updateOne', 'updateMany', 'replaceOne',
+    'findOneAndUpdate', 'findByIdAndUpdate', 'deleteOne', 'deleteMany', 'findOneAndDelete', 'findByIdAndDelete'];
+  for (const model of [User, AcademicTerm, Preference, LectureScheduleTemplate]) {
+    for (const method of writes) {
+      if (typeof model[method] === 'function') t.mock.method(model, method, forbidden);
+    }
+  }
+
+  const state = {
+    user: {
+      _id: STUDENT_ID,
+      role: 'advising_student',
+      isActive: true,
+      tokenVersion: 0,
+      major: MAJOR_ID,
+      currentSemester: 5,
+    },
+    term: { _id: TERM_ID, advisingEnd: new Date(Date.now() + DAY) },
+    groups: [3, 1, 2],
+    saved: null,
+    reads: { term: 0, student: 0, groups: 0, preference: 0 },
+    upserts: [],
+  };
+
+  // requireAuth calls findById(...).select('+tokenVersion'); the controller awaits findById directly.
+  t.mock.method(User, 'findById', (id) => {
+    assert.equal(String(id), STUDENT_ID);
+    return {
+      select: async (fields) => {
+        assert.equal(fields, '+tokenVersion');
+        return state.user;
+      },
+      then: (resolve, reject) => {
+        state.reads.student += 1;
+        return Promise.resolve(state.user).then(resolve, reject);
+      },
+    };
+  });
+  t.mock.method(AcademicTerm, 'findOne', async (filter) => {
+    assert.deepEqual(filter, { isActive: true });
+    state.reads.term += 1;
+    return state.term;
+  });
+  t.mock.method(LectureScheduleTemplate, 'distinct', async (field, filter) => {
+    assert.equal(field, 'groupNumber');
+    assert.deepEqual(filter, {
+      academicTerm: TERM_ID,
+      major: MAJOR_ID,
+      semesterNumber: 5,
+      publicationStatus: 'published',
+    });
+    state.reads.groups += 1;
+    return [...state.groups];
+  });
+  t.mock.method(Preference, 'findOne', async (filter) => {
+    assert.deepEqual(filter, { student: STUDENT_ID, term: TERM_ID });
+    state.reads.preference += 1;
+    return state.saved;
+  });
+  // Records the upsert instead of writing it. Like MongoDB's $set of the whole
+  // preferences object, each save replaces the single stored record.
+  t.mock.method(Preference, 'findOneAndUpdate', async (filter, update, options) => {
+    state.upserts.push({ filter, update, options });
+    state.saved = {
+      updatedAt: new Date(Date.UTC(2027, 1, 1, 9, state.upserts.length)),
+      preferences: structuredClone(update.preferences),
+    };
+    return state.saved;
+  });
+
+  const token = jwt.sign({ sub: STUDENT_ID, ver: 0 }, SECRET);
+
+  function request(method, { body, authorization = `Bearer ${token}` } = {}) {
+    return new Promise((resolve, reject) => {
+      const res = {
+        statusCode: 200,
+        status(code) {
+          this.statusCode = code;
+          return this;
+        },
+        json(payload) {
+          // Match the JSON representation received by the frontend.
+          resolve({ status: this.statusCode, body: JSON.parse(JSON.stringify(payload)) });
+          return this;
+        },
+      };
+      // Router.handle receives the path after /api/preferences is mounted.
+      const req = {
+        method,
+        url: '/me',
+        body,
+        get: (name) => (name.toLowerCase() === 'authorization' ? authorization : undefined),
+      };
+      Promise.resolve(authenticate(req, res, () => {
+        preferencesRoutes.handle(req, res, (error) => {
+          reject(error ?? new Error('Preferences route did not handle request'));
+        });
+      })).catch(reject);
+    });
+  }
+
+  return { state, request };
 }
 
-async function runTest() {
-  let originalAdvisingEnd = null;
-  let termId = null;
+test('Req #57 isolated student preferences endpoints', async (t) => {
+  await t.test('production mount keeps the authenticated API path', async () => {
+    // Read only; do not import server.js because it bootstraps MongoDB.
+    const source = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+    assert.match(source, /app\.use\('\/api\/preferences', authenticate, preferencesRoutes\)/);
+  });
 
-  try {
-    await connectDB();
-    await Preference.deleteMany({});
-
-    const major = await Major.findOneAndUpdate({ name: 'CS' }, { name: 'CS' }, { upsert: true, new: true });
-    const term = await AcademicTerm.findOneAndUpdate(
-      { isActive: true },
-      {
-        isActive: true,
-        advisingEnd: new Date(Date.now() + 86400000),
-        termStart: new Date(), termEnd: new Date(), teachingStart: new Date(), teachingEnd: new Date(), advisingStart: new Date(), scheduleSwapStart: new Date(), scheduleSwapEnd: new Date()
-      },
-      { upsert: true, new: true }
-    );
-    termId = term._id;
-    originalAdvisingEnd = term.advisingEnd;
-
-    const student = await User.findOneAndUpdate(
-      { email: 'student@student.guc.edu.eg' },
-      { fullName: 'Student User', email: 'student@student.guc.edu.eg', role: 'advising_student', major: major._id, currentSemester: 1 },
-      { upsert: true, new: true }
-    );
-
-    const advisor = await User.findOneAndUpdate(
-      { email: 'advisor@guc.edu.eg' },
-      { fullName: 'Advisor User', email: 'advisor@guc.edu.eg', role: 'advisor' },
-      { upsert: true, new: true }
-    );
-
-    const coordinator = await User.findOneAndUpdate(
-      { email: 'coord@guc.edu.eg' },
-      { fullName: 'Coord User', email: 'coord@guc.edu.eg', role: 'coordinator' },
-      { upsert: true, new: true }
-    );
-
-    const course = await Course.findOneAndUpdate(
-      { code: 'CS101' },
-      { code: 'CS101', name: 'Test Course', majors: [major._id], lectureHours: 2, tutorialHours: 1, labHours: 0 },
-      { upsert: true, new: true }
-    );
-
-    const offering = await CourseOffering.findOneAndUpdate(
-      { course: course._id, term: term._id },
-      {
-        course: course._id,
-        term: term._id,
-        publicationStatus: 'published',
-        groups: [{ type: 'lecture', groupNumber: 101, meetings: [{ day: 'MON', slot: 1, room: 'R1' }] }]
-      },
-      { upsert: true, new: true }
-    );
-
-    await StandardScheduleTemplate.deleteMany({ term: term._id });
-    await StandardScheduleTemplate.create({
-      term: term._id,
-      major: major._id,
-      semester: 1,
-      studyGroupNumber: 101,
-      status: 'published',
-      createdBy: advisor._id,
-      courses: [{ offeringId: offering._id, groupIds: [offering.groups[0]._id] }]
+  for (const method of ['GET', 'PUT']) {
+    await t.test(`${method}: missing or invalid token is rejected`, async (t) => {
+      const { state, request } = setup(t);
+      for (const authorization of ['', 'Bearer invalid']) {
+        assert.equal((await request(method, { authorization, body: { preferences: VALID } })).status, 401);
+      }
+      assert.equal(state.reads.term, 0);
     });
 
-    console.log('--- Test 1: GET /api/preferences/me for advising student ---');
-    const res1 = await request('GET', '/api/preferences/me', null, { _id: student._id, role: 'advising_student' });
-    console.log('Status: ' + res1.status);
-    if (res1.status !== 200) throw new Error('Expected 200');
-    if (!res1.body.availableGroups.includes(101)) throw new Error('Missing available group 101');
+    await t.test(`${method}: inactive account is rejected`, async (t) => {
+      const { state, request } = setup(t);
+      state.user.isActive = false;
+      assert.deepEqual(await request(method, { body: { preferences: VALID } }), {
+        status: 403,
+        body: { error: 'Account is deactivated' },
+      });
+      assert.equal(state.reads.term, 0);
+    });
 
-    console.log('\n--- Test 2: PUT /api/preferences/me persists ---');
-    const prefData = {
-      preferences: {
-        days: { MON: 'PREFER' },
-        timeRanges: [{ id: 't1', kind: 'PREFER', from: '08:00', to: '10:00' }],
-        groups: ['101'],
-        note: 'Test note',
-        priority: ['day:MON']
-      }
-    };
-    const res2 = await request('PUT', '/api/preferences/me', prefData, { _id: student._id, role: 'advising_student' });
-    console.log('Status: ' + res2.status);
-    if (res2.status !== 200) throw new Error('Expected 200');
-    const saved = await Preference.findOne({ student: student._id });
-    if (saved.preferences.note !== 'Test note') throw new Error('Persistence failed');
-
-    console.log('\n--- Test 3: Invalid preferences rejected ---');
-    const res3a = await request('PUT', '/api/preferences/me', {
-      preferences: { days: { MON: 'DAY_OFF', TUE: 'DAY_OFF', WED: 'DAY_OFF' } }
-    }, { _id: student._id, role: 'advising_student' });
-    console.log('Too many days off: ' + res3a.status);
-    if (res3a.status !== 400) throw new Error('Expected 400 for too many days off');
-
-    const res3b = await request('PUT', '/api/preferences/me', {
-      preferences: { groups: ['1', '2', '3', '4'] }
-    }, { _id: student._id, role: 'advising_student' });
-    console.log('Too many groups: ' + res3b.status);
-    if (res3b.status !== 400) throw new Error('Expected 400 for too many groups');
-
-    const res3c = await request('PUT', '/api/preferences/me', {
-      preferences: { timeRanges: [{ id: 't1', from: '10:00', to: '08:00' }] }
-    }, { _id: student._id, role: 'advising_student' });
-    console.log('Invalid time range: ' + res3c.status);
-    if (res3c.status !== 400) throw new Error('Expected 400 for invalid time range');
-
-    console.log('\n--- Test 4: Saving after advisingEnd returns 403 ---');
-    await AcademicTerm.updateOne({ _id: termId }, { advisingEnd: new Date(Date.now() - 86400000) });
-    const res4 = await request('PUT', '/api/preferences/me', prefData, { _id: student._id, role: 'advising_student' });
-    console.log('Expired deadline: ' + res4.status);
-    if (res4.status !== 403) throw new Error('Expected 403 for expired deadline');
-
-    console.log('\n--- Test 5 & 6: Staff access ---');
-    const res5 = await request('GET', '/api/students/' + student._id + '/preferences', null, { _id: advisor._id, role: 'advisor' });
-    console.log('Advisor access: ' + res5.status);
-    if (res5.status !== 200) throw new Error('Expected 200 for advisor');
-
-    const res6 = await request('GET', '/api/students/' + student._id + '/preferences', null, { _id: coordinator._id, role: 'coordinator' });
-    console.log('Coordinator access: ' + res6.status);
-    if (res6.status !== 200) throw new Error('Expected 200 for coordinator');
-
-    console.log('\n--- Test 7: Student cannot access another student ---');
-    const otherStudentId = new mongoose.Types.ObjectId();
-    const res7 = await request('GET', '/api/students/' + otherStudentId + '/preferences', null, { _id: student._id, role: 'advising_student' });
-    console.log('Student accessing other: ' + res7.status);
-    if (res7.status !== 403) throw new Error('Expected 403 for student accessing other');
-
-    console.log('\n✅ All tests passed!');
-  } catch (error) {
-    console.error('\n❌ Test failed:');
-    console.error(error);
-    process.exit(1);
-  } finally {
-    if (termId && originalAdvisingEnd) {
-      await AcademicTerm.updateOne({ _id: termId }, { advisingEnd: originalAdvisingEnd });
+    for (const role of ['normal_student', 'advisor', 'coordinator', 'administrator']) {
+      await t.test(`${method}: ${role} is forbidden`, async (t) => {
+        const { state, request } = setup(t);
+        state.user.role = role;
+        assert.deepEqual(await request(method, { body: { preferences: VALID } }), {
+          status: 403,
+          body: { error: 'Access denied: only advising students can manage their preferences' },
+        });
+        assert.equal(state.reads.term, 0);
+        assert.equal(state.upserts.length, 0);
+      });
     }
-    await mongoose.connection.close();
-  }
-}
 
-runTest();
+    await t.test(`${method}: no active term returns 404`, async (t) => {
+      const { state, request } = setup(t);
+      state.term = null;
+      assert.deepEqual(await request(method, { body: { preferences: VALID } }), {
+        status: 404,
+        body: { error: 'No active academic term found' },
+      });
+      assert.equal(state.upserts.length, 0);
+    });
+  }
+
+  await t.test('GET with nothing submitted returns the empty default and sorted published groups', async (t) => {
+    const { state, request } = setup(t);
+    assert.deepEqual(await request('GET'), {
+      status: 200,
+      body: {
+        editable: true,
+        advisingDeadline: state.term.advisingEnd.toISOString(),
+        updatedAt: null,
+        availableGroups: [1, 2, 3],
+        preferences: EMPTY,
+        hasPreferences: false,
+      },
+    });
+    assert.equal(state.reads.groups, 1);
+    assert.equal(state.reads.preference, 1);
+  });
+
+  await t.test('GET returns the saved preferences and their last update time', async (t) => {
+    const { state, request } = setup(t);
+    state.saved = { updatedAt: new Date('2027-01-15T10:00:00.000Z'), preferences: VALID };
+    const response = await request('GET');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.updatedAt, '2027-01-15T10:00:00.000Z');
+    assert.deepEqual(response.body.preferences, VALID);
+    assert.equal(response.body.hasPreferences, true);
+  });
+
+  await t.test('GET reads hasPreferences from a stored record whose days are a Map', async (t) => {
+    const { state, request } = setup(t);
+    const stored = (days) => ({ updatedAt: new Date('2027-01-15T10:00:00.000Z'),
+      preferences: { days, timeRanges: [], groups: [], note: '', priority: [] } });
+    state.saved = stored(new Map([['SUN', 'AVOID']]));
+    assert.equal((await request('GET')).body.hasPreferences, true);
+    state.saved = stored(new Map());
+    assert.equal((await request('GET')).body.hasPreferences, false);
+  });
+
+  await t.test('GET of a legacy record without a note is still read correctly', async (t) => {
+    const { state, request } = setup(t);
+    state.saved = { updatedAt: new Date('2027-01-15T10:00:00.000Z'),
+      preferences: { days: {}, timeRanges: [], groups: [], priority: [] } };
+    const response = await request('GET');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.hasPreferences, false);
+  });
+
+  await t.test('GET with no published groups returns an empty list', async (t) => {
+    const { state, request } = setup(t);
+    state.groups = [];
+    assert.deepEqual((await request('GET')).body.availableGroups, []);
+  });
+
+  await t.test('GET after the advising deadline is read-only', async (t) => {
+    const { state, request } = setup(t);
+    state.term.advisingEnd = new Date(Date.now() - DAY);
+    const response = await request('GET');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.editable, false);
+  });
+
+  await t.test('PUT upserts the student and active-term preferences and returns the saved state', async (t) => {
+    const { state, request } = setup(t);
+    const response = await request('PUT', { body: { preferences: VALID } });
+    assert.deepEqual(response, {
+      status: 200,
+      body: {
+        editable: true,
+        advisingDeadline: state.term.advisingEnd.toISOString(),
+        updatedAt: '2027-02-01T09:01:00.000Z',
+        availableGroups: [1, 2, 3],
+        preferences: VALID,
+        hasPreferences: true,
+      },
+    });
+    assert.deepEqual(state.upserts, [{
+      filter: { student: STUDENT_ID, term: TERM_ID },
+      update: { preferences: VALID },
+      options: { upsert: true, returnDocument: 'after', runValidators: true },
+    }]);
+  });
+
+  await t.test('PUT updates an existing submission', async (t) => {
+    const { state, request } = setup(t);
+    state.saved = { updatedAt: new Date('2027-01-15T10:00:00.000Z'), preferences: VALID };
+    const updated = { ...VALID, note: 'Updated note.', priority: ['day:MON', 'groups', 'time:t1', 'day:THU'] };
+    const response = await request('PUT', { body: { preferences: updated } });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.preferences, updated);
+    assert.equal(state.upserts.length, 1);
+  });
+
+  // Every field is optional; empty means no preferences.
+  for (const [name, preferences] of [
+    ['an empty object', {}],
+    ['every field explicitly empty', EMPTY],
+    ['a whitespace-only note', { note: '   ' }],
+  ]) {
+    await t.test(`PUT accepts ${name} as no preferences`, async (t) => {
+      const { state, request } = setup(t);
+      const response = await request('PUT', { body: { preferences } });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.hasPreferences, false);
+      assert.deepEqual(response.body.preferences, EMPTY);
+      assert.deepEqual(state.upserts[0].update, { preferences: EMPTY });
+    });
+  }
+
+  for (const [name, preferences] of [
+    ['only a preferred day', { days: { MON: 'PREFER' } }],
+    ['only an avoided day', { days: { SAT: 'AVOID' } }],
+    ['only a day off', { days: { THU: 'DAY_OFF' } }],
+    ['only a preferred time range', { timeRanges: [{ id: 't1', kind: 'PREFER', from: '08:15', to: '09:45' }] }],
+    ['only an avoided time range', { timeRanges: [{ id: 't1', kind: 'AVOID', from: '14:45', to: '16:15' }] }],
+    ['only a preferred group', { groups: ['2'] }],
+    ['only a note', { note: 'Morning classes please.' }],
+    ['preferences without any priority', { days: { MON: 'PREFER' }, groups: ['1'] }],
+  ]) {
+    await t.test(`PUT accepts ${name}`, async (t) => {
+      const { state, request } = setup(t);
+      const response = await request('PUT', { body: { preferences } });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.hasPreferences, true);
+      assert.deepEqual(response.body.preferences, { ...EMPTY, ...preferences });
+      assert.equal(state.upserts.length, 1);
+    });
+  }
+
+  await t.test('PUT stores the trimmed note and drops the server range _id sent back', async (t) => {
+    const { state, request } = setup(t);
+    const preferences = { note: '  Hello  ',
+      timeRanges: [{ _id: 'abc', id: 't1', kind: 'PREFER', from: '08:15', to: '09:45' }] };
+    assert.equal((await request('PUT', { body: { preferences } })).status, 200);
+    assert.deepEqual(state.upserts[0].update.preferences, { ...EMPTY, note: 'Hello',
+      timeRanges: [{ id: 't1', kind: 'PREFER', from: '08:15', to: '09:45' }] });
+  });
+
+  await t.test('the latest save always determines the current state', async (t) => {
+    const { state, request } = setup(t);
+    const steps = [
+      [{}, false, EMPTY],
+      [{ days: { MON: 'PREFER' }, priority: ['day:MON'] }, true, { ...EMPTY, days: { MON: 'PREFER' }, priority: ['day:MON'] }],
+      [EMPTY, false, EMPTY],
+      [{ groups: ['2'] }, true, { ...EMPTY, groups: ['2'] }],
+      [{ note: 'Only a note now.' }, true, { ...EMPTY, note: 'Only a note now.' }],
+      [{}, false, EMPTY],
+    ];
+    for (const [index, [preferences, hasPreferences, expected]] of steps.entries()) {
+      const saved = await request('PUT', { body: { preferences } });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.body.hasPreferences, hasPreferences, `PUT step ${index + 1}`);
+      const current = await request('GET');
+      assert.equal(current.body.hasPreferences, hasPreferences, `GET step ${index + 1}`);
+      assert.deepEqual(current.body.preferences, expected, `GET step ${index + 1}`);
+      assert.equal(current.body.updatedAt, saved.body.updatedAt);
+    }
+    // One record per student and term, always fully replaced.
+    assert.equal(state.upserts.length, steps.length);
+    for (const upsert of state.upserts) assert.deepEqual(upsert.filter, { student: STUDENT_ID, term: TERM_ID });
+  });
+
+  for (const [name, body] of [
+    ['a missing preferences field', {}],
+    ['a missing body', undefined],
+    ['null preferences', { preferences: null }],
+    ['a list', { preferences: [] }],
+    ['text', { preferences: 'MON' }],
+    ['a number', { preferences: 5 }],
+  ]) {
+    await t.test(`PUT rejects ${name} and keeps the saved preferences`, async (t) => {
+      const { state, request } = setup(t);
+      state.saved = { updatedAt: new Date('2027-01-15T10:00:00.000Z'), preferences: VALID };
+      const response = await request('PUT', { body });
+      assert.equal(response.status, 400);
+      assert.equal(typeof response.body.error, 'string');
+      assert.equal(state.upserts.length, 0);
+      assert.deepEqual((await request('GET')).body.preferences, VALID);
+    });
+  }
+
+  const range = (fields) => ({ id: 't1', kind: 'PREFER', from: '08:15', to: '09:45', ...fields });
+  for (const [name, preferences, error] of [
+    ['more than 2 days off', { days: { MON: 'DAY_OFF', TUE: 'DAY_OFF', WED: 'DAY_OFF' } }, 'You can ask for at most 2 days off'],
+    ['more than 3 groups', { groups: ['1', '2', '3', '4'] }, 'You can choose at most 3 preferred groups'],
+    ['a range ending before it starts', { timeRanges: [range({ from: '10:00', to: '08:15' })] },
+      'Time range t1 is invalid: end time must be after start time'],
+    ['a range ending when it starts', { timeRanges: [range({ id: 't2', from: '08:15', to: '08:15' })] },
+      'Time range t2 is invalid: end time must be after start time'],
+    ['an unknown preference field', { colour: 'red' }, 'Unknown preference field: colour'],
+    ['days that are not an object', { days: ['MON'] }, 'days must be an object'],
+    ['an unknown day', { days: { FRI: 'PREFER' } }, 'Unknown day: FRI'],
+    ['an unknown day choice', { days: { MON: 'BANANA' } }, 'Day MON must be one of PREFER, AVOID, DAY_OFF'],
+    ['a null day choice', { days: { MON: null } }, 'Day MON must be one of PREFER, AVOID, DAY_OFF'],
+    ['time ranges that are not a list', { timeRanges: {} }, 'timeRanges must be a list'],
+    ['a time range that is not an object', { timeRanges: ['08:15'] }, 'Each time range must be an object'],
+    ['an extra time-range field', { timeRanges: [range({ room: 'C7' })] }, 'A time range may only contain id, kind, from and to'],
+    ['a time range without an id', { timeRanges: [range({ id: ' ' })] }, 'Each time range needs an id'],
+    ['a duplicate time-range id', { timeRanges: [range(), range({ from: '10:00', to: '11:30' })] }, 'Time range t1 is listed twice'],
+    ['an unknown time-range kind', { timeRanges: [range({ kind: 'BOGUS' })] }, 'Time range t1 kind must be one of PREFER, AVOID'],
+    ['a missing time-range kind', { timeRanges: [range({ kind: undefined })] }, 'Time range t1 kind must be one of PREFER, AVOID'],
+    ['a malformed time', { timeRanges: [range({ from: 'aa', to: 'zz' })] }, 'Time range t1 times must use HH:mm'],
+    ['an out-of-range time', { timeRanges: [range({ to: '24:00' })] }, 'Time range t1 times must use HH:mm'],
+    ['groups that are not a list', { groups: 'abc' }, 'groups must be a list'],
+    ['a numeric group', { groups: [2] }, 'Each preferred group must be a positive group number'],
+    ['a non-numeric group', { groups: ['A'] }, 'Each preferred group must be a positive group number'],
+    ['group zero', { groups: ['0'] }, 'Each preferred group must be a positive group number'],
+    ['a duplicate group', { groups: ['2', '2'] }, 'A preferred group is listed twice'],
+    ['a note that is not text', { note: 42 }, 'note must be text'],
+    ['a note over 500 characters', { note: 'x'.repeat(501) }, 'The note can be at most 500 characters'],
+    ['priority that is not a list', { priority: 'groups' }, 'priority must be a list'],
+    ['priority for an unsubmitted day', { days: { MON: 'PREFER' }, priority: ['day:TUE'] },
+      'Priority entry day:TUE does not match a submitted preference'],
+    ['priority for an unknown time range', { timeRanges: [range()], priority: ['time:t9'] },
+      'Priority entry time:t9 does not match a submitted preference'],
+    ['priority for groups when none were chosen', { priority: ['groups'] },
+      'Priority entry groups does not match a submitted preference'],
+    ['a non-text priority entry', { groups: ['1'], priority: [1] }, 'Priority entry 1 does not match a submitted preference'],
+    ['a duplicate priority entry', { groups: ['1'], priority: ['groups', 'groups'] }, 'A priority entry is listed twice'],
+  ]) {
+    await t.test(`PUT rejects ${name} without saving`, async (t) => {
+      const { state, request } = setup(t);
+      assert.deepEqual(await request('PUT', { body: { preferences } }), { status: 400, body: { error } });
+      assert.equal(state.upserts.length, 0);
+    });
+  }
+
+  await t.test('PUT rejects invalid values when updating an existing record and keeps it', async (t) => {
+    const { state, request } = setup(t);
+    state.saved = { updatedAt: new Date('2027-01-15T10:00:00.000Z'), preferences: VALID };
+    const response = await request('PUT', { body: { preferences: { ...VALID, note: 'x'.repeat(501) } } });
+    assert.equal(response.status, 400);
+    assert.equal(state.upserts.length, 0);
+    assert.deepEqual((await request('GET')).body.preferences, VALID);
+  });
+
+  await t.test('PUT accepts the exact limits: 2 days off, 3 groups and a 500-character note', async (t) => {
+    const { state, request } = setup(t);
+    const preferences = { days: { MON: 'DAY_OFF', TUE: 'DAY_OFF' }, groups: ['1', '2', '3'], note: 'x'.repeat(500) };
+    assert.equal((await request('PUT', { body: { preferences } })).status, 200);
+    assert.equal(state.upserts.length, 1);
+  });
+
+  for (const [name, offset] of [['after', -DAY], ['exactly at', 0]]) {
+    await t.test(`PUT ${name} the advising deadline returns 403 without saving`, async (t) => {
+      const { state, request } = setup(t);
+      state.term.advisingEnd = new Date(Date.now() + offset);
+      assert.deepEqual(await request('PUT', { body: { preferences: VALID } }), {
+        status: 403,
+        body: { error: 'The advising deadline has passed; preferences can no longer be changed' },
+      });
+      assert.equal(state.upserts.length, 0);
+    });
+  }
+
+  await t.test('connection, query and write guards are active', async (t) => {
+    setup(t);
+    assert.throws(() => mongoose.connect('mongodb://forbidden'), /forbidden/);
+    assert.throws(() => mongoose.createConnection('mongodb://forbidden'), /forbidden/);
+    assert.throws(() => User.find().exec(), /forbidden/);
+    for (const model of [User, AcademicTerm, LectureScheduleTemplate]) {
+      assert.throws(() => model.create({}), /forbidden/);
+      assert.throws(() => model.updateOne({}, {}), /forbidden/);
+      assert.throws(() => model.deleteMany({}), /forbidden/);
+    }
+    assert.throws(() => Preference.deleteMany({}), /forbidden/);
+  });
+});
