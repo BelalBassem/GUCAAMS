@@ -2,18 +2,12 @@ import Joi from 'joi';
 import mongoose from 'mongoose';
 import User, { ADVISING_REASONS, PENDING_REQUEST_TYPES, closedAdvisorHistory } from '../models/userModel.js';
 import Major from '../models/majorModel.js';
-import Schedule from '../models/scheduleModel.js';
+import StudentSchedule from '../models/studentScheduleModel.js';
 import { getWorkflowState } from './userController.js';
 
 const assignAdvisorSchema = Joi.object({
   advisorId: Joi.string().hex().length(24).required(),
 });
-
-// Advising-student schedule statuses as listed in requirement #6; matched against the stored scheduleStatus
-const ADVISING_SCHEDULE_STATUSES = [
-  'Not Started', 'Draft', 'Ready for Student Review', 'Change Request Pending', 'Pending Approval',
-  'Awaiting Payment Choice', 'Deferred to Next Installment', 'Ready to Process', 'Processed', 'Reopened',
-];
 
 // Labels use the requirements' wording (#59 for reasons; #40, #64, #83 and #108 for requests)
 const ADVISING_REASON_LABELS = {
@@ -45,9 +39,16 @@ const listQuerySchema = Joi.object({
   majorId: Joi.string().trim().allow('').hex().length(24)
     .messages({ 'string.hex': 'majorId must be a valid id', 'string.length': 'majorId must be a valid id' }),
   advisingReason: oneOf('advisingReason', ADVISING_REASONS),
-  scheduleStatus: oneOf('scheduleStatus', ADVISING_SCHEDULE_STATUSES),
+  // The calculated workflow status (#6), as shown in the list: its label ("No Schedule Yet") or code (NO_SCHEDULE_YET)
+  scheduleStatus: Joi.string().trim().allow('').max(100).pattern(/^[A-Za-z_ ]+$/)
+    .messages({ 'string.pattern.base': 'scheduleStatus must be a workflow status, e.g. "No Schedule Yet"', 'string.base': 'scheduleStatus must be a single value' }),
   pendingRequestType: oneOf('pendingRequestType', PENDING_REQUEST_TYPES),
 }).unknown(true);
+
+// "No Schedule Yet" and NO_SCHEDULE_YET both become NO_SCHEDULE_YET
+function toStatusCode(text) {
+  return text.trim().toUpperCase().replace(/\s+/g, '_');
+}
 
 function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -135,7 +136,8 @@ export async function assignAdvisor(req, res, next) {
 // #50 - View a list of all advising students, including students assigned to other advisors
 // #51 - ?search= matches part of the student ID, full name or GUC email, ignoring case
 // #52 - ?advisorId= (id, "me" or "none"), majorId, advisingReason, scheduleStatus and pendingRequestType.
-// All given filters and the search must match.
+// All given filters and the search must match. scheduleStatus matches the calculated status shown in the
+// list (#6's getWorkflowState), so the filter and the status column always agree.
 export async function listAdvisingStudents(req, res, next) {
   const { error, value } = listQuerySchema.validate(req.query);
   if (error) return res.status(400).json({ error: error.details[0].message });
@@ -151,11 +153,13 @@ export async function listAdvisingStudents(req, res, next) {
   if (value.majorId) conditions.push({ major: value.majorId });
   // Array fields match when they contain the value
   if (value.advisingReason) conditions.push({ advisingReasons: value.advisingReason });
-  if (value.scheduleStatus) conditions.push({ scheduleStatus: value.scheduleStatus });
   if (value.pendingRequestType) conditions.push({ pendingRequestTypes: value.pendingRequestType });
 
   try {
-    return res.json({ students: await findAdvisingStudents({ $and: conditions }) });
+    const students = await findAdvisingStudents({ $and: conditions });
+    // The status is calculated, not stored, so it is filtered after it is worked out
+    const status = value.scheduleStatus ? toStatusCode(value.scheduleStatus) : null;
+    return res.json({ students: status ? students.filter((student) => student.workflowStatus === status) : students });
   } catch (listError) {
     return next(listError);
   }
@@ -188,9 +192,8 @@ async function findAdvisingStudents(filter) {
     .sort({ fullName: 1 });
 
   // Same schedule lookup as #6, so the shared workflow state is calculated from the same input
-  const schedules = await Schedule.find({
+  const schedules = await StudentSchedule.find({
     student: { $in: students.map((student) => student._id) },
-    status: { $in: ['active', 'processed'] },
   })
     .select('student updatedAt')
     .sort({ updatedAt: -1 });
@@ -201,7 +204,7 @@ async function findAdvisingStudents(filter) {
   }
 
   return students.map((student) => {
-    const { workflowStatus, blockingStep } = getWorkflowState(student, scheduleByStudent.get(String(student._id)));
+    const { workflowStatus, workflowStatusLabel, blockingStep } = getWorkflowState(student, scheduleByStudent.get(String(student._id)));
     return {
       id: student._id,
       fullName: student.fullName,
@@ -212,11 +215,13 @@ async function findAdvisingStudents(filter) {
       currentSemester: student.currentSemester ?? null,
       academicStanding: student.academicStanding ?? null,
       accountStatus: student.isActive ? 'ACTIVE' : 'INACTIVE',
+      // The separate advising-stage field, kept as it is; the status column and the #52 filter use workflowStatus
       scheduleStatus: student.scheduleStatus ?? null,
       assignedAdvisor: serializePerson(student.assignedAdvisor),
       advisingReasons: student.advisingReasons ?? [],
       pendingRequestTypes: student.pendingRequestTypes ?? [],
       workflowStatus,
+      workflowStatusLabel,
       blockingStep,
       updatedAt: student.updatedAt,
     };
@@ -226,15 +231,17 @@ async function findAdvisingStudents(filter) {
 // #52 - The values the filters accept, so the page shows real advisors and majors instead of fixed lists
 export async function getFilterOptions(req, res, next) {
   try {
-    const [advisors, majors] = await Promise.all([
+    const [advisors, majors, students] = await Promise.all([
       User.find({ role: 'advisor' }).select('fullName email').sort({ fullName: 1 }),
       Major.find().select('name').sort({ name: 1 }),
+      findAdvisingStudents({ role: 'advising_student' }),
     ]);
     return res.json({
       advisors: advisors.map(serializePerson),
       majors: majors.map((major) => ({ id: major._id, name: major.name })),
       advisingReasons: ADVISING_REASONS.map((value) => ({ value, label: ADVISING_REASON_LABELS[value] })),
-      scheduleStatuses: ADVISING_SCHEDULE_STATUSES,
+      // The calculated statuses advising students currently have, as shown in the list
+      scheduleStatuses: [...new Set(students.map((student) => student.workflowStatusLabel).filter(Boolean))].sort(),
       pendingRequestTypes: PENDING_REQUEST_TYPES.map((value) => ({ value, label: PENDING_REQUEST_TYPE_LABELS[value] })),
     });
   } catch (error) {

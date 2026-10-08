@@ -35,6 +35,9 @@ test('models use exactly the requested collection names and cohort/student uniqu
     value.saturday[0].oddWeeks = meeting(component);
     const document = new Model(value);
     await document.validate();
+    assert.equal(document.publicationStatus, 'draft');
+    await assert.rejects(new Model({ ...value, publicationStatus: 'unknown' }).validate());
+    await new Model({ ...value, publicationStatus: 'published' }).validate();
     assert.equal(document.offeringIds.length, 1);
     assert.equal(flattenTemplate(document)[0].courseOffering.toString(), value.saturday[0].oddWeeks.courseOffering);
     assert.ok(Model.schema.indexes().some(([fields, options]) => options.unique && fields.academicTerm && fields.major && fields.groupNumber));

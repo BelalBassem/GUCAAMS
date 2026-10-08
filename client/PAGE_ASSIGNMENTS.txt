@@ -562,9 +562,8 @@ Also owns everything shared in client/.
    My Courses                       schedule/MyCoursesPage.jsx            32, 33
    Schedule Swap                    schedule/ScheduleSwapPage.jsx         34
    Preferences                      preferences/PreferencesPage.jsx       57
-   Schedule Templates (list)        templates/ScheduleTemplatesPage.jsx   28, 29
+   Schedule Templates (list)        templates/ScheduleTemplatesPage.jsx   28, 29, 30 (group assignment is its section 3)
    Schedule Template editor         templates/ScheduleTemplateEditorPage.jsx  28, 29
-   Group Assignments                templates/GroupAssignmentsPage.jsx    30
    Course Offerings (list)          offerings/OfferingsPage.jsx           22, 27
    Course Offering form             offerings/OfferingFormPage.jsx        22
    Course Offering detail           offerings/OfferingDetailPage.jsx      23, 25, 26

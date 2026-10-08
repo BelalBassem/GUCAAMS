@@ -7,7 +7,7 @@ import Major from './models/majorModel.js';
 
 // Demo values for the #52 filters (advisor, major, advising reason, schedule status, pending-request type)
 // on the data that is already in the database. No user is created and no field is added: 6 existing
-// advising students get a scheduleStatus, advisingReasons and pendingRequestTypes, and 4 of them are
+// advising students get advisingReasons and pendingRequestTypes, and 4 of them are
 // assigned to 2 existing advisors the same way #14 does it (with an advisorHistory entry).
 // Students and advisors are picked in a fixed order, so running it again sets the same values.
 // A student already assigned to someone else is left alone. Preview by default; pass --apply to write.
@@ -19,12 +19,12 @@ const DMET = 'Digital Media Engineering and Technology';
 
 // advisor: 'A' or 'B' (the first two advisors by email) or null (left unassigned)
 const DEMO_ROWS = [
-  { scheduleStatus: 'Draft', advisingReasons: ['PROBATION'], pendingRequestTypes: ['SLOT_CHANGE'], advisor: 'A' },
-  { scheduleStatus: 'Ready for Student Review', advisingReasons: ['FAILED_COURSES', 'UNATTENDED_COURSES'], pendingRequestTypes: ['EXTRA_HOURS', 'EXIT_EXAM'], advisor: 'B' },
-  { scheduleStatus: 'Not Started', advisingReasons: ['UNDECLARED_MAJOR'], pendingRequestTypes: ['NONE'], advisor: null },
-  { scheduleStatus: 'Pending Approval', advisingReasons: ['TRANSFER', 'PROBATION'], pendingRequestTypes: ['MANDATORY_COURSE_REMOVAL', 'SLOT_CHANGE'], advisor: 'A' },
-  { scheduleStatus: 'Processed', advisingReasons: ['UNATTENDED_COURSES'], pendingRequestTypes: ['NONE'], advisor: 'B' },
-  { scheduleStatus: 'Reopened', advisingReasons: ['FAILED_COURSES'], pendingRequestTypes: ['NONE'], advisor: null },
+  { advisingReasons: ['PROBATION'], pendingRequestTypes: ['SLOT_CHANGE'], advisor: 'A' },
+  { advisingReasons: ['FAILED_COURSES', 'UNATTENDED_COURSES'], pendingRequestTypes: ['EXTRA_HOURS', 'EXIT_EXAM'], advisor: 'B' },
+  { advisingReasons: ['UNDECLARED_MAJOR'], pendingRequestTypes: ['NONE'], advisor: null },
+  { advisingReasons: ['TRANSFER', 'PROBATION'], pendingRequestTypes: ['MANDATORY_COURSE_REMOVAL', 'SLOT_CHANGE'], advisor: 'A' },
+  { advisingReasons: ['UNATTENDED_COURSES'], pendingRequestTypes: ['NONE'], advisor: 'B' },
+  { advisingReasons: ['FAILED_COURSES'], pendingRequestTypes: ['NONE'], advisor: null },
 ];
 
 // The students the rows apply to: ordered by student ID, with one DMET student in row 2 so both majors appear.
@@ -61,7 +61,7 @@ export async function runAdvisingFilterSeed({ apply = false } = {}) {
     else if (target && current) assignment = 'SKIP assignment: already assigned to someone else';
     else if (target) assignment = `assign to ${row.advisor}`;
     else if (current) assignment = 'keeps its existing advisor';
-    console.log(`  ${student.studentId} ${student.email}: ${row.scheduleStatus}, reasons [${row.advisingReasons}], requests [${row.pendingRequestTypes}], ${assignment}`);
+    console.log(`  ${student.studentId} ${student.email}: reasons [${row.advisingReasons}], requests [${row.pendingRequestTypes}], ${assignment}`);
     return { student, row, target, assign: assignment.startsWith('assign to') };
   });
   if (!apply) {
@@ -71,7 +71,7 @@ export async function runAdvisingFilterSeed({ apply = false } = {}) {
 
   for (const { student, row, target, assign } of plan) {
     // Through the model, so the schema's allowed values are enforced
-    student.set({ scheduleStatus: row.scheduleStatus, advisingReasons: row.advisingReasons, pendingRequestTypes: row.pendingRequestTypes });
+    student.set({ advisingReasons: row.advisingReasons, pendingRequestTypes: row.pendingRequestTypes });
     await student.save();
     if (!assign) continue;
     // Same single write as #14: pointer and history change together, only if still unassigned

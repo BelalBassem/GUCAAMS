@@ -86,8 +86,8 @@ export default function StudentScheduleTab({ student }) {
           }
           action={
             !isAdvising && user.role === ROLES.COORDINATOR ? (
-              <Button to="/group-assignments" icon="layers">
-                Go to Group Assignments
+              <Button to="/schedule-templates" icon="calendar">
+                Go to Schedule Templates
               </Button>
             ) : null
           }

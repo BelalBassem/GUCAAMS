@@ -53,8 +53,8 @@ export async function login({ email, password }) {
 // GET /users/me
 // Response: { id, fullName, email, role } plus, for students,
 //   { studentId, studentType, major (name), majorId, currentSemester, academicStanding (free
-//     text), workflowStatus (calculated as in the student list; null for a normal student with
-//     no schedule), blockingStep, assignedAdvisor: { fullName, email } | null (advising students only) }
+//     text), workflowStatus (calculated as in the student list: 'NO_SCHEDULE_YET' or
+//     'SCHEDULE_ASSIGNED'), blockingStep, assignedAdvisor: { fullName, email } | null (advising students only) }
 // Returns { user } in the app's shape; the workflow status is the user's scheduleStatus.
 export async function getCurrentUser() {
   const { data } = await apiClient.get('/users/me')

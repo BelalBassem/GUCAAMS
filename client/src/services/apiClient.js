@@ -34,10 +34,12 @@ export function writeSession(session) {
 
 // One error shape for every failed request, so pages can show the server's reason.
 export class ApiError extends Error {
-  constructor({ message, status = 0, fieldErrors = {}, cause } = {}) {
+  constructor({ message, status = 0, code = null, fieldErrors = {}, cause } = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    // The server's name for the reason ('ACTIVE_TERM_REQUIRED'), when it sends one.
+    this.code = code
     // { fieldName: 'message' } when the server rejects specific fields.
     this.fieldErrors = fieldErrors
     this.cause = cause
@@ -108,7 +110,7 @@ apiClient.interceptors.response.use(
       else if (status >= 500) message = 'The server had a problem. Try again in a moment.'
       else message = 'The request could not be completed.'
     }
-    return Promise.reject(new ApiError({ message, status, fieldErrors: body?.fieldErrors ?? body?.errors ?? {}, cause: error }))
+    return Promise.reject(new ApiError({ message, status, code: body?.code ?? null, fieldErrors: body?.fieldErrors ?? body?.errors ?? {}, cause: error }))
   },
 )
 

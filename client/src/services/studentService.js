@@ -1,6 +1,6 @@
 import { majorCode } from '../utils/formatters.js'
 import { STUDENT_TYPES } from '../utils/roles.js'
-import { ACCOUNT_STATUS, statusLabel } from '../utils/statuses.js'
+import { ACCOUNT_STATUS, NORMAL_STATUS, statusLabel } from '../utils/statuses.js'
 import apiClient from './apiClient.js'
 import { toRole, toStatus } from './authService.js'
 
@@ -14,7 +14,7 @@ import { toRole, toStatus } from './authService.js'
 //       studentType ('NORMAL' | 'ADVISING'), major (code), majorId, currentSemester,
 //       academicStanding,   an ACADEMIC_STANDING value, or the server's text when it names none
 //       assignedAdvisor,    { id, fullName, email }, or null (always null for a normal student)
-//       workflowStatus,     calculated by the server; null for a normal student with no schedule
+//       workflowStatus,     calculated by the server: 'NO_SCHEDULE_YET' or 'SCHEDULE_ASSIGNED' so far
 //       blockingStep,       text, or null
 //       accountStatus ('ACTIVE' | 'INACTIVE'), updatedAt (ISO) }
 
@@ -115,7 +115,9 @@ export async function getAdvisingFilterOptions() {
   return {
     advisors: data.advisors.map((advisor) => ({ value: String(advisor.id), label: advisor.fullName })),
     majors: data.majors.map((major) => ({ value: String(major.id), label: majorCode(major.name) })),
-    scheduleStatuses: data.scheduleStatuses.map((status) => ({ value: status, label: status })),
+    // The server's list has the advising statuses only; a student with no schedule
+    // is 'No Schedule Yet' in the rows, so the filter offers that too.
+    scheduleStatuses: [...new Set([statusLabel(NORMAL_STATUS.NO_SCHEDULE_YET), ...data.scheduleStatuses])].map((status) => ({ value: status, label: status })),
     pendingRequestTypes: data.pendingRequestTypes,
   }
 }

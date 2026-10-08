@@ -36,6 +36,15 @@ test('legacy tutorial/lab records consolidate under one stable ID without moving
   assert.equal(consolidateTutorialTemplates([tutorial, lab, other]).length, 2);
 });
 
+test('consolidation preserves publication when any component was already published', () => {
+  const [tutorial, lab] = documents();
+  tutorial.publicationStatus = 'draft';
+  lab.publicationStatus = 'published';
+  const [plan] = consolidateTutorialTemplates([tutorial, lab]);
+  assert.equal(plan.document.publicationStatus, 'published');
+  assert.equal(consolidateTutorialTemplates([plan.document])[0].changed, false);
+});
+
 test('migration preflight rejects overlapping or inconsistent records but permits opposite alternating weeks', () => {
   const [tutorial, lab] = documents();
   lab.saturday[0].everyWeek = lab.sunday[0].everyWeek;

@@ -1,11 +1,6 @@
 import Joi from 'joi';
 import * as service from './generatedScheduleTemplateService.js';
-
-const objectId = Joi.string().hex().length(24).lowercase();
-const cohort = {
-  academicTermId: objectId.required(), majorId: objectId.required(), semesterNumber: Joi.number().integer().min(1).required(),
-};
-const cohortSchema = Joi.object(cohort).unknown(false).required();
+import { objectId, cohortSchema, toCohort } from '../config/generatedScheduleCohort.js';
 const meeting = Joi.object({
   courseOffering: objectId.required(), room: objectId.required(),
   componentType: Joi.string().valid('LECTURE', 'TUTORIAL', 'LAB').required(),
@@ -14,7 +9,6 @@ const meeting = Joi.object({
 }).unknown(false).allow(null).required();
 const slot = Joi.object({ everyWeek: meeting, oddWeeks: meeting, evenWeeks: meeting }).unknown(false).required();
 const patchSchema = Joi.object(Object.fromEntries(service.DAY_FIELDS.map((day) => [day, Joi.array().items(slot).length(5)]))).unknown(false).min(1).required();
-const toCohort = ({ academicTermId, majorId, semesterNumber }) => ({ academicTerm: academicTermId, major: majorId, semesterNumber });
 
 export function handleTemplateError(error, res, next) {
   if (error.status) return res.status(error.status).json({ error: error.message, code: error.code });
