@@ -3,7 +3,7 @@ import Tutorial from '../models/tutorialScheduleTemplateModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
-import User from '../models/userModel.js';
+import User, { STUDENT_ROLES } from '../models/userModel.js';
 import Room from '../models/roomModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { TEACHING_SLOTS } from '../config/teachingTimetable.js';
@@ -44,9 +44,9 @@ export async function generateTemplates(kind, cohort) {
     let groupCount;
     let subgroupCount = 0;
     if (kind === 'LECTURE') {
-      studentCount = await User.countDocuments({ role: 'normal_student', isActive: true, major: cohort.major,
+      studentCount = await User.countDocuments({ role: { $in: STUDENT_ROLES }, isActive: true, major: cohort.major,
         currentSemester: cohort.semesterNumber }).session(session);
-      if (!studentCount) throw scheduleError('No active normal students match this major and semester');
+      if (!studentCount) throw scheduleError('No active students match this major and semester');
       const sizes = balancedSizes(studentCount, CAPACITIES.LECTURE);
       groupCount = sizes.length;
       sizes.forEach((plannedStudentCount, index) => documents.push({ ...cohort, groupNumber: index + 1, plannedStudentCount, ...emptyDays() }));

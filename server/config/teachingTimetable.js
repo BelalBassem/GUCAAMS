@@ -9,9 +9,11 @@ export const TEACHING_SLOTS = [
 ];
 const plain = (entry) => entry.toObject ? entry.toObject() : { ...entry };
 const normalized = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-export const instructorMatches = (first, second) => first.email && second.email
-  ? normalized(first.email) === normalized(second.email)
-  : Boolean(normalized(first.name)) && normalized(first.name) === normalized(second.name);
+export const instructorMatches = (first, second) => first.userId && second.userId
+  ? String(first.userId) === String(second.userId)
+  : first.email && second.email
+    ? normalized(first.email) === normalized(second.email)
+    : Boolean(normalized(first.name)) && normalized(first.name) === normalized(second.name);
 
 export function groupInstructorRosterIssues(group, roster) {
   return (group.instructors ?? []).filter((teacher) => !(roster ?? []).some((staff) => instructorMatches(teacher, staff)))

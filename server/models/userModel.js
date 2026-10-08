@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { TEACHING_ROLES, teachingMajorCode } from '../config/teachingMajors.js';
 
 // 'staff' is an ordinary staff member. A Coordinator adds a staff member to the advising system,
 // which makes their role 'advisor', and removing them makes it 'staff' again (#11, #12).
@@ -61,6 +62,7 @@ const userSchema = new mongoose.Schema(
       match: [/^\d{2}-\d{4,5}$/, 'Student ID must look like 61-2436 or 64-12345'],
     },
     major: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
+    teachingMajor: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
     currentSemester: { type: Number, min: 1 },
     academicStanding: { type: String, trim: true },
     // Current advisor, set by advisor assignment (#14); only applies to advising students
@@ -97,6 +99,21 @@ const userSchema = new mongoose.Schema(
 
 // Used when an advisor is removed and when filtering students by advisor
 userSchema.index({ assignedAdvisor: 1 });
+
+// Legacy accounts may lack this until seed:users is run. Validate new values
+// without making unrelated account/password updates depend on a backfill.
+userSchema.pre('validate', async function () {
+  if (!this.teachingMajor || (!this.isModified('teachingMajor') && !this.isModified('role'))) return;
+  if (!TEACHING_ROLES.includes(this.role)) {
+    this.invalidate('teachingMajor', 'Only staff, advisors and coordinators can have a teaching major');
+    return;
+  }
+  // Read only: do not register a Major model or create its collection/indexes.
+  const major = await this.constructor.db.collection('majors').findOne(
+    { _id: this.teachingMajor }, { projection: { name: 1 } },
+  );
+  if (!teachingMajorCode(major)) this.invalidate('teachingMajor', 'Teaching major must reference an existing CSEN or DMET major');
+});
 
 // The assigned advisor only belongs to advising students. Checked only when it changes, so saves elsewhere
 // (e.g. password reset) never fail because of existing data.
