@@ -393,28 +393,48 @@ function authenticatedRequests(t) {
   let user;
   t.mock.method(User, 'findById', () => query(user));
   const token = jwt.sign({ sub: userId, ver: 0 }, process.env.JWT_SECRET);
-  return (router, method, url, role, authorization = `Bearer ${token}`) => {
+  return (router, method, url, role, authorization = `Bearer ${token}`, queryValues = {}) => {
     user = { _id: userId, role, isActive: true, tokenVersion: 0 };
     return new Promise((resolve, reject) => {
       const res = response();
       res.json = function (body) { this.body = body; resolve(this); return this; };
       res.end = function () { this.ended = true; resolve(this); return this; };
-      const req = { method, url, body: {}, query: {}, get: () => authorization };
+      const req = { method, url, body: {}, query: queryValues, get: () => authorization };
       router.handle(req, res, (error) => error ? reject(error) : resolve({ statusCode: 404 }));
     });
   };
 }
 
-test('remaining offering routes require an active authenticated administrator', async (t) => {
+test('offering listing accepts coordinators while detail and mutations remain administrator-only', async (t) => {
   const request = authenticatedRequests(t);
   const routes = [['GET', '/'], ['GET', '/bad-id'], ['POST', '/'], ['PATCH', '/bad-id'], ['PATCH', '/bad-id/publication'], ['DELETE', '/bad-id']];
   for (const [method, url] of routes) {
     assert.equal((await request(offeringRoutes, method, url, undefined, '')).statusCode, 401);
     assert.equal((await request(offeringRoutes, method, url, 'administrator', 'Bearer invalid')).statusCode, 401);
     for (const role of ROLES.filter((role) => role !== 'administrator')) {
-      assert.equal((await request(offeringRoutes, method, url, role)).statusCode, 403, role);
+      const expected = method === 'GET' && url === '/' && role === 'coordinator' ? 400 : 403;
+      assert.equal((await request(offeringRoutes, method, url, role)).statusCode, expected, role);
     }
     assert.equal((await request(offeringRoutes, method, url, 'administrator')).statusCode, 400);
+  }
+});
+
+test('coordinators and administrators can look up course details and linked instructor choices by term', async (t) => {
+  const { body, course, term } = fixture(t);
+  const created = await create(body);
+  assert.equal(created.statusCode, 201);
+  const request = authenticatedRequests(t);
+  for (const role of ['coordinator', 'administrator']) {
+    const result = await request(offeringRoutes, 'GET', '/', role, undefined, { termId: body.termId });
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.body.offerings.length, 1);
+    const [offering] = result.body.offerings;
+    assert.equal(String(offering.course._id), String(course._id));
+    assert.equal(offering.course.code, course.code);
+    assert.equal(offering.course.name, course.name);
+    assert.equal(String(offering.term._id), String(term._id));
+    assert.deepEqual(offering.instructors, created.body.offering.instructors);
+    assert.ok(offering.instructors.every((entry) => entry.userId && entry.name && entry.email && entry.instructorType));
   }
 });
 

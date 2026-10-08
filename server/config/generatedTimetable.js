@@ -2,7 +2,7 @@ import { TEACHING_DAYS, instructorMatches } from './teachingTimetable.js';
 
 export const DAY_FIELDS = Object.freeze(TEACHING_DAYS.map((day) => day.toLowerCase()));
 export const PATTERN_FIELDS = Object.freeze({ everyWeek: 'EVERY_WEEK', oddWeeks: 'ODD_WEEKS', evenWeeks: 'EVEN_WEEKS' });
-export const CAPACITIES = Object.freeze({ LECTURE: 200, TUTORIAL: 20, LAB: 20 });
+export const CAPACITIES = Object.freeze({ LECTURE: 20, TUTORIAL: 10, LAB: 10 });
 export const INSTRUCTOR_CATEGORY = Object.freeze({ LECTURE: 'Lecturer', TUTORIAL: 'TA Tutorial', LAB: 'TA Lab' });
 export const HOUR_FIELDS = Object.freeze({ LECTURE: 'lectureHours', TUTORIAL: 'tutorialHours', LAB: 'labHours' });
 export const idOf = (value) => String(value?._id ?? value);

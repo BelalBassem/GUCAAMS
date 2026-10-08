@@ -80,7 +80,7 @@ For create/update, identify each instructor by `userId`, `email`, or a unique ca
 
 Run `npm run seed:users` from `server` to populate these references. The seed preflights both existing canonical Major records and writes only to `users`. It assigns a deterministic 3:1 CSEN/DMET cycle: 13 CSEN and 4 DMET among the 17 seeded teaching accounts, followed by other existing teaching accounts sorted by email (including inactive accounts). Those additional accounts retain their passwords, active status and other fields. The usual 58 seed accounts retain the established seed behavior. Student IDs already owned by any database account are reserved before allocation; existing seeded IDs are preserved when their cohort prefix is correct. New or migrated seed IDs use an available four-digit suffix without changing their required semester. Allocated IDs stay stable on reruns, and other student accounts keep their IDs. Missing/ambiguous majors abort before writes. No seed command or database access was performed during this implementation; tests use mocks only.
 
-All offering endpoints below require an authenticated administrator:
+GET /api/offerings?termId=... accepts active authenticated administrators and coordinators, so the generated-template editor can resolve course code/name and instructor choices by linked userId. Offering detail and all offering writes below remain administrator-only. GET /api/majors also accepts administrators and coordinators, with the existing optional facultyId filter and { majors } response. Other roles remain forbidden. Response shapes and template edit validation are unchanged:
 
 | Endpoint | Contract |
 | --- | --- |
