@@ -34,12 +34,11 @@ export const ROUTES = [
   { path: '/advising-students', load: () => import('../pages/students/AdvisingStudentsPage.jsx'), roles: [ADVISOR], label: 'Advising Students', group: 'Students', icon: 'user-check', owner: 'Alaa', reqs: '50, 51, 52, 53' },
   { path: '/students', load: () => import('../pages/students/StudentsPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Students', group: 'Students', icon: 'users', owner: 'Alaa', reqs: '6, 7, 8, 9' },
   { path: '/students/:studentId/:tab?', load: () => import('../pages/students/StudentDetailPage.jsx'), roles: STAFF_ROLES, label: 'Student', owner: 'Alaa', reqs: '9, 53' },
-  { path: '/group-assignments', load: () => import('../pages/templates/GroupAssignmentsPage.jsx'), roles: [COORDINATOR], label: 'Group Assignments', group: 'Students', icon: 'layers', owner: 'Omar', reqs: '30' },
   { path: '/users', load: () => import('../pages/account/UserAccountsPage.jsx'), roles: [ADMINISTRATOR], label: 'User Accounts', group: 'Students', icon: 'user', owner: 'Loay', reqs: '10' },
 
   // ---- Coordinator: setup
   { path: '/advisors', load: () => import('../pages/advisors/AdvisorsPage.jsx'), roles: [COORDINATOR], label: 'Advisors', group: 'Setup', icon: 'user', owner: 'Alaa', reqs: '11, 12' },
-  { path: '/schedule-templates', load: () => import('../pages/templates/ScheduleTemplatesPage.jsx'), roles: [COORDINATOR], label: 'Schedule Templates', group: 'Setup', icon: 'calendar', owner: 'Omar', reqs: '28, 29' },
+  { path: '/schedule-templates', load: () => import('../pages/templates/ScheduleTemplatesPage.jsx'), roles: [COORDINATOR], label: 'Schedule Templates', group: 'Setup', icon: 'calendar', owner: 'Omar', reqs: '28, 29, 30' },
   // :kind is 'lectures' or 'tutorials' (TEMPLATE_KINDS in utils/templates.js).
   { path: '/schedule-templates/:kind/:templateId', load: () => import('../pages/templates/ScheduleTemplateEditorPage.jsx'), roles: [COORDINATOR], label: 'Schedule', owner: 'Omar', reqs: '28, 29' },
 

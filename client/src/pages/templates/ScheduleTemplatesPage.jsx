@@ -6,6 +6,7 @@ import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import Alert from '../../components/ui/Alert.jsx'
+import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
@@ -14,6 +15,7 @@ import Meter from '../../components/ui/Meter.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useToast } from '../../hooks/useToast.js'
+import { assignCohort, getCohortAssignments, unassignCohort } from '../../services/groupAssignmentService.js'
 import { deleteCohortTemplates, generateTemplates, getCohortMajors, getCohortTemplates, getTerms } from '../../services/templateService.js'
 import { formatRelative, plural } from '../../utils/formatters.js'
 import { SEMESTERS } from '../../utils/statuses.js'
@@ -34,6 +36,7 @@ const KIND_TEXT = {
 const ACTIVE_TERM_REQUIRED = 'ACTIVE_TERM_REQUIRED'
 const TEMPLATES_EXIST = 'TEMPLATES_EXIST'
 const LECTURES_REQUIRED = 'LECTURES_REQUIRED'
+const SCHEDULE_PUBLISHED = 'SCHEDULE_PUBLISHED'
 
 const daysOff = (sessions) => (sessions.length ? weekSummary(sessions).daysOff.join(', ') || 'None' : <span className="text-ink-muted">No sessions</span>)
 
@@ -69,10 +72,19 @@ const FINAL_COLUMNS = [
   updatedAt,
 ]
 
-// The generated schedules of one cohort (a term, a major and a semester):
-// lectures first, then one final schedule per tutorial group, with its
-// tutorials and labs fitted around them (reqs 28, 29). Each opens in the
-// editor. Only the active term's schedules can be generated, changed or deleted.
+const ASSIGNMENT_COLUMNS = [
+  { key: 'student', header: 'Student', render: (row) => <span className="font-medium text-ink-strong">{row.fullName}</span> },
+  { key: 'studentNumber', header: 'Student ID', mono: true, render: (row) => row.studentNumber || 'None' },
+  { key: 'group', header: 'Lecture group', render: (row) => `Group ${row.groupNumber}` },
+  { key: 'tutorial', header: 'Tutorial group', render: (row) => `Tutorial ${row.tutorialNumber}` },
+]
+
+// The generated schedules of one cohort (a major and a semester) in the active
+// term, the only one schedules are made for: lectures first, then one final
+// schedule per tutorial group, with its tutorials and labs fitted around them
+// (reqs 28, 29), then the students assigned to the groups (req 30). Lectures
+// can be changed until the tutorials are generated, and tutorials and labs
+// until students are assigned.
 export default function ScheduleTemplatesPage() {
   const toast = useToast()
   const navigate = useNavigate()
@@ -84,31 +96,45 @@ export default function ScheduleTemplatesPage() {
   // The kind of schedule waiting for confirmation before it is generated.
   const [confirming, setConfirming] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  const [assigning, setAssigning] = useState(false)
+  // What is being unassigned: 'ALL', or one assignment row.
+  const [unassigning, setUnassigning] = useState(null)
+  const [studentPage, setStudentPage] = useState(1)
 
   const terms = useQuery({ queryKey: ['terms'], queryFn: getTerms })
   const majors = useQuery({ queryKey: ['cohort-majors'], queryFn: getCohortMajors })
   const termList = terms.data?.terms ?? []
   const majorList = majors.data?.majors ?? []
-  const term = termList.find((item) => item.id === params.get('term')) ?? termList.find((item) => item.active) ?? termList[0]
+  // Schedules are made for the active term only; an administrator chooses it.
+  const term = termList.find((item) => item.active)
   const major = majorList.find((item) => item.id === params.get('major')) ?? majorList[0]
   const semester = SEMESTERS.includes(Number(params.get('semester'))) ? Number(params.get('semester')) : null
   const cohort = term && major && semester ? { termId: term.id, majorId: major.id, semester } : null
   const cohortName = cohort ? `${major.code} semester ${semester}` : ''
-
-  // Schedules change in the active term only; an administrator chooses it.
-  const activeTerm = termList.find((item) => item.active)
-  const lockedReason = !term || term.active ? undefined : activeTerm ? `Schedules can only be changed in the active term, ${activeTerm.name}` : 'No academic term is active'
 
   const queryKey = ['schedule-templates', cohort?.termId, cohort?.majorId, cohort?.semester]
   const templates = useQuery({ queryKey, queryFn: () => getCohortTemplates(cohort), enabled: Boolean(cohort) })
   const lectures = templates.data?.lectures ?? []
   const tutorials = templates.data?.tutorials ?? []
   const capacities = templates.data?.capacities
+  const assignmentsKey = ['schedule-assignments', cohort?.termId, cohort?.majorId, cohort?.semester]
+  const assignments = useQuery({ queryKey: assignmentsKey, queryFn: () => getCohortAssignments(cohort), enabled: Boolean(cohort) })
+  const assigned = assignments.data?.assignments ?? []
+  const published = Boolean(assignments.data?.published) || [...lectures, ...tutorials].some((template) => template.published)
 
   // A refusal that means the page is out of date: load what changed.
   const refreshAfter = (error) => {
     if (error.code === ACTIVE_TERM_REQUIRED) queryClient.invalidateQueries({ queryKey: ['terms'] })
-    if (error.code === TEMPLATES_EXIST || error.code === LECTURES_REQUIRED) queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
+    if ([TEMPLATES_EXIST, LECTURES_REQUIRED, SCHEDULE_PUBLISHED, 'TUTORIALS_REQUIRED', 'STUDENT_SCHEDULE_REFERENCED'].includes(error.code)) {
+      queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
+      queryClient.invalidateQueries({ queryKey: ['schedule-assignments'] })
+    }
+  }
+  const refreshAssignments = () => {
+    // Assigning publishes the schedules, and a student's schedule comes from their group.
+    queryClient.invalidateQueries({ queryKey: ['schedule-assignments'] })
+    queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
+    queryClient.invalidateQueries({ queryKey: ['schedule'] })
   }
 
   const generation = useMutation({
@@ -128,6 +154,7 @@ export default function ScheduleTemplatesPage() {
       // Both lists are empty now, and the cohort is back at generating lectures.
       queryClient.setQueryData(queryKey, (current) => (current ? { ...current, lectures: [], tutorials: [] } : current))
       queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
+      queryClient.invalidateQueries({ queryKey: ['schedule-assignments'] })
       setDeleting(false)
       setGroup(ALL)
       setPage(1)
@@ -136,9 +163,32 @@ export default function ScheduleTemplatesPage() {
     onError: refreshAfter,
   })
 
+  const assignment = useMutation({
+    mutationFn: () => assignCohort(cohort),
+    onSuccess: (result) => {
+      refreshAssignments()
+      setAssigning(false)
+      setStudentPage(1)
+      if (result.assigned) toast.success(`Assigned ${plural(result.assigned, 'student')} of ${cohortName}`, { description: result.unchanged ? `${plural(result.unchanged, 'student')} already had a group` : 'The schedules are now published' })
+      else toast.success(`No student of ${cohortName} was waiting for a group`, { description: `${plural(result.total, 'student')} already assigned` })
+    },
+    onError: refreshAfter,
+  })
+
+  const unassignment = useMutation({
+    mutationFn: (target) => unassignCohort(cohort, target === ALL ? undefined : target.studentId),
+    onSuccess: (result, target) => {
+      refreshAssignments()
+      setUnassigning(null)
+      toast.success(target === ALL ? `Unassigned ${plural(result.removed, 'student')} of ${cohortName}` : `${target.fullName} was removed from their group`)
+    },
+    onError: refreshAfter,
+  })
+
   const setParam = (key, value) => {
     setGroup(ALL)
     setPage(1)
+    setStudentPage(1)
     setParams(
       (current) => {
         const next = new URLSearchParams(current)
@@ -160,6 +210,11 @@ export default function ScheduleTemplatesPage() {
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
   const currentPage = Math.min(page, pageCount)
   const loading = Boolean(cohort) && templates.isPending
+  const assignedTo = (template) => assigned.filter((row) => row.groupNumber === template.groupNumber && (template.tutorialNumber == null || row.tutorialNumber === template.tutorialNumber)).length
+  const assignedColumn = { key: 'assigned', header: 'Assigned', align: 'right', mono: true, render: assignedTo }
+  const withAssigned = (columns) => (assigned.length ? [...columns.slice(0, 2), assignedColumn, ...columns.slice(2)] : columns)
+  const studentPageCount = Math.max(1, Math.ceil(assigned.length / PAGE_SIZE))
+  const currentStudentPage = Math.min(studentPage, studentPageCount)
   const open = (template) => navigate(templatePath(template))
   const setupError = terms.error ?? majors.error
 
@@ -168,13 +223,21 @@ export default function ScheduleTemplatesPage() {
       <PageHeader
         breadcrumbs={BREADCRUMBS}
         title="Schedule Templates"
-        meta={[cohort ? `${term.name} · ${cohortName}` : null, 'Generated from the published course offerings of a major and semester']}
+        meta={[term ? `${term.name}, the active term` : null, cohort ? cohortName : null, 'Generated from the published course offerings of a major and semester']}
         actions={
           cohort ? (
             <Button
               variant="danger-quiet"
               icon="trash"
-              disabledReason={loading ? 'Loading the schedules' : (lockedReason ?? (templates.error || lectures.length || tutorials.length ? undefined : 'This cohort has no schedules to delete'))}
+              disabledReason={
+                loading || assignments.isPending
+                  ? 'Loading the schedules'
+                  : assigned.length
+                    ? 'Unassign the students of this cohort first'
+                    : templates.error || lectures.length || tutorials.length
+                      ? undefined
+                      : 'This cohort has no schedules to delete'
+              }
               onClick={() => {
                 deletion.reset()
                 setDeleting(true)
@@ -187,18 +250,7 @@ export default function ScheduleTemplatesPage() {
       />
 
       <Card>
-        <Card.Body className="grid gap-4 md:grid-cols-3">
-          <Field label="Academic term">
-            {(props) => (
-              <Select
-                {...props}
-                value={term?.id ?? ''}
-                disabled={!termList.length}
-                options={termList.map((item) => ({ value: item.id, label: item.active ? `${item.name} (active)` : item.name }))}
-                onChange={(event) => setParam('term', event.target.value)}
-              />
-            )}
-          </Field>
+        <Card.Body className="grid gap-4 md:grid-cols-2">
           <Field label="Major">
             {(props) => (
               <Select {...props} value={major?.id ?? ''} disabled={!majorList.length} options={majorList.map((item) => ({ value: item.id, label: item.code }))} onChange={(event) => setParam('major', event.target.value)} />
@@ -218,14 +270,6 @@ export default function ScheduleTemplatesPage() {
         </Card.Body>
       </Card>
 
-      {lockedReason ? (
-        <Alert tone="locked" icon="info" title={activeTerm ? `${term.name} is not the active term.` : 'No academic term is active.'}>
-          {activeTerm
-            ? `Its schedules can be viewed here. Generating, changing and deleting schedules is for the active term, ${activeTerm.name}.`
-            : 'Schedules can be viewed, but not generated, changed or deleted, until an administrator activates a term.'}
-        </Alert>
-      ) : null}
-
       {setupError ? (
         <Card>
           <ErrorState title="Couldn't load the terms and majors" error={setupError} onRetry={() => (terms.error ? terms.refetch() : majors.refetch())} />
@@ -234,8 +278,12 @@ export default function ScheduleTemplatesPage() {
         <Card>
           <EmptyState
             icon="calendar"
-            title={terms.isPending || majors.isPending ? 'Loading the terms and majors' : !term ? 'No academic terms yet' : !major ? 'No majors yet' : 'Choose a semester'}
-            description="Schedules are generated for one term, major and semester at a time, from the published course offerings recommended for that semester."
+            title={terms.isPending || majors.isPending ? 'Loading the term and majors' : !term ? 'No academic term is active' : !major ? 'No majors yet' : 'Choose a semester'}
+            description={
+              !term && !terms.isPending
+                ? 'Schedules are generated for the active term only. An administrator must activate a term before schedules can be generated, changed or assigned.'
+                : `Schedules are generated for one major and semester at a time${term ? ` in ${term.name}, the active term` : ''}, from the published course offerings recommended for that semester.`
+            }
           />
         </Card>
       ) : templates.error ? (
@@ -244,19 +292,25 @@ export default function ScheduleTemplatesPage() {
         </Card>
       ) : (
         <>
+          {published ? (
+            <Alert tone="locked" icon="info" title="These schedules are published.">
+              Students were assigned to them, so they can no longer be changed. To start over, unassign every student, delete the cohort's schedules and generate them again.
+            </Alert>
+          ) : null}
+
           <section className="flex min-w-0 flex-col gap-3" aria-label="Lecture schedules">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex flex-col gap-0.5">
                 <h2 className="text-section font-semibold text-ink-strong">1. Lectures</h2>
-                <p className="text-small text-ink-muted">One schedule per lecture group{capacities ? ` of up to ${capacities.LECTURE} students` : ''}. Review and change them before generating the tutorials and labs.</p>
+                <p className="text-small text-ink-muted">One schedule per lecture group{capacities ? ` of up to ${capacities.LECTURE} students` : ''}. They can be changed until the tutorials and labs are generated around them.</p>
               </div>
-              <Button variant={lectures.length ? 'secondary' : 'primary'} disabledReason={loading ? 'Loading the schedules' : (lockedReason ?? (lectures.length ? "Lecture schedules already exist for this cohort. Open one to change it, or delete the cohort's schedules to generate again." : undefined))} onClick={() => openConfirm(LECTURE)}>
+              <Button variant={lectures.length ? 'secondary' : 'primary'} disabledReason={loading ? 'Loading the schedules' : lectures.length ? "Lecture schedules already exist for this cohort. Delete the cohort's schedules to generate them again." : undefined} onClick={() => openConfirm(LECTURE)}>
                 Generate lecture schedules
               </Button>
             </div>
             <DataTable
               caption={`Lecture schedules of ${cohortName}`}
-              columns={LECTURE_COLUMNS}
+              columns={withAssigned(LECTURE_COLUMNS)}
               rows={lectures}
               loading={loading}
               skeletonRows={2}
@@ -280,12 +334,7 @@ export default function ScheduleTemplatesPage() {
               </div>
               <Button
                 variant={lectures.length && !tutorials.length ? 'primary' : 'secondary'}
-                disabledReason={
-                  loading
-                    ? 'Loading the schedules'
-                    : (lockedReason ??
-                      (!lectures.length ? 'Generate the lecture schedules first' : tutorials.length ? "Tutorial and lab schedules already exist for this cohort. Open one to change it, or delete the cohort's schedules to generate again." : undefined))
-                }
+                disabledReason={loading ? 'Loading the schedules' : !lectures.length ? 'Generate the lecture schedules first' : tutorials.length ? "Tutorial and lab schedules already exist for this cohort. Delete the cohort's schedules to generate them again." : undefined}
                 onClick={() => openConfirm(TUTORIAL)}
               >
                 Generate tutorial and lab schedules
@@ -304,7 +353,7 @@ export default function ScheduleTemplatesPage() {
             ) : null}
             <DataTable
               caption={`Final schedules of ${cohortName}`}
-              columns={FINAL_COLUMNS}
+              columns={withAssigned(FINAL_COLUMNS)}
               rows={visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)}
               loading={loading}
               skeletonRows={3}
@@ -322,9 +371,86 @@ export default function ScheduleTemplatesPage() {
             />
           </section>
 
-          <Alert tone="locked" icon="info" title="These schedules can't be published or given to students yet.">
-The server has no publication or student-assignment step for generated schedules. Planned seats are what each group is sized for, not students assigned to it.
-          </Alert>
+          <section className="flex min-w-0 flex-col gap-3" aria-label="Group assignment">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <h2 className="flex items-center gap-2 text-section font-semibold text-ink-strong">
+                  3. Group assignment
+                  {tutorials.length ? <Badge tone={published ? 'success' : 'neutral'}>{published ? 'Published' : 'Not published'}</Badge> : null}
+                </h2>
+                <p className="text-small text-ink-muted">
+                  Every active normal student of {cohortName} gets a lecture group and a tutorial group, the emptiest first
+                  {assignments.data ? `, up to ${assignments.data.seats.LECTURE} and ${assignments.data.seats.TUTORIAL} students each` : ''}. Advising students are not assigned here.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {assigned.length ? (
+                  <Button
+                    variant="danger-quiet"
+                    onClick={() => {
+                      unassignment.reset()
+                      setUnassigning(ALL)
+                    }}
+                  >
+                    Unassign all
+                  </Button>
+                ) : null}
+                <Button
+                  variant={tutorials.length ? 'primary' : 'secondary'}
+                  icon="users"
+                  disabledReason={loading || assignments.isPending ? 'Loading the schedules' : !tutorials.length ? 'Generate the lecture, tutorial and lab schedules first' : undefined}
+                  onClick={() => {
+                    assignment.reset()
+                    setAssigning(true)
+                  }}
+                >
+                  Assign students
+                </Button>
+              </div>
+            </div>
+            <DataTable
+              caption={`Students assigned to the groups of ${cohortName}`}
+              columns={[
+                ...ASSIGNMENT_COLUMNS,
+                {
+                  key: 'actions',
+                  header: '',
+                  align: 'right',
+                  render: (row) => (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Unassign ${row.fullName}`}
+                      onClick={() => {
+                        unassignment.reset()
+                        setUnassigning(row)
+                      }}
+                    >
+                      Unassign
+                    </Button>
+                  ),
+                },
+              ]}
+              rows={assigned.slice((currentStudentPage - 1) * PAGE_SIZE, currentStudentPage * PAGE_SIZE)}
+              loading={assignments.isPending}
+              error={assignments.error}
+              onRetry={assignments.refetch}
+              skeletonRows={3}
+              page={currentStudentPage}
+              pageSize={PAGE_SIZE}
+              total={assigned.length}
+              onPageChange={setStudentPage}
+              empty={{
+                icon: 'users',
+                title: `No student of ${cohortName} is assigned yet`,
+                description: published
+                  ? 'Assign students to give every active normal student of the cohort a group again.'
+                  : tutorials.length
+                    ? 'Assigning publishes the schedules: finish changing the tutorials and labs first.'
+                    : 'Students are assigned once the lecture, tutorial and lab schedules are generated.',
+              }}
+            />
+          </section>
         </>
       )}
 
@@ -335,12 +461,12 @@ The server has no publication or student-assignment step for generated schedules
         title={confirming ? `Generate the ${KIND_TEXT[confirming].noun} of ${cohortName}?` : ''}
         description={
           confirming === LECTURE
-            ? `Every published offering recommended for ${cohortName} in ${term?.name} gets its lectures placed. Publish all of them first: afterwards no further offering can be published for this cohort. Review the lectures before generating the tutorials and labs.`
-            : `Every tutorial group of ${cohortName} gets its tutorials and labs placed around the lectures as they are saved now.`
+            ? `Every published offering recommended for ${cohortName} in ${term?.name} gets its lectures placed. Publish all of them first: afterwards no further offering can be published for this cohort. The lectures can be changed until the tutorials and labs are generated.`
+            : `Every tutorial group of ${cohortName} gets its tutorials and labs placed around the lectures as they are saved now. After this the lectures can't be changed: only deleting the cohort's schedules starts over.`
         }
         confirmLabel="Generate schedules"
         loading={generation.isPending}
-        error={generation.error ? `${generation.error.message}${generation.error.code === TEMPLATES_EXIST ? ". Open one to change it, or delete the cohort's schedules to generate again." : ''}` : undefined}
+        error={generation.error ? `${generation.error.message}${generation.error.code === TEMPLATES_EXIST ? ". Delete the cohort's schedules to generate them again." : ''}` : undefined}
         onCancel={() => setConfirming(null)}
         onConfirm={() => generation.mutate(confirming)}
       />
@@ -354,6 +480,39 @@ The server has no publication or student-assignment step for generated schedules
         error={deletion.error ? `${deletion.error.message}. Nothing was deleted.` : undefined}
         onCancel={() => setDeleting(false)}
         onConfirm={() => deletion.mutate()}
+      />
+
+      <ConfirmDialog
+        open={assigning}
+        tone="default"
+        icon="users"
+        title={`Assign the students of ${cohortName}?`}
+        description={
+          published
+            ? `Every active normal student of ${major?.name}, semester ${semester}, who has no group yet gets one. Students already assigned keep theirs.`
+            : `Every active normal student of ${major?.name}, semester ${semester}, gets a lecture group and a tutorial group in ${term?.name}. This publishes the schedules: they can't be changed afterwards, even if the students are unassigned.`
+        }
+        confirmLabel="Assign students"
+        loading={assignment.isPending}
+        error={assignment.error ? `${assignment.error.message}. Nobody was assigned.` : undefined}
+        onCancel={() => setAssigning(false)}
+        onConfirm={() => assignment.mutate()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(unassigning)}
+        icon="users"
+        title={unassigning === ALL ? `Unassign every student of ${cohortName}?` : `Unassign ${unassigning?.fullName}?`}
+        description={
+          unassigning === ALL
+            ? `${plural(assigned.length, 'student')} lose their lecture and tutorial group in ${term?.name}, and with it their schedule. The schedules stay published.`
+            : `They lose Group ${unassigning?.groupNumber} · Tutorial ${unassigning?.tutorialNumber} in ${term?.name}, and with it their schedule.`
+        }
+        confirmLabel={unassigning === ALL ? 'Unassign all' : 'Unassign student'}
+        loading={unassignment.isPending}
+        error={unassignment.error?.message}
+        onCancel={() => setUnassigning(null)}
+        onConfirm={() => unassignment.mutate(unassigning)}
       />
     </>
   )
