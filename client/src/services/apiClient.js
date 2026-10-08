@@ -47,9 +47,31 @@ export class ApiError extends Error {
 let onUnauthorized = null
 
 // AuthProvider registers a handler that signs the user out when the server
-// answers 401 (expired or invalid session).
+// answers 401 (expired or invalid session), or 403 because the account was
+// deactivated while it was signed in.
 export function setUnauthorizedHandler(handler) {
   onUnauthorized = handler
+}
+
+// What requireAuth answers for a deactivated account (server/middleware/authMiddleware.js).
+const DEACTIVATED_MESSAGE = 'Account is deactivated'
+const NOTICE_KEY = 'acl.signedOutNotice'
+
+// Why the app signed the user out, for the sign-in page to explain: 'deactivated' or null.
+export function readSignedOutNotice() {
+  try {
+    return sessionStorage.getItem(NOTICE_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function clearSignedOutNotice() {
+  try {
+    sessionStorage.removeItem(NOTICE_KEY)
+  } catch {
+    // Nothing to clear when storage is unavailable.
+  }
 }
 
 const apiClient = axios.create({
@@ -68,7 +90,17 @@ apiClient.interceptors.response.use(
   (error) => {
     const status = error.response?.status ?? 0
     const body = error.response?.data
-    if (status === 401 && onUnauthorized) onUnauthorized()
+    // Only a request that carried a session can end it: a refused sign-in is not one.
+    const signedIn = Boolean(error.config?.headers?.Authorization)
+    const deactivated = status === 403 && body?.error === DEACTIVATED_MESSAGE
+    if (signedIn && deactivated) {
+      try {
+        sessionStorage.setItem(NOTICE_KEY, 'deactivated')
+      } catch {
+        // The user is still signed out; only the explanation is lost.
+      }
+    }
+    if ((status === 401 || (signedIn && deactivated)) && onUnauthorized) onUnauthorized()
 
     let message = body?.error || body?.message
     if (!message) {

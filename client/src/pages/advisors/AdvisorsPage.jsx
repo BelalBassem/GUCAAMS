@@ -39,7 +39,7 @@ export default function AdvisorsPage() {
   const normalizedEmail = email.trim().toLowerCase()
   const rows = Array.isArray(advisors) ? advisors : []
   const duplicate = rows.some((advisor) => advisor.email?.toLowerCase() === normalizedEmail)
-  const emailError = !normalizedEmail ? 'Enter the advisor’s GUC email.' : !isStaffEmail(normalizedEmail) ? 'Use a staff email ending in @guc.edu.eg.' : duplicate ? 'This advisor is already listed.' : null
+  const emailError = !normalizedEmail ? 'Enter the staff member’s GUC email.' : !isStaffEmail(normalizedEmail) ? 'Use a staff email ending in @guc.edu.eg.' : duplicate ? 'This advisor is already listed.' : null
   const ready = Array.isArray(advisors) && !loading && !error
   const unavailable = !ready ? 'The advisor list must be loaded before adding an advisor.' : null
 
@@ -56,9 +56,10 @@ export default function AdvisorsPage() {
       if (!candidate) {
         const found = await lookupAdvisor(normalizedEmail)
         if (!found?.id || !found.fullName || found.email?.trim().toLowerCase() !== normalizedEmail) {
-          throw new Error('No matching advisor was found. Check the email and try again.')
+          throw new Error('No matching staff member was found. Check the email and try again.')
         }
         if (rows.some((advisor) => advisor.id === found.id)) throw new Error('This advisor is already listed.')
+        if (found.isActive === false) throw new Error(`${found.fullName}'s account is deactivated. An administrator must activate it before they can be added.`)
         setCandidate(found)
       } else {
         const { emailSent } = await addAdvisor(normalizedEmail)
@@ -95,14 +96,14 @@ export default function AdvisorsPage() {
   return (
     <>
       <PageHeader title="Advisors" breadcrumbs={[{ label: 'Setup' }, { label: 'Advisors' }]} back={{ label: 'Back to Students', to: '/students' }} meta={ready ? [plural(rows.length, 'advisor')] : []} actions={<Button variant="primary" icon="plus" onClick={startAdd}>Add advisor</Button>} />
-      <DataTable columns={columns} rows={rows} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load advisors" caption="Advisors" empty={!ready ? { title: 'Advisor data is not available yet', description: 'Advisors will appear here once records are connected.' } : { title: 'No advisors added', description: 'Add an advisor using their GUC email.', action: <Button onClick={startAdd}>Add advisor</Button> }} />
-      <Modal open={open} onClose={closeAdd} busy={busy} title="Add advisor" description="Find the advisor by GUC email, then confirm their full name." footer={<><Button variant="ghost" onClick={closeAdd} disabled={busy}>Cancel</Button><Button variant="primary" type="submit" form="add-advisor" loading={busy} disabledReason={unavailable}>{candidate ? 'Confirm add advisor' : 'Find advisor'}</Button></>}>
+      <DataTable columns={columns} rows={rows} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load advisors" caption="Advisors" empty={!ready ? { title: 'Advisor data is not available yet', description: 'Advisors will appear here once records are connected.' } : { title: 'No advisors added', description: 'Add a staff member as an advisor using their GUC email.', action: <Button onClick={startAdd}>Add advisor</Button> }} />
+      <Modal open={open} onClose={closeAdd} busy={busy} title="Add advisor" description="Find the staff member by GUC email, then confirm their full name." footer={<><Button variant="ghost" onClick={closeAdd} disabled={busy}>Cancel</Button><Button variant="primary" type="submit" form="add-advisor" loading={busy} disabledReason={unavailable}>{candidate ? 'Confirm add advisor' : 'Find staff member'}</Button></>}>
         {unavailable ? <Alert title="Not available yet.">{unavailable}</Alert> : null}
         <form id="add-advisor" onSubmit={submit} noValidate className="flex flex-col gap-4">
-          <Field label="GUC email" required error={touched ? emailError : null} help="Use the advisor’s staff email, such as name@guc.edu.eg.">
+          <Field label="GUC email" required error={touched ? emailError : null} help="Use their staff email, such as name@guc.edu.eg.">
             {(props) => <Input {...props} type="email" autoComplete="email" value={email} disabled={busy} onBlur={() => setTouched(true)} onChange={(event) => { setEmail(event.target.value); setCandidate(null); setActionError(null) }} />}
           </Field>
-          {candidate ? <Card><Card.Body><div className="flex items-center gap-3"><Avatar name={candidate.fullName} /><div><p className="font-medium text-ink-strong">{candidate.fullName}</p><p className="text-small text-ink-muted">{candidate.email}</p></div></div><p className="mt-3 text-small text-ink-muted">Confirm that this is the advisor you want to add.</p></Card.Body></Card> : null}
+          {candidate ? <Card><Card.Body><div className="flex items-center gap-3"><Avatar name={candidate.fullName} /><div><p className="font-medium text-ink-strong">{candidate.fullName}</p><p className="text-small text-ink-muted">{candidate.email}</p></div></div><p className="mt-3 text-small text-ink-muted">Confirm that this is the staff member you want to add as an advisor.</p></Card.Body></Card> : null}
           {actionError ? <Alert tone="danger">{actionError}</Alert> : null}
         </form>
       </Modal>
