@@ -1,97 +1,69 @@
-import { majorCode } from '../utils/formatters.js'
-import { STUDENT_TYPES } from '../utils/roles.js'
-import { ACCOUNT_STATUS } from '../utils/statuses.js'
-import apiClient, { ApiError } from './apiClient.js'
+import apiClient from './apiClient.js'
+import { toServerCohort } from './templateService.js'
 
-// Deferred by the backend since 8 Oct 2026 (Belal's handoff): /schedule-assignments
-// answers 501 until students can be assigned to the generated schedule
-// templates, so the Group Assignments page shows the server's reason and
-// nothing else. The contract below is the one from before that change
-// (BACKEND_QUESTIONS.txt 9.3).
+// Contract status for every function in this file: agreed with Belal, read
+// from server/controllers/generatedScheduleAssignmentService.js on 8 Oct 2026.
+// Every function calls the server. The endpoints are for coordinators only.
 //
-// Contract status for every function in this file: agreed with Mazen (read
-// from server/controllers/standardScheduleAssignmentController.js) and Karam
-// (the student list, server/controllers/userController.js). Every function
-// calls the server. All endpoints here are open to coordinators.
-//
-//   group (the study group of one schedule template):
-//     { templateId, major (code), semester, group ('T7'), status ('DRAFT' | 'PUBLISHED'),
-//       assigned,           students whose schedule comes from its template
-//       capacity,           seats in all: assigned plus what its fullest lecture,
-//                           tutorial or lab group has left; null until the
-//                           template is published, when no seats can be counted
-//       daysOff: ['TUE'] }  days with no session
-//   student:
-//     { id (User id), fullName, email, studentId, major (code), semester,
-//       group }             'T7', or null when not assigned in this term
+// Students are assigned by the server, a whole cohort (a term, a major and a
+// semester) at a time (req 30): every active normal student of the major and
+// semester gets a lecture group and one of its tutorial groups, the emptiest
+// first, up to 80% of each group's seats. Advising students are not assigned
+// here. The first assignment publishes the cohort's schedules, which can't be
+// changed from then on, even after every student is unassigned: the cohort's
+// schedules are deleted and generated again instead.
 
-// GET /users/students
-// Every student, both types and active or not. Assigning needs an active
-// normal student, so only those are returned.
-// Server:   [{ id, fullName, email, studentId, studentType ('NORMAL' | 'ADVISING'), major (name),
-//             majorId, currentSemester, accountStatus ('ACTIVE' | 'INACTIVE'), ... }]
-async function getNormalStudents() {
-  const { data } = await apiClient.get('/users/students')
-  return data.filter((student) => student.studentType === STUDENT_TYPES.NORMAL && student.accountStatus === ACCOUNT_STATUS.ACTIVE)
-}
-
-// GET /schedule-assignments?termId=
-// Who is in which group in a term.
-// Server:   { templates: [...], assignments: [{ scheduleId, studentId (User id), templateId, studyGroupNumber, status }] }
-// Returns:  the study group number by student id
-async function getGroupNumbers(termId) {
-  const { data } = await apiClient.get('/schedule-assignments', { params: { termId } })
-  return new Map(data.assignments.map((assignment) => [String(assignment.studentId), assignment.studyGroupNumber]))
-}
-
-// The normal students and the standard schedule groups of a term (req 30).
-// Reads GET /users/students and GET /schedule-assignments?termId=. The groups
-// came from the group-based templates, which no longer exist, so there are none.
-// Returns:  { groups: [group], students: [student] }
-export async function getGroupAssignments(termId) {
-  const [students, groupNumbers] = await Promise.all([getNormalStudents(), getGroupNumbers(termId)])
+// GET /schedule-assignments?academicTermId=&majorId=&semesterNumber=
+// Takes:    { termId, majorId, semester }
+// Server:   { assignments: [{ _id, student: { _id, fullName, email, studentId }, groupNumber, tutorialNumber }],
+//             assignedCount, publicationStatus ('draft' | 'published'), capacities, normalCapacities },
+//           by group, tutorial number and student
+// Returns:  { assignments: [{ id, studentId (User id), fullName, studentNumber ('64-12345'), email, groupNumber, tutorialNumber }],
+//             published,            the cohort's schedules are published
+//             seats: { LECTURE, TUTORIAL } }   the most students assigned to a lecture group and to a tutorial group
+// Errors:   404 the term or major doesn't exist
+export async function getCohortAssignments(cohort) {
+  const { data } = await apiClient.get('/schedule-assignments', { params: toServerCohort(cohort) })
   return {
-    groups: [],
-    students: students.map((student) => {
-      const number = groupNumbers.get(String(student.id))
-      return {
-        id: student.id,
-        fullName: student.fullName,
-        email: student.email,
-        studentId: student.studentId,
-        major: majorCode(student.major),
-        semester: student.currentSemester,
-        group: number ? `T${number}` : null,
-      }
-    }),
+    assignments: data.assignments.map((assignment) => ({
+      id: String(assignment._id),
+      studentId: String(assignment.student?._id ?? assignment.student),
+      fullName: assignment.student?.fullName ?? 'Unknown student',
+      studentNumber: assignment.student?.studentId ?? '',
+      email: assignment.student?.email ?? '',
+      groupNumber: assignment.groupNumber,
+      tutorialNumber: assignment.tutorialNumber,
+    })),
+    published: data.publicationStatus === 'published',
+    seats: { LECTURE: data.normalCapacities.LECTURE, TUTORIAL: Math.min(data.normalCapacities.TUTORIAL, data.normalCapacities.LAB) },
   }
 }
 
-// POST /schedule-assignments   { studentId (User id), templateId }
-// Assigns or reassigns normal students to a standard schedule group (req 30).
-// Each student's processed schedule then comes from that group's published
-// template. The server takes one student at a time, so one request is sent
-// per student, in order.
-// Takes:    { termId, templateId, students: [{ id, fullName }] }
-// Server:   201 { schedule, unchanged: false } for a first assignment, 200 for a move
-// Returns:  the term's groups and students (as getGroupAssignments)
-// Errors:   409 the template is not published or not complete, a group it holds
-//           has no seat left, or the student's major or semester doesn't match;
-//           404 the student doesn't exist. When some students are refused the
-//           others stay assigned, and the message names each one refused and why.
-export async function assignStudentsToGroup({ termId, templateId, students }) {
-  const refused = []
-  for (const student of students) {
-    try {
-      await apiClient.post('/schedule-assignments', { studentId: student.id, templateId })
-    } catch (error) {
-      refused.push({ student, error })
-    }
-  }
-  if (refused.length) {
-    const reasons = refused.map(({ student, error }) => `${student.fullName}: ${error.message}`).join('; ')
-    const message = students.length === 1 ? refused[0].error.message : `${students.length - refused.length} of ${students.length} were assigned. Not assigned: ${reasons}.`
-    throw new ApiError({ message, status: refused[0].error.status, cause: refused[0].error })
-  }
-  return getGroupAssignments(termId)
+// POST /schedule-assignments
+// Assigns every active normal student of the cohort who has no group yet, and
+// publishes the cohort's schedules (req 30). Students already assigned keep
+// their group. All of them are assigned, or none.
+// Request:  { academicTermId, majorId, semesterNumber }
+// Server:   201 (200 when nobody new was assigned) { assignments, studentCount, assignedCount, unchangedCount,
+//           totalAssignedCount, publicationStatus, capacities, normalCapacities }
+// Returns:  { assigned (new), unchanged, total, students (active normal students of the cohort) }
+// Errors:   409 with a code: LECTURES_REQUIRED or TUTORIALS_REQUIRED the cohort's schedules are not all
+//           generated; NORMAL_CAPACITY_EXCEEDED not enough seats within the 80% limit;
+//           STUDENT_ALREADY_ASSIGNED a student has a group in another cohort of the term;
+//           also 409 when a schedule no longer fits its offerings, instructors or rooms.
+export async function assignCohort(cohort) {
+  const { data } = await apiClient.post('/schedule-assignments', toServerCohort(cohort))
+  return { assigned: data.assignedCount, unchanged: data.unchangedCount, total: data.totalAssignedCount, students: data.studentCount }
+}
+
+// DELETE /schedule-assignments/cohort?academicTermId=&majorId=&semesterNumber=
+// DELETE /schedule-assignments/:studentId?academicTermId=&majorId=&semesterNumber=   (studentId is the User id)
+// Removes every student of the cohort from their groups, or one student. The
+// schedules stay published.
+// Takes:    the cohort, and a student's User id to remove that student only
+// Server:   { deletedCount }
+// Returns:  { removed }
+export async function unassignCohort(cohort, studentId) {
+  const { data } = await apiClient.delete(`/schedule-assignments/${studentId ?? 'cohort'}`, { params: toServerCohort(cohort) })
+  return { removed: data.deletedCount }
 }

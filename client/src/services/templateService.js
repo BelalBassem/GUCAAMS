@@ -16,8 +16,9 @@ import { getOfferings, getTerms } from './offeringService.js'
 // week of six days and five slots; a cell holds one weekly meeting, or an
 // odd-week and an even-week one. Generating, editing and deleting are allowed
 // in the active term only (409, code ACTIVE_TERM_REQUIRED); other terms can be
-// read. Templates are not published and no student is assigned to them yet:
-// the server has neither endpoint (BACKEND_QUESTIONS.txt 9.2, 9.3).
+// read. Assigning students to a cohort (groupAssignmentService.js) publishes
+// its templates, and a published template can't be changed (409, code
+// SCHEDULE_PUBLISHED).
 //
 //   session (one meeting, as WeeklyTimetable draws it):
 //     { id, day ('SAT'), slot (1-5), weekPattern, type ('LECTURE' | 'TUTORIAL' | 'LAB'),
@@ -31,6 +32,7 @@ import { getOfferings, getTerms } from './offeringService.js'
 //       plannedStudents,   seats the group is planned for; nobody is assigned yet
 //       capacity,          the most a lecture group, or a tutorial group, is planned for
 //       updatedAt,
+//       published,         students were assigned to the cohort at some point; it can't be changed
 //       sessions: [session],   its own meetings, which it can change: the lectures of a lecture
 //                              template, the tutorials and labs of a tutorial template
 //       lectures: [session] }  for a tutorial template, the lectures of its group, which belong to
@@ -51,7 +53,7 @@ const PATTERN_FIELDS = {
 // 'saturday' for 'SAT': the server's field for each day.
 const dayField = (day) => day.label.toLowerCase()
 
-const toServerCohort = ({ termId, majorId, semester }) => ({ academicTermId: termId, majorId, semesterNumber: Number(semester) })
+export const toServerCohort = ({ termId, majorId, semester }) => ({ academicTermId: termId, majorId, semesterNumber: Number(semester) })
 
 // [{ slot, start, end }] from the server's [{ slot, startTime, endTime }].
 const toSlots = (slots) => slots.map((slot) => ({ slot: slot.slot, start: slot.startTime, end: slot.endTime }))
@@ -118,6 +120,7 @@ function toTemplate(kind, template, combinedSchedule, capacities, lookups) {
     plannedStudents: template.plannedStudentCount,
     capacity: capacities[tutorial ? SESSION_TYPES.TUTORIAL : SESSION_TYPES.LECTURE],
     updatedAt: template.updatedAt,
+    published: template.publicationStatus === 'published',
     sessions: toSessions(template, template, lookups),
     lectures: tutorial ? toSessions(combinedSchedule, template, lookups).filter((session) => session.type === SESSION_TYPES.LECTURE) : [],
   }
@@ -192,8 +195,8 @@ export async function generateTemplates(kind, cohort) {
 // Takes:    { termId, majorId, semester }
 // Server:   { deletedLectureTemplates, deletedTutorialTemplates }; both 0 for a cohort with none
 // Returns:  { lectures, tutorials }   how many of each were deleted
-// Errors:   409 STUDENT_SCHEDULE_REFERENCED student schedules use the cohort,
-//           nothing is deleted; 409 ACTIVE_TERM_REQUIRED
+// Errors:   409 STUDENT_SCHEDULE_REFERENCED students are assigned to the cohort (unassign
+//           them first), nothing is deleted; 409 ACTIVE_TERM_REQUIRED
 export async function deleteCohortTemplates(cohort) {
   const { data } = await apiClient.delete(`${PATHS[TEMPLATE_KINDS.LECTURE]}/cohort`, { params: toServerCohort(cohort) })
   return { lectures: data.deletedLectureTemplates, tutorials: data.deletedTutorialTemplates }
@@ -209,12 +212,19 @@ export async function deleteCohortTemplates(cohort) {
 //   rooms: [room]          every room; a session is held in one of its own type
 //   rosters: { offeringId: [instructor] }   each course's roster, with the linked userId; a session
 //                          is taught by one of the category of its type
+//   hasTutorials           for a lecture template: the cohort's tutorial templates exist (read from the
+//                          tutorial list), and they were fitted around these lectures
 // Errors:   404
 export async function getTemplate(kind, id) {
   const { data } = await apiClient.get(`${PATHS[kind]}/${id}`)
-  const lookups = await getLookups(String(data.template.academicTerm))
+  const { academicTerm, major, semesterNumber } = data.template
+  const [lookups, tutorials] = await Promise.all([
+    getLookups(String(academicTerm)),
+    kind === TEMPLATE_KINDS.LECTURE ? apiClient.get(PATHS[TEMPLATE_KINDS.TUTORIAL], { params: { academicTermId: String(academicTerm), majorId: String(major), semesterNumber } }) : null,
+  ])
   return {
     ...toTemplate(kind, data.template, data.combinedSchedule, data.capacities, lookups),
+    hasTutorials: Boolean(tutorials?.data.templates.length),
     slots: toSlots(data.slots),
     rooms: lookups.rooms,
     rosters: Object.fromEntries(
@@ -259,7 +269,7 @@ function toServerWeek(sessions) {
 //           at least one day
 // Server:   { template }, with combinedSchedule for a tutorial template
 // Returns:  the template (as getTemplate)
-// Errors:   409 ACTIVE_TERM_REQUIRED; 409 an instructor, a room or the students
+// Errors:   409 ACTIVE_TERM_REQUIRED; 409 SCHEDULE_PUBLISHED; 409 an instructor, a room or the students
 //           of the group are already busy at that day, slot and week, anywhere
 //           in the term; 409 a session's room is not of its type, or its
 //           instructor is not on the offering's roster in the right category;

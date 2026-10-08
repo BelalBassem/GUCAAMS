@@ -38,7 +38,8 @@ function Fact({ label, mono = false, children }) {
 
 // The editor itself. It is remounted (by its key) when a save returns, so its
 // state starts from the saved template. `lockedReason` says why nothing can be
-// changed, when the template's term is not the active one.
+// changed: the term is not the active one, the schedules are published, or the
+// tutorials and labs were already fitted around these lectures.
 function TemplateEditor({ template, termName, major, lockedReason }) {
   const toast = useToast()
   const queryClient = useQueryClient()
@@ -48,7 +49,7 @@ function TemplateEditor({ template, termName, major, lockedReason }) {
 
   const name = templateName(template)
   const cohort = `${major ?? 'Major'} semester ${template.semester}`
-  const listPath = `/schedule-templates?term=${template.termId}&major=${template.majorId}&semester=${template.semester}`
+  const listPath = `/schedule-templates?major=${template.majorId}&semester=${template.semester}`
   const tutorial = template.kind === TEMPLATE_KINDS.TUTORIAL
   // A tutorial group's week is its group's lectures with its own tutorials and labs.
   const all = [...template.lectures, ...sessions]
@@ -68,6 +69,7 @@ function TemplateEditor({ template, termName, major, lockedReason }) {
     // The term was switched off since the page loaded: read which one is active now.
     onError: (error) => {
       if (error.code === 'ACTIVE_TERM_REQUIRED') queryClient.invalidateQueries({ queryKey: ['terms'] })
+      if (error.code === 'SCHEDULE_PUBLISHED') queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
     },
   })
 
@@ -138,6 +140,7 @@ function TemplateEditor({ template, termName, major, lockedReason }) {
             <Card.Header title="Changing it" />
             <Card.Body dense className="flex flex-col gap-2 text-small text-ink">
               <p>Select a {ownLabel} session to move it to another day, slot or week, or to change its room or instructor.</p>
+              <p className="text-ink-muted">{tutorial ? 'Tutorials and labs can be changed until students are assigned to the cohort.' : 'Lectures can be changed until the tutorials and labs are generated around them.'}</p>
               <p className="text-ink-muted">Sessions can't be added or removed: every course keeps the weekly and alternate-week sessions its hours call for.</p>
               <p className="text-ink-muted">Saving is refused when an instructor, a room or these students would be in two places at once, anywhere in the term.</p>
             </Card.Body>
@@ -159,7 +162,7 @@ function TemplateEditor({ template, termName, major, lockedReason }) {
           <p className="text-caption text-ink-muted">
             {tutorial
               ? `The final week of this tutorial group. Its lectures come from the schedule of lecture group ${template.groupNumber} and are changed there.`
-              : 'These lectures are shared by every tutorial group of this lecture group, whose final schedules follow any change made here.'}
+              : 'These lectures are shared by every tutorial group of this lecture group.'}
           </p>
         </div>
       </div>
@@ -199,7 +202,14 @@ export default function ScheduleTemplateEditorPage() {
     const term = terms.data?.terms.find((item) => item.id === template.termId)
     const activeTerm = terms.data?.terms.find((item) => item.active)
     // Until the terms are read, nothing says the schedule is locked; the server still refuses a save.
-    const lockedReason = !terms.data || term?.active ? undefined : activeTerm ? `Schedules can only be changed in the active term, ${activeTerm.name}` : 'No academic term is active, and an administrator must activate one before schedules can be changed'
+    const termReason = !terms.data || term?.active ? undefined : activeTerm ? `Schedules can only be changed in the active term, ${activeTerm.name}` : 'No academic term is active, and an administrator must activate one before schedules can be changed'
+    const lockedReason =
+      termReason ??
+      (template.published
+        ? "Students were assigned to this cohort, so its schedules are published and can no longer be changed. To start over, unassign every student and delete the cohort's schedules"
+        : template.hasTutorials
+          ? "The tutorials and labs of this cohort were generated around these lectures, so the lectures can no longer be changed. To change them, delete the cohort's schedules and generate them again"
+          : undefined)
     return (
       <TemplateEditor
         key={template.updatedAt}
