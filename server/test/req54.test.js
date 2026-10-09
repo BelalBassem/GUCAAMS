@@ -140,6 +140,14 @@ async function single(t, attempts) {
   return { student, sections };
 }
 
+test('academic history returns the stored GPA or null when not backfilled', async (t) => {
+  const state = setup(t);
+  state.student.gpa = 87 / 30;
+  assert.equal((await history()).body.student.gpa, state.student.gpa);
+  delete state.student.gpa;
+  assert.equal((await history()).body.student.gpa, null);
+});
+
 test('Req #54 isolated academic history', async (t) => {
   await t.test('production route keeps authentication and its API path', async () => {
     // Read only; do not import server.js because it bootstraps MongoDB.
@@ -475,6 +483,5 @@ test('Req #54 isolated academic history', async (t) => {
 
   // Known gaps. These are reminders only: they test nothing and are not evidence
   // that Req #54 is complete.
-  await t.test('[confirmed defect, not in scope] G1: the summary returns the student GPA (currently always null)', { todo: true });
   await t.test('[blocked: no elective-selection data] G5a: once a verified source of chosen electives exists (possibly the Sprint 2 draft schedule, #62/#71, whose data model is not yet verified), show only the chosen electives, without the label', { todo: true });
   await t.test('[blocked: no elective-selection data] G5b: handle partly filled elective slots; remainingCreditHours does not yet count unfilled required elective slots and can be too low', { todo: true });});

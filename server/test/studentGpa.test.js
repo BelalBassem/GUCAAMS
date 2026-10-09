@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import mongoose from 'mongoose';
+import AcademicRecord from '../models/academicRecordModel.js';
+import AcademicTerm from '../models/termModel.js';
+import Course from '../models/courseModel.js';
+import User, { ROLES } from '../models/userModel.js';
+import { calculateStudentGpa, GERMAN_GRADE_TENTHS } from '../config/studentGpa.js';
+import { createCompletedAcademicRecord, setAcademicRecordGrade } from '../controllers/academicRecordWriteService.js';
+import { createAcademicRecordGrade, updateAcademicRecordGrade } from '../controllers/academicRecordGradeController.js';
+import gradeRoutes from '../routes/academicRecordGradeRoutes.js';
+import { runStudentGpaBackfill } from '../backfillStudentGpa.js';
+import { runRecordSeed } from '../seedRecords.js';
+
+const studentId = '111111111111111111111111';
+const termId = '222222222222222222222222';
+const majorId = '333333333333333333333333';
+const courseId = '444444444444444444444444';
+const secondCourseId = '555555555555555555555555';
+const idOf = (value) => String(value?._id ?? value);
+const id = () => String(new mongoose.Types.ObjectId());
+const course = (_id = courseId, hours = 3) => ({ _id, lectureHours: hours, tutorialHours: 0, labHours: 0 });
+const graded = (grade, hours = 3, status = 'completed') => ({ grade, status, course: course(courseId, hours) });
+const response = () => ({ statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
+const fail = (error) => { throw error; };
+
+test('GPA uses every grade in the supplied scale, including F, without rounding', () => {
+  for (const [grade, tenths] of Object.entries(GERMAN_GRADE_TENTHS)) {
+    assert.equal(calculateStudentGpa([graded(grade)]).gpa, tenths / 10);
+  }
+  const result = calculateStudentGpa([graded(' a+ ', 1), graded('D', 2)]);
+  assert.equal(result.gpa, 87 / 30);
+  assert.equal(result.isProbation, false);
+  assert.equal(calculateStudentGpa([graded('D+', 7)]).isProbation, false);
+  assert.equal(calculateStudentGpa([graded('D', 2), graded('D+', 1)]).isProbation, true);
+});
+
+test('only recognized completed grades contribute; each attempt and all hour components count', () => {
+  const records = [graded('F'), graded('A', 1), graded('A+', 99, 'in-progress'),
+    graded('A+', 99, 'unattended'), graded(undefined), graded('D-'), graded('I'), graded('toString')];
+  assert.equal(calculateStudentGpa(records).gpa, 4);
+  assert.equal(calculateStudentGpa([{
+    status: 'completed', grade: 'B', course: { lectureHours: 1, tutorialHours: 2, labHours: 3 },
+  }, graded('A', 3)]).gpa, 15 / 9);
+  assert.deepEqual(calculateStudentGpa([]), { gpa: null, isProbation: false });
+  assert.deepEqual(calculateStudentGpa([graded('unknown')]), { gpa: null, isProbation: false });
+  for (const broken of [null, { lectureHours: 0, tutorialHours: 0, labHours: 0 }, { lectureHours: -1, tutorialHours: 2, labHours: 0 }]) {
+    assert.throws(() => calculateStudentGpa([{ grade: 'A', status: 'completed', course: broken }]), { status: 409 });
+  }
+});
+
+function fixture(t, options = {}) {
+  const state = {
+    users: options.users ?? [{ _id: studentId, role: 'normal_student', major: majorId, currentSemester: 9, studentId: '58-1234' }],
+    courses: options.courses ?? [course(), course(secondCourseId, 1)],
+    terms: options.terms ?? [{ _id: termId }],
+    records: options.records ?? [],
+    transactions: 0, writes: [], failGpaWrite: false,
+  };
+  const cloneRows = (rows) => rows.map((row) => ({ ...row, ...(row.advisingReasons ? { advisingReasons: [...row.advisingReasons] } : {}) }));
+  let activeSession = null;
+  function checkSession(session) { assert.equal(session, activeSession); assert.ok(session); }
+  function query(resolve) {
+    let populated = false;
+    return {
+      select() { return this; }, sort() { return this; }, lean() { return this; },
+      populate() { populated = true; return this; },
+      session(session) { if (session) checkSession(session); return this; },
+      then(done, reject) { return Promise.resolve().then(() => resolve(populated)).then(done, reject); },
+    };
+  }
+  t.mock.method(mongoose, 'startSession', async () => {
+    const session = {
+      async withTransaction(work, settings) {
+        assert.equal(settings.readConcern.level, 'snapshot');
+        assert.equal(settings.writeConcern.w, 'majority');
+        const before = { users: cloneRows(state.users), records: cloneRows(state.records), terms: [...state.terms] };
+        state.transactions += 1;
+        activeSession = session;
+        try { return await work(); }
+        catch (error) { Object.assign(state, before); throw error; }
+        finally { activeSession = null; }
+      },
+      async endSession() { assert.equal(activeSession, null); },
+    };
+    return session;
+  });
+  t.mock.method(User, 'find', () => query(() => cloneRows(state.users)));
+  t.mock.method(User, 'findOneAndUpdate', (filter, update, settings) => query(() => {
+    checkSession(settings.session);
+    assert.deepEqual(update, { $inc: { __v: 1 } });
+    assert.equal(settings.timestamps, false);
+    const user = state.users.find((row) => idOf(row) === idOf(filter._id) && filter.role.$in.includes(row.role));
+    if (!user) return null;
+    user.__v = (user.__v ?? 0) + 1;
+    state.onLock?.();
+    state.writes.push('student-lock');
+    return { ...user };
+  }));
+  t.mock.method(User, 'updateOne', async (filter, update, settings) => {
+    checkSession(settings.session);
+    assert.equal(settings.runValidators, true);
+    if (state.failGpaWrite) throw new Error('Simulated GPA write failure');
+    Object.assign(state.users.find((row) => idOf(row) === idOf(filter._id)), update.$set);
+    state.writes.push('gpa');
+    return { matchedCount: 1 };
+  });
+  t.mock.method(AcademicRecord, 'find', (filter) => query((populated) => {
+    state.writes.push('history-read');
+    const ids = filter.student.$in ?? [filter.student];
+    return state.records.filter((row) => ids.some((key) => idOf(key) === idOf(row.student))).map((row) => ({
+      ...row, ...(populated ? { course: state.courses.find((entry) => idOf(entry) === idOf(row.course)) ?? null } : {}),
+    }));
+  }));
+  t.mock.method(AcademicRecord, 'findById', (key) => query(() => {
+    const row = state.records.find((record) => idOf(record) === idOf(key));
+    return row ? new AcademicRecord(row) : null;
+  }));
+  t.mock.method(AcademicRecord.prototype, 'save', async function (settings) {
+    checkSession(settings.session);
+    const row = this.toObject();
+    const keyOf = (entry) => [entry.student, entry.course, entry.term].map(idOf).join(':');
+    if (state.records.some((entry) => idOf(entry) !== idOf(row) && keyOf(entry) === keyOf(row))) {
+      throw Object.assign(new Error('Duplicate academic record'), { code: 11000 });
+    }
+    const index = state.records.findIndex((entry) => idOf(entry) === idOf(row));
+    if (index < 0) state.records.push(row);
+    else state.records[index] = row;
+    state.writes.push('record');
+    return this;
+  });
+  t.mock.method(AcademicRecord, 'insertMany', async (rows, settings) => {
+    for (const row of rows) await new AcademicRecord(row).save(settings);
+  });
+  t.mock.method(AcademicRecord, 'createIndexes', async () => []);
+  t.mock.method(Course, 'exists', (filter) => query(() => state.courses.some((row) => idOf(row) === idOf(filter._id))));
+  t.mock.method(Course, 'find', () => query(() => cloneRows(state.courses)));
+  t.mock.method(AcademicTerm, 'exists', (filter) => query(() => state.terms.some((row) => idOf(row) === idOf(filter._id))));
+  t.mock.method(AcademicTerm, 'find', () => query(() => [...state.terms]));
+  t.mock.method(AcademicTerm, 'createIndexes', async () => []);
+  t.mock.method(AcademicTerm, 'insertMany', async (rows, settings) => {
+    checkSession(settings.session);
+    state.terms.push(...rows);
+  });
+  return state;
+}
+
+test('creating a completed grade locks the student and persists the full weighted GPA in one transaction', async (t) => {
+  const state = fixture(t, { records: [{ _id: id(), student: studentId, course: courseId, term: termId, status: 'completed', grade: 'A+' }] });
+  const result = await createCompletedAcademicRecord({ studentId, courseId: secondCourseId, termId, grade: ' d ' });
+  assert.equal(result.record.status, 'completed');
+  assert.equal(result.record.grade, 'D');
+  assert.equal(result.student.gpa, 61 / 40);
+  assert.equal(state.users[0].gpa, result.student.gpa);
+  assert.deepEqual(state.writes, ['student-lock', 'record', 'history-read', 'gpa']);
+  assert.equal(state.transactions, 1);
+});
+
+test('a new GPA above 3.7 converts normal students to advising with PROBATION', async (t) => {
+  const state = fixture(t);
+  const result = await createCompletedAcademicRecord({ studentId, courseId, termId, grade: 'F' });
+  assert.equal(result.student.gpa, 5);
+  assert.equal(result.student.role, 'advising_student');
+  assert.deepEqual(result.student.advisingReasons, ['PROBATION']);
+  assert.equal(state.users[0].role, 'advising_student');
+  assert.deepEqual(state.users[0].advisingReasons, ['PROBATION']);
+});
+
+test('grade assignment completes an existing record, corrections recalculate GPA, and advising conversion is not reversed', async (t) => {
+  const recordId = id();
+  const state = fixture(t, { records: [{ _id: recordId, student: studentId, course: courseId, term: termId, status: 'in-progress' }] });
+  const probation = await setAcademicRecordGrade(recordId, 'D');
+  assert.equal(probation.student.gpa, 4);
+  assert.equal(probation.record.status, 'completed');
+  const corrected = await setAcademicRecordGrade(recordId, 'A+');
+  assert.equal(corrected.student.gpa, 0.7);
+  assert.equal(corrected.student.role, 'advising_student');
+  assert.deepEqual(corrected.student.advisingReasons, ['PROBATION']);
+  assert.equal(state.records.length, 1);
+});
+
+test('exactly 3.7 keeps a student normal; existing advising reasons survive grade entry', async (t) => {
+  const state = fixture(t);
+  const result = await createCompletedAcademicRecord({ studentId, courseId, termId, grade: 'D+' });
+  assert.equal(result.student.role, 'normal_student');
+  state.users[0].role = 'advising_student';
+  state.users[0].advisingReasons = ['TRANSFER'];
+  const updated = await setAcademicRecordGrade(result.record.id, 'F');
+  assert.equal(updated.student.gpa, 5);
+  assert.deepEqual(updated.student.advisingReasons, ['TRANSFER']);
+});
+
+test('duplicates, broken references and failed GPA writes roll back the grade and user writes', async (t) => {
+  const state = fixture(t);
+  const body = { studentId, courseId, termId, grade: 'A' };
+  await createCompletedAcademicRecord(body);
+  const before = { ...state.users[0] };
+  await assert.rejects(createCompletedAcademicRecord(body), { code: 11000 });
+  assert.equal(state.records.length, 1);
+  assert.deepEqual(state.users[0], before);
+  await assert.rejects(createCompletedAcademicRecord({ ...body, courseId: id() }), { status: 404 });
+  await assert.rejects(createCompletedAcademicRecord({ ...body, termId: id() }), { status: 404 });
+  await assert.rejects(createCompletedAcademicRecord({ ...body, studentId: id() }), { status: 404 });
+  await assert.rejects(setAcademicRecordGrade(id(), 'A'), { status: 404 });
+  state.failGpaWrite = true;
+  await assert.rejects(createCompletedAcademicRecord({ ...body, courseId: secondCourseId, grade: 'F' }), /Simulated GPA write failure/);
+  assert.equal(state.records.length, 1);
+  assert.deepEqual(state.users[0], before);
+});
+
+test('grade endpoint guards require authentication and permit only administrators', () => {
+  const guards = gradeRoutes.stack.filter((layer) => !layer.route);
+  assert.equal(guards[0].handle.name, 'requireAuth');
+  for (const role of ROLES) {
+    let passed = false;
+    const res = response();
+    guards[1].handle({ user: { role } }, res, () => { passed = true; });
+    assert.equal(passed, role === 'administrator');
+    assert.equal(res.statusCode, role === 'administrator' ? 200 : 403);
+  }
+  const res = response();
+  guards[1].handle({}, res, () => assert.fail('Unauthenticated grade entry must fail'));
+  assert.equal(res.statusCode, 401);
+  assert.deepEqual(gradeRoutes.stack.filter((layer) => layer.route).map((layer) => layer.route.path), ['/', '/:recordId/grade']);
+});
+
+test('grade API validates requests, normalizes scale grades, and reports duplicate records as 409', async (t) => {
+  const state = fixture(t);
+  const body = { studentId, courseId, termId, grade: ' a- ' };
+  for (const invalid of [undefined, {}, { ...body, grade: 'D-' }, { ...body, grade: '5' }, { ...body, studentId: 'bad' }, { ...body, gpa: 1 }]) {
+    const res = response();
+    await createAcademicRecordGrade({ body: invalid }, res, fail);
+    assert.equal(res.statusCode, 400);
+  }
+  assert.equal(state.transactions, 0);
+  const res = response();
+  await createAcademicRecordGrade({ body }, res, fail);
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.record.grade, 'A-');
+  const duplicate = response();
+  await createAcademicRecordGrade({ body }, duplicate, fail);
+  assert.equal(duplicate.statusCode, 409);
+  for (const [recordId, patchBody] of [['bad', { grade: 'A' }], [idOf(res.body.record.id), { grade: 'D-', status: 'completed' }]]) {
+    const invalid = response();
+    await updateAcademicRecordGrade({ params: { recordId }, body: patchBody }, invalid, fail);
+    assert.equal(invalid.statusCode, 400);
+  }
+  const patched = response();
+  await updateAcademicRecordGrade({ params: { recordId: idOf(res.body.record.id) }, body: { grade: ' b+ ' } }, patched, fail);
+  assert.equal(patched.statusCode, 200);
+  assert.equal(patched.body.student.gpa, 1.7);
+});
+
+test('GPA backfill previews all students, applies probation classification, and has no writes on rerun', async (t) => {
+  const advisingId = id();
+  const emptyId = id();
+  const state = fixture(t, {
+    users: [{ _id: studentId, role: 'normal_student' }, { _id: advisingId, role: 'advising_student', advisingReasons: ['TRANSFER'] }, { _id: emptyId, role: 'normal_student' }],
+    records: [
+      { _id: id(), student: studentId, course: courseId, term: termId, status: 'completed', grade: 'F' },
+      { _id: id(), student: advisingId, course: courseId, term: termId, status: 'completed', grade: 'B+' },
+    ],
+  });
+  const preview = await runStudentGpaBackfill({ log() {} });
+  assert.deepEqual(preview, { students: 3, updated: 3, converted: 1, applied: false });
+  assert.equal(state.transactions, 0);
+  assert.equal(state.users[0].gpa, undefined);
+  await runStudentGpaBackfill({ apply: true, log() {} });
+  assert.equal(state.users[0].role, 'advising_student');
+  assert.deepEqual(state.users[0].advisingReasons, ['PROBATION']);
+  assert.equal(state.users[1].gpa, 1.7);
+  assert.equal(state.users[2].gpa, null);
+  const before = state.users.map((user) => ({ ...user }));
+  const rerun = await runStudentGpaBackfill({ apply: true, log() {} });
+  assert.equal(rerun.updated, 0);
+  assert.equal(rerun.converted, 0);
+  assert.equal(state.transactions, 1);
+  assert.deepEqual(state.users, before);
+});
+
+test('backfill preflights every GPA before writing and rolls back if a write fails', async (t) => {
+  const state = fixture(t, { records: [{ _id: id(), student: studentId, course: id(), term: termId, status: 'completed', grade: 'A' }] });
+  await assert.rejects(runStudentGpaBackfill({ apply: true, log() {} }), { status: 409 });
+  assert.equal(state.transactions, 0);
+  state.records[0].course = courseId;
+  state.failGpaWrite = true;
+  await assert.rejects(runStudentGpaBackfill({ apply: true, log() {} }), /Simulated GPA write failure/);
+  assert.equal(state.users[0].gpa, undefined);
+  assert.equal(state.users[0].__v, undefined);
+});
+
+test('normal-student record seeding persists GPA, leaves Winter 2026 intact and has no writes on rerun', async (t) => {
+  const currentTerm = new AcademicTerm({
+    _id: termId, name: 'Winter 2026', isActive: true, isArchived: false,
+    termStart: new Date('2026-09-05Z'), termEnd: new Date('2027-01-15Z'),
+    teachingStart: new Date('2026-09-12Z'), teachingEnd: new Date('2026-12-11Z'),
+    advisingStart: new Date('2026-09-06Z'), advisingEnd: new Date('2026-09-15Z'),
+    scheduleSwapStart: new Date('2026-09-08Z'), scheduleSwapEnd: new Date('2026-09-11Z'),
+  });
+  const originalWinter = currentTerm.toObject();
+  const courses = Array.from({ length: 100 }, (_, index) => ({
+    ...course((index + 1).toString(16).padStart(24, '0')), code: `COURSE${index + 1}`,
+    courseType: 'CORE', isArchived: false, majors: [majorId],
+    recommendedSemesters: [{ major: majorId, semester: index % 9 + 1 }],
+  }));
+  const state = fixture(t, { courses, terms: [currentTerm] });
+  const originalDb = mongoose.connection.db;
+  mongoose.connection.db = { databaseName: 'mock', collection(name) {
+    assert.equal(name, 'majors');
+    return { find() { return { async toArray() { return [{ _id: majorId }]; } }; } };
+  } };
+  t.after(() => { mongoose.connection.db = originalDb; });
+  const preview = await runRecordSeed({ log() {} });
+  assert.equal(preview.recordsCreated, 100);
+  assert.equal(preview.gpasUpdated, 1);
+  assert.equal(state.transactions, 0);
+  await runRecordSeed({ apply: true, log() {} });
+  assert.equal(state.records.length, 100);
+  assert.equal(state.terms.length, 9);
+  const expectedGpa = calculateStudentGpa(state.records.map((record) => ({ ...record, course: courses.find((entry) => idOf(entry) === idOf(record.course)) }))).gpa;
+  assert.equal(state.users[0].gpa, expectedGpa);
+  assert.ok(state.users[0].gpa <= 3.7);
+  assert.equal(state.users[0].role, 'normal_student');
+  assert.ok(state.records.every((record) => record.status === 'completed' && record.grade !== 'F'));
+  assert.deepEqual(currentTerm.toObject(), originalWinter);
+  const version = state.users[0].__v;
+  const rerun = await runRecordSeed({ apply: true, log() {} });
+  assert.equal(rerun.recordsCreated, 0);
+  assert.equal(rerun.gpasUpdated, 0);
+  assert.equal(state.transactions, 1);
+  assert.equal(state.users[0].__v, version);
+  // A catalogue edit between preflight and the transaction must not invalidate
+  // the GPA ceilings or leave a partial seed/GPA update committed.
+  delete state.users[0].gpa;
+  const differentGrade = state.records.find((record) => GERMAN_GRADE_TENTHS[record.grade] / 10 !== expectedGpa);
+  const changedCourse = courses.find((entry) => idOf(entry) === idOf(differentGrade.course));
+  state.onLock = () => { changedCourse.lectureHours += 5; };
+  await assert.rejects(runRecordSeed({ apply: true, log() {} }), /Course hours changed since preflight/);
+  assert.equal(state.users[0].gpa, undefined);
+  assert.equal(state.users[0].role, 'normal_student');
+  assert.equal(state.users[0].__v, version);
+  assert.equal(state.records.length, 100);
+});

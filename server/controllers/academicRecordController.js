@@ -292,7 +292,7 @@ export async function getAcademicHistory(req, res) {
         } : null,
         completedHours,
         remainingCreditHours: remainingHours,
-        gpa: null, // BLOCKED: No grading scale found in project
+        gpa: student.gpa ?? null,
       },
       history: {
         completed: completedRecords.map(r => ({
