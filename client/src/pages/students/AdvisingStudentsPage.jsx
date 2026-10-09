@@ -25,8 +25,8 @@ const REASON_LABELS = Object.fromEntries(ADVISING_REASONS.map(({ value, label })
 // Requirements 50-53: all advising students, not only this advisor's students.
 // The whole list is read once (studentService.getAdvisingStudents) and
 // searched, filtered, sorted and paged here, in the browser. The advisor,
-// major, schedule-status and pending-request filters offer what the server
-// lists for them (req 52).
+// major and pending-request filters offer what the server lists (req 52).
+// Schedule status matches the frontend's Not Started advising state.
 export default function AdvisingStudentsPage() {
   const query = useQuery({ queryKey: ['advising-students'], queryFn: getAdvisingStudents })
   const options = useQuery({ queryKey: ['advising-students', 'filter-options'], queryFn: getAdvisingFilterOptions })
@@ -95,7 +95,7 @@ export default function AdvisingStudentsPage() {
     if (needle && ![row.fullName, row.email, row.studentId].some((value) => String(value ?? '').toLowerCase().includes(needle))) return false
     if (values.advisorId && (values.advisorId === NONE ? Boolean(row.assignedAdvisor) : String(row.assignedAdvisor?.id ?? '') !== values.advisorId)) return false
     if (values.majorId && String(row.majorId ?? '') !== values.majorId) return false
-    // The stored schedule status, as the server filters it; the Workflow status column is calculated.
+    // Match the same advising state shown in the Workflow status column.
     if (values.scheduleStatus && row.scheduleStatus !== values.scheduleStatus) return false
     if (values.advisingReason && !(row.advisingReasons ?? []).includes(values.advisingReason)) return false
     if (values.pendingRequestType && !(row.pendingRequestTypes ?? []).includes(values.pendingRequestType)) return false

@@ -8,6 +8,7 @@
     "seed:rooms": "node seedRooms.js",
     "seed:users": "node seedUsers.js",
     "seed:schedule-test-users": "node seedScheduleTestUsers.js",
+    "seed:records": "node seedRecords.js",
     "migrate:tutorial-templates": "node migrateTutorialTemplates.js",
     "test:seed-users": "node --import ./test/noDatabase.js --test test/seedUsers.test.js",
     "test:seed-schedule-test-users": "node --import ./test/noDatabase.js --test test/seedScheduleTestUsers.test.js",

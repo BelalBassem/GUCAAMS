@@ -40,6 +40,21 @@ export const SESSION_TYPE_CLASSES = {
 // "T7 · C5.110", or the room alone when the group number is not known.
 export const sessionPlace = (session) => [session.group, session.room].filter(Boolean).join(' · ')
 
+// The number belongs to the slot's component; tutorials and labs share a subgroup
+// in generated schedules. Legacy session.group values are L1 / T3 / P3.
+export function sessionGroup(session) {
+  const label = session.type === SESSION_TYPES.LECTURE ? 'Group' : SESSION_TYPE_LABELS[session.type]
+  const number = (session.type === SESSION_TYPES.LECTURE ? session.groupNumber : session.type === SESSION_TYPES.TUTORIAL ? session.tutorialNumber : session.labNumber ?? session.tutorialNumber)
+    ?? String(session.group ?? '').match(/^(?:L|T|P)?(\d+)$/)?.[1]
+  return number == null ? `${label} number unavailable` : `${label} ${number}`
+}
+
+export function sessionInstructor(session) {
+  const instructors = session.instructors ?? (session.instructor ? [session.instructor] : [])
+  const names = instructors.map((instructor) => typeof instructor === 'string' ? instructor : instructor.name ?? instructor.fullName).filter(Boolean)
+  return [...new Set(names)].join(', ') || 'Not announced yet'
+}
+
 // Total credit hours of [{ creditHours }], or null when any of them is not known.
 export function totalCreditHours(courses = []) {
   return courses.every((course) => course.creditHours != null) ? courses.reduce((total, course) => total + course.creditHours, 0) : null

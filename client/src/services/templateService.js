@@ -3,6 +3,7 @@ import { TEMPLATE_KINDS, groupLabel } from '../utils/templates.js'
 import { DAYS, SESSION_TYPES, WEEK_PATTERNS } from '../utils/timetable.js'
 import apiClient from './apiClient.js'
 import { getOfferings, getTerms } from './offeringService.js'
+import { getRooms, roomLocation } from './roomService.js'
 
 // Contract status for every function in this file: agreed with Belal, from his
 // handoffs of 8 Oct 2026, read from server/controllers/generatedScheduleTemplateService.js
@@ -23,7 +24,7 @@ import { getOfferings, getTerms } from './offeringService.js'
 //   session (one meeting, as WeeklyTimetable draws it):
 //     { id, day ('SAT'), slot (1-5), weekPattern, type ('LECTURE' | 'TUTORIAL' | 'LAB'),
 //       offeringId, code, name,      the course
-//       group ('L1', 'T3', 'P3'),
+//       group ('L1', 'T3', 'P3'), groupNumber, tutorialNumber, labNumber (same subgroup as tutorialNumber),
 //       roomId, room (its location),
 //       instructor: { userId, name, email, instructorType } }
 //   template:
@@ -58,14 +59,6 @@ export const toServerCohort = ({ termId, majorId, semester }) => ({ academicTerm
 // [{ slot, start, end }] from the server's [{ slot, startTime, endTime }].
 const toSlots = (slots) => slots.map((slot) => ({ slot: slot.slot, start: slot.startTime, end: slot.endTime }))
 
-// GET /rooms   (every signed-in role)
-// Server:   { rooms: [{ _id, roomType ('LECTURE' | 'TUTORIAL' | 'LAB'), roomLocation }] }, by type then location
-// Returns:  [{ id, type, location }]
-async function getRooms() {
-  const { data } = await apiClient.get('/rooms')
-  return data.rooms.map((room) => ({ id: String(room._id), type: room.roomType, location: room.roomLocation }))
-}
-
 // What turns the ids of a meeting into names: the rooms, and the term's course
 // offerings with their instructor rosters (GET /offerings?termId=, which
 // coordinators may read).
@@ -95,8 +88,11 @@ function toSessions(days, { groupNumber, tutorialNumber }, lookups) {
           code: course?.code ?? 'Unknown course',
           name: course?.name ?? '',
           group: groupLabel(meeting.componentType, groupNumber, tutorialNumber),
+          groupNumber,
+          tutorialNumber,
+          labNumber: tutorialNumber,
           roomId: String(meeting.room),
-          room: lookups.rooms.find((room) => room.id === String(meeting.room))?.location ?? 'Unknown room',
+          room: roomLocation(meeting.room, lookups.rooms),
           instructor: meeting.instructor,
         })
       }

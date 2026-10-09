@@ -20,6 +20,8 @@ const SORT_KEYS = ['fullName', 'studentId', 'currentSemester', 'updatedAt']
 const EMPTY_ROWS = []
 const NONE = '__none__'
 const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', currentSemester: 'semester', updatedAt: 'last update' }
+const WORKFLOW_STATUS_OPTIONS = [NORMAL_STATUS.SCHEDULE_ASSIGNED, NORMAL_STATUS.NO_SCHEDULE_YET, ADVISING_STATUS.NOT_STARTED]
+  .map((value) => ({ value, label: statusLabel(value) }))
 
 // All students for coordinators and administrators (reqs 6-9). The whole list
 // is read once (studentService.getStudents) and searched, filtered, sorted and
@@ -66,7 +68,7 @@ export default function StudentsPage() {
   const filters = [
     { key: 'studentType', label: 'Type', options: Object.values(STUDENT_TYPES).map((value) => ({ value, label: STUDENT_TYPE_LABELS[value] })) },
     { key: 'major', label: 'Major', options: majors },
-    { key: 'workflowStatus', label: 'Workflow status', options: statusOptions({ ...NORMAL_STATUS, ...ADVISING_STATUS }) },
+    { key: 'workflowStatus', label: 'Workflow status', options: WORKFLOW_STATUS_OPTIONS },
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned (advising students)' }, ...advisors] },
     { key: 'currentSemester', label: 'Semester', options: SEMESTERS.map((value) => ({ value, label: `Semester ${value}` })) },
     { key: 'academicStanding', label: 'Standing', options: statusOptions(ACADEMIC_STANDING) },

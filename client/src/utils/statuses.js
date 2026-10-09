@@ -14,6 +14,7 @@ export const TONES = {
 }
 
 // Advising-student workflow (calculated by the system, never editable).
+// The frontend shows NOT_STARTED until this workflow is implemented.
 export const ADVISING_STATUS = {
   NOT_STARTED: 'NOT_STARTED',
   DRAFT: 'DRAFT',
@@ -27,8 +28,8 @@ export const ADVISING_STATUS = {
   REOPENED: 'REOPENED',
 }
 
-// Normal-student workflow. The server gives NO_SCHEDULE_YET to any student,
-// normal or advising, who has no assigned schedule.
+// Normal-student workflow. Only assignment states are currently implemented;
+// swap states are retained for future workflows.
 export const NORMAL_STATUS = {
   NO_SCHEDULE_YET: 'NO_SCHEDULE_YET',
   SCHEDULE_ASSIGNED: 'SCHEDULE_ASSIGNED',

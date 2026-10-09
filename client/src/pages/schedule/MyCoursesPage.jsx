@@ -2,6 +2,7 @@ import { useState } from 'react'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import ScheduleSlotCard from '../../components/ScheduleSlotCard.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
@@ -10,11 +11,10 @@ import Icon from '../../components/ui/Icon.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useMySchedule } from '../../hooks/useMySchedule.js'
-import { cn } from '../../utils/cn.js'
 import { formatTimeRange, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { COURSE_TYPES } from '../../utils/statuses.js'
-import { SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, dayLabel, slotTimes, totalCreditHours } from '../../utils/timetable.js'
+import { SESSION_TYPES, SESSION_TYPE_LABELS, dayLabel, slotTimes, totalCreditHours } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Schedule', to: '/schedule' }, { label: 'My Courses' }]
 const TYPE_ORDER = [SESSION_TYPES.LECTURE, SESSION_TYPES.TUTORIAL, SESSION_TYPES.LAB]
@@ -64,20 +64,7 @@ function CourseCard({ course }) {
           course.sessions.map((session) => {
             const times = slotTimes(session.slot)
             return (
-              <div key={session.id} className="flex items-start gap-3">
-                <div className={cn('flex w-24 shrink-0 flex-col gap-0.5 rounded-md border px-2.5 py-2', SESSION_TYPE_CLASSES[session.type])}>
-                  <span className="text-overline font-semibold tracking-wider uppercase">{SESSION_TYPE_LABELS[session.type]}</span>
-                  {session.group ? <span className="font-mono text-small font-semibold">{session.group}</span> : null}
-                </div>
-                <dl className="grid min-w-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-4">
-                  <Detail label="Day and time">
-                    {dayLabel(session.day)}, <span className="font-mono">{formatTimeRange(times.start, times.end)}</span>
-                  </Detail>
-                  <Detail label="Room" mono>
-                    {session.room}
-                  </Detail>
-                </dl>
-              </div>
+              <ScheduleSlotCard key={session.id} session={session} time={`${dayLabel(session.day)}, ${formatTimeRange(times.start, times.end)}`} />
             )
           })
         ) : (
