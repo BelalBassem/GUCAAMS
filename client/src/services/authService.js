@@ -1,5 +1,5 @@
 import { ROLES, STUDENT_TYPES } from '../utils/roles.js'
-import { STATUS_META } from '../utils/statuses.js'
+import { ADVISING_STATUS, STATUS_META } from '../utils/statuses.js'
 import apiClient from './apiClient.js'
 
 // Why the app signed the user out by itself ('deactivated'), for the sign-in page.
@@ -35,7 +35,7 @@ function toUser(user) {
     majorId: user.majorId,
     semester: user.currentSemester,
     academicStanding: toStatus(user.academicStanding),
-    scheduleStatus: toStatus(user.workflowStatus),
+    scheduleStatus: role === ROLES.ADVISING_STUDENT ? ADVISING_STATUS.NOT_STARTED : toStatus(user.workflowStatus),
     blockingStep: user.blockingStep ?? null,
     advisor: user.assignedAdvisor ?? null,
   }
@@ -55,7 +55,8 @@ export async function login({ email, password }) {
 //   { studentId, studentType, major (name), majorId, currentSemester, academicStanding (free
 //     text), workflowStatus (calculated as in the student list: 'NO_SCHEDULE_YET' or
 //     'SCHEDULE_ASSIGNED'), blockingStep, assignedAdvisor: { fullName, email } | null (advising students only) }
-// Returns { user } in the app's shape; the workflow status is the user's scheduleStatus.
+// Returns { user } in the app's shape; advising students show NOT_STARTED,
+// and normal students use the server's workflow status as their scheduleStatus.
 export async function getCurrentUser() {
   const { data } = await apiClient.get('/users/me')
   return { user: toUser(data) }

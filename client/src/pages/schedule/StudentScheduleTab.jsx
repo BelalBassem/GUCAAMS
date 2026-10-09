@@ -13,6 +13,7 @@ import { getStudentSchedule } from '../../services/scheduleService.js'
 import { cn } from '../../utils/cn.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
+import { statusLabel } from '../../utils/statuses.js'
 import { SESSION_TYPE_LABELS, dayLabel, findClashes, totalCreditHours, weekSummary } from '../../utils/timetable.js'
 
 const WHO_SEES_WHAT = [
@@ -78,7 +79,7 @@ export default function StudentScheduleTab({ student }) {
       <Card>
         <EmptyState
           icon="calendar"
-          title={isAdvising ? 'Not started' : 'No study group yet'}
+          title={statusLabel(schedule.status)}
           description={
             isAdvising
               ? `No schedule has been started for ${firstName} in ${termText}. It appears here as soon as the advisor saves a draft.`
@@ -128,11 +129,11 @@ export default function StudentScheduleTab({ student }) {
       </div>
 
       <aside className="flex min-w-0 flex-col gap-5">
-        {schedule.visibleToStudent ? null : (
+        {isAdvising && !schedule.visibleToStudent ? (
           <Alert tone="locked" icon="eye" title={`${firstName} can't see this yet.`}>
             A draft stays hidden from the student until it is Ready for Student Review.
           </Alert>
-        )}
+        ) : null}
         <Card>
           <Card.Header title="Summary" />
           <Card.Body dense className="py-2">

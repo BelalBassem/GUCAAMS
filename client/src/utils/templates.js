@@ -13,7 +13,8 @@ const TYPE_PREFIX = { [SESSION_TYPES.LECTURE]: 'L', [SESSION_TYPES.TUTORIAL]: 'T
 // "L1" for lecture group 1; "T3" and "P3" for the tutorial and the lab of
 // tutorial number 3. What a timetable block shows next to the room.
 export function groupLabel(type, groupNumber, tutorialNumber) {
-  return `${TYPE_PREFIX[type]}${type === SESSION_TYPES.LECTURE ? groupNumber : tutorialNumber}`
+  const number = type === SESSION_TYPES.LECTURE ? groupNumber : tutorialNumber
+  return number == null ? null : `${TYPE_PREFIX[type]}${number}`
 }
 
 // "Lecture group 1", "Group 1 · Tutorial 3"

@@ -1,6 +1,6 @@
 import { majorCode } from '../utils/formatters.js'
 import { STUDENT_TYPES } from '../utils/roles.js'
-import { ACCOUNT_STATUS, NORMAL_STATUS, statusLabel } from '../utils/statuses.js'
+import { ACCOUNT_STATUS, ADVISING_STATUS, statusLabel } from '../utils/statuses.js'
 import apiClient from './apiClient.js'
 import { toRole, toStatus } from './authService.js'
 
@@ -14,7 +14,7 @@ import { toRole, toStatus } from './authService.js'
 //       studentType ('NORMAL' | 'ADVISING'), major (code), majorId, currentSemester,
 //       academicStanding,   an ACADEMIC_STANDING value, or the server's text when it names none
 //       assignedAdvisor,    { id, fullName, email }, or null (always null for a normal student)
-//       workflowStatus,     calculated by the server: 'NO_SCHEDULE_YET' or 'SCHEDULE_ASSIGNED' so far
+//       workflowStatus,     normal students use the server's assignment state; advising students show NOT_STARTED
 //       blockingStep,       text, or null
 //       accountStatus ('ACTIVE' | 'INACTIVE'), updatedAt (ISO) }
 
@@ -29,7 +29,7 @@ const toStudent = (student) => ({
   currentSemester: student.currentSemester,
   academicStanding: toStatus(student.academicStanding),
   assignedAdvisor: student.assignedAdvisor ? { ...student.assignedAdvisor, id: String(student.assignedAdvisor.id) } : null,
-  workflowStatus: student.workflowStatus,
+  workflowStatus: student.studentType === STUDENT_TYPES.ADVISING ? ADVISING_STATUS.NOT_STARTED : toStatus(student.workflowStatus),
   blockingStep: student.blockingStep,
   accountStatus: student.accountStatus,
   updatedAt: student.updatedAt,
@@ -67,8 +67,8 @@ const toAdvisingStudent = (student) => ({
   ...toStudent({ ...student, studentType: STUDENT_TYPES.ADVISING, academicStanding: null, accountStatus: null }),
   advisingReasons: student.advisingReasons ?? [],
   pendingRequestTypes: student.pendingRequestTypes ?? [],
-  // A student with no stored status is filtered by the calculated one ('Not Started').
-  scheduleStatus: student.scheduleStatus ?? (student.workflowStatus ? statusLabel(student.workflowStatus) : null),
+  // Advising workflow is not implemented; its filter matches the displayed status.
+  scheduleStatus: statusLabel(ADVISING_STATUS.NOT_STARTED),
 })
 
 // GET /advising-students
@@ -83,8 +83,7 @@ const toAdvisingStudent = (student) => ({
 // Returns:  [student, plus
 //             advisingReasons (ADVISING_REASONS values),
 //             pendingRequestTypes (values from the filter options; ['NONE'] when nothing is pending),
-//             scheduleStatus (the stored text, 'Draft', or the workflow status's name when none is stored;
-//               what the Schedule status filter matches)]
+//             scheduleStatus ('Not Started'; what the Schedule status filter matches)]
 //           academicStanding and accountStatus are null: this list does not carry them.
 // Errors:   403 not an advisor, or an advisor removed from the advising system
 export async function getAdvisingStudents() {
@@ -108,16 +107,14 @@ export async function getAdvisingStudent(studentId) {
 // Server:   { advisors: [{ id, fullName, email }], majors: [{ id, name }], advisingReasons: [{ value, label }],
 //             scheduleStatuses: [text], pendingRequestTypes: [{ value, label }] }
 // Returns:  { advisors (by User id), majors (by Major id, the programme code as label),
-//             scheduleStatuses (by the server's text), pendingRequestTypes ('NONE' included) }, each [{ value, label }]
+//             scheduleStatuses ('Not Started'), pendingRequestTypes ('NONE' included) }, each [{ value, label }]
 // Errors:   as getAdvisingStudents
 export async function getAdvisingFilterOptions() {
   const { data } = await apiClient.get('/advising-students/filter-options')
   return {
     advisors: data.advisors.map((advisor) => ({ value: String(advisor.id), label: advisor.fullName })),
     majors: data.majors.map((major) => ({ value: String(major.id), label: majorCode(major.name) })),
-    // The server's list has the advising statuses only; a student with no schedule
-    // is 'No Schedule Yet' in the rows, so the filter offers that too.
-    scheduleStatuses: [...new Set([statusLabel(NORMAL_STATUS.NO_SCHEDULE_YET), ...data.scheduleStatuses])].map((status) => ({ value: status, label: status })),
+    scheduleStatuses: [{ value: statusLabel(ADVISING_STATUS.NOT_STARTED), label: statusLabel(ADVISING_STATUS.NOT_STARTED) }],
     pendingRequestTypes: data.pendingRequestTypes,
   }
 }

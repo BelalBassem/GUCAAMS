@@ -206,7 +206,7 @@ The three schedule endpoints are on main and integrated (7 Oct):
   GET /schedule/view/:studentId, /schedule/my-courses,
   /schedule/swap-eligible-groups
 
-6.1 What the responses leave out  (OPEN)
+6.1 Previous response omissions  (SUPERSEDED by 6.7, 9 Oct)
     a. No group number per lecture, tutorial or lab. The timetable shows the
        course, type and room only.
     b. No instructors. Req 33 lists them; the offering's groups have them.
@@ -241,6 +241,38 @@ The three schedule endpoints are on main and integrated (7 Oct):
     swap-eligible-groups includes the student's own group. The frontend
     removes the group whose week is identical to the student's. Please leave
     it out on the server, or send the student's studyGroupNumber.
+
+6.7 Generated schedule slot metadata  (OPEN, frontend inspected 9 Oct)
+    Current GET /schedule/view/:studentId supplies the lecture group as
+    student.studyGroupNumber and sends all nested meetings with instructors.
+    Room references are database IDs; the frontend now resolves their
+    locations through the existing GET /rooms endpoint for every role.
+
+    Generated meetings store groupNumber/tutorialNumber on their parent
+    templates, not on the meeting. combineDays copies only meeting data,
+    so the schedule controller's meeting.groupNumber is undefined. The
+    student response also omits the assignment's tutorialNumber. The same
+    omission affects /my-courses and /swap-eligible-groups.
+
+    Shared frontend cards now show course name, code, location, the number
+    for the slot's type and its instructor in every display mode. Template
+    views already have all numbers. Staff schedule views use the supplied
+    student.schedule.tutorialNumber only when its term matches the active
+    term. Student-owned and swap views show "number unavailable" wherever
+    current responses omit it; no group number is guessed.
+
+    Backend handoff needed from Mariam (#31-34): expose the current
+    assignment's tutorialNumber in the schedule response, and preserve
+    lecture-group/subgroup numbers for each swap meeting. Tutorial and lab
+    meetings use the same generated subgroup number. No backend change is
+    included in this frontend task.
+
+    Draft only: "Mariam, the frontend slot cards for #31-34 now resolve rooms
+    and show instructors. Generated student/swap responses omit tutorial/lab
+    numbers because combineDays loses template metadata. Please include the
+    assignment tutorialNumber in student schedule views and the source
+    groupNumber/tutorialNumber on swap meetings, so all slot cards can show
+    their correct numbers. Share the response contract when available."
 
 
 ==============================================================================

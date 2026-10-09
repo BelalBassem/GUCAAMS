@@ -1,6 +1,7 @@
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import ScheduleSlotCard from '../../components/ScheduleSlotCard.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -14,7 +15,7 @@ import { cn } from '../../utils/cn.js'
 import { formatDate, formatDateTime, formatTimeRange, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { ADVISING_STATUS } from '../../utils/statuses.js'
-import { SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, nextSession, sessionPlace, slotTimes, totalCreditHours, weekSummary } from '../../utils/timetable.js'
+import { SESSION_TYPE_LABELS, nextSession, slotTimes, totalCreditHours, weekSummary } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Schedule' }, { label: 'My Schedule' }]
 const NOT_PROCESSED = 'Available once your schedule is processed'
@@ -37,17 +38,7 @@ function NextClassCard({ sessions }) {
     <Card>
       <Card.Header title={inProgress ? 'In progress' : 'Next class'} actions={<span className="text-caption text-ink-muted">{formatDate(date)}</span>} />
       <Card.Body dense className="flex flex-col gap-3">
-        <div className={cn('flex flex-col gap-0.5 rounded-md border px-2.5 py-2', SESSION_TYPE_CLASSES[session.type])}>
-          <span className="flex items-center justify-between gap-1.5">
-            <span className="font-mono text-caption font-semibold">{session.code}</span>
-            <span className="text-overline font-semibold tracking-wider uppercase">{SESSION_TYPE_LABELS[session.type]}</span>
-          </span>
-          <span className="text-small font-medium text-ink-strong">{session.name}</span>
-          <span className="mt-1.5 flex items-center justify-between gap-1.5 font-mono text-caption">
-            <span>{sessionPlace(session)}</span>
-            <span>{formatTimeRange(times.start, times.end)}</span>
-          </span>
-        </div>
+        <ScheduleSlotCard session={session} time={formatTimeRange(times.start, times.end)} />
         <p className="text-small text-ink-muted">
           {following ? (
             <>

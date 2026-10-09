@@ -1,20 +1,7 @@
 import { cn } from '../utils/cn.js'
-import { DAYS, SESSION_TYPES, SESSION_TYPE_CLASSES, SESSION_TYPE_LABELS, SLOTS, WEEK_PATTERNS, WEEK_PATTERN_LABELS, cellClashes, cellSignature, groupByCell, isAlternating, sessionPlace } from '../utils/timetable.js'
+import { DAYS, SLOTS, cellClashes, cellSignature, groupByCell } from '../utils/timetable.js'
+import ScheduleSlotCard from './ScheduleSlotCard.jsx'
 import Icon from './ui/Icon.jsx'
-
-// In print the type is told apart by border style, not colour.
-const PRINT_STYLES = {
-  [SESSION_TYPES.LECTURE]: 'border-ink-strong bg-white text-ink-strong',
-  [SESSION_TYPES.TUTORIAL]: 'border-dashed border-ink-strong bg-white text-ink-strong',
-  [SESSION_TYPES.LAB]: 'border-2 border-ink-strong bg-white text-ink-strong',
-}
-
-// Compact blocks have room for three letters only.
-const SHORT_LABELS = {
-  [SESSION_TYPES.LECTURE]: 'Lec',
-  [SESSION_TYPES.TUTORIAL]: 'Tut',
-  [SESSION_TYPES.LAB]: 'Lab',
-}
 
 function CapacityPill({ remaining }) {
   const tone =
@@ -24,74 +11,6 @@ function CapacityPill({ remaining }) {
         ? 'bg-ochre-50 text-ochre-ink'
         : 'bg-surface text-moss-ink ring-1 ring-inset ring-line'
   return <span className={cn('inline-flex h-4.5 items-center rounded-full px-1.5 font-mono text-[10.5px] font-semibold', tone)}>{remaining <= 0 ? 'Full' : `${remaining} left`}</span>
-}
-
-function SessionBlock({ session, time, compact, print, clash, different, editable, onClick }) {
-  const classes = cn(
-    '@container flex min-w-0 flex-1 flex-col gap-0.5 rounded-md border text-left',
-    compact ? 'px-1.5 py-1.5' : 'px-2.5 py-1.5',
-    print ? PRINT_STYLES[session.type] : SESSION_TYPE_CLASSES[session.type],
-    clash && !print && 'border-[1.5px] border-crimson-600',
-    different && !print && 'ring-[1.5px] ring-ember-600',
-    !print && 'animate-fade',
-  )
-  const capacity = editable && session.remaining != null ? <CapacityPill remaining={session.remaining} /> : null
-  // Compact blocks (side-by-side comparison) keep the full course code and put
-  // the type and group, then the room, under it.
-  const body = compact ? (
-    <>
-      <span className="flex items-center justify-between gap-1">
-        <span className="whitespace-nowrap font-mono text-caption font-semibold">{session.code}</span>
-        {capacity}
-      </span>
-      <span className="truncate font-mono text-[11px] leading-3.5">
-        <abbr title={SESSION_TYPE_LABELS[session.type]} className="font-semibold uppercase no-underline">
-          {SHORT_LABELS[session.type]}
-        </abbr>
-        {session.group ? ` · ${session.group}` : null}
-      </span>
-      <span className="truncate font-mono text-[11px] leading-3.5">{session.room}</span>
-    </>
-  ) : (
-    // A narrow block keeps the course code and the room whole: the type is
-    // abbreviated and the time, already in the row header, is dropped.
-    <>
-      <span className="flex items-center justify-between gap-1.5">
-        <span className="whitespace-nowrap font-mono text-caption font-semibold">{session.code}</span>
-        <span className="shrink-0 whitespace-nowrap text-[10px] leading-3.5 font-semibold tracking-wider uppercase">
-          <span className="hidden @[150px]:inline">{SESSION_TYPE_LABELS[session.type]}</span>
-          <abbr title={SESSION_TYPE_LABELS[session.type]} className="no-underline @[150px]:hidden">
-            {SHORT_LABELS[session.type]}
-          </abbr>
-        </span>
-      </span>
-      <span className="line-clamp-2 text-caption font-medium text-ink-strong">{session.name}</span>
-      {/* The seats pill drops to its own line when the block is too narrow for both. */}
-      <span className="mt-auto flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 whitespace-nowrap font-mono text-[11.5px] leading-3.5">
-        <span className={capacity ? undefined : 'truncate'}>
-          {sessionPlace(session)}
-          {isAlternating(session) ? (
-            <>
-              {' · '}
-              <abbr title={WEEK_PATTERN_LABELS[session.weekPattern]} className="no-underline">
-                {session.weekPattern === WEEK_PATTERNS.ODD_WEEKS ? 'odd' : 'even'}
-              </abbr>
-            </>
-          ) : null}
-        </span>
-        {capacity ?? <span className="hidden @[190px]:inline">{time}</span>}
-      </span>
-    </>
-  )
-
-  if (onClick) {
-    return (
-      <button type="button" className={cn(classes, 'cursor-pointer')} onClick={() => onClick(session)}>
-        {body}
-      </button>
-    )
-  }
-  return <div className={classes}>{body}</div>
 }
 
 function Legend({ showClash, showDifferent }) {
@@ -117,7 +36,8 @@ function Legend({ showClash, showDifferent }) {
  *   id, day ('SAT'...'THU'), slot (1-5),
  *   code ('CSEN 501'), name ('Database I'),
  *   type (SESSION_TYPES.LECTURE | TUTORIAL | LAB),
- *   group ('T7'), room ('C7.201'),
+ *   group ('T7'), groupNumber?, tutorialNumber?, labNumber?, room ('C7.201'),
+ *   instructor? { name } or instructors? [{ name }],
  *   remaining?   seats left; shown in edit mode
  *   weekPattern? 'ODD_WEEKS' | 'EVEN_WEEKS' for a session held every other week
  * }]
@@ -130,7 +50,7 @@ function Legend({ showClash, showDifferent }) {
  *             remaining capacity is shown
  * compareWith: the other schedule's sessions (compare mode)
  * daysOff: day keys to mark as days off; defaults to every day with no session
- * density: 'normal' | 'compact' (compact hides course names; use it side by side)
+ * density: 'normal' | 'compact' (compact reduces spacing while retaining all details)
  * print: ink-only layout for printing
  * dropTarget: { day, slot, label } highlights one cell as the place a slot will go
  * onAddSlot(day, slot), onSessionClick(session): edit mode callbacks
@@ -228,17 +148,17 @@ export default function WeeklyTimetable({
                       </span>
                     ) : null}
                     {list.map((session) => (
-                      <SessionBlock
+                      <ScheduleSlotCard
                         key={session.id}
                         session={session}
                         time={time}
                         compact={compact}
                         print={print}
-                        clash={clash}
-                        different={different}
-                        editable={editable}
+                        className={cn(clash && !print && 'border-[1.5px] border-crimson-600', different && !print && 'ring-[1.5px] ring-ember-600')}
                         onClick={editable ? onSessionClick : undefined}
-                      />
+                      >
+                        {editable && session.remaining != null ? <CapacityPill remaining={session.remaining} /> : null}
+                      </ScheduleSlotCard>
                     ))}
                     {isDrop ? (
                       <div className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-md border-[1.5px] border-dashed border-ember-600 bg-ember-50 p-1.5 text-center text-caption font-medium text-ember-ink">
