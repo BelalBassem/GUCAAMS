@@ -4,7 +4,6 @@ import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
 import Major from '../models/majorModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
-import { STUDENT_ROLES } from '../models/userModel.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import PDFDocument from 'pdfkit';
 
@@ -115,6 +114,19 @@ export async function getMandatoryCourseCandidates(req, res, next) {
   }
 }
 
+// Academic history (#54): a completed course is passed only with one of these grades.
+const HISTORY_PASSING_GRADES = new Set([
+  'A+', 'A', 'A-',
+  'B+', 'B', 'B-',
+  'C+', 'C', 'C-',
+  'D+', 'D', 'D-',
+]);
+
+// Elective courses (#54). No elective choice is stored anywhere yet, so every
+// available elective is listed as an option rather than as a required course.
+const ELECTIVE_OPTION_LABEL = ' (If chosen as elective)';
+const isElective = (course) => String(course.courseType ?? '').trim().toUpperCase() === 'ELECTIVE';
+
 export async function getAcademicHistory(req, res) {
   const targetStudentId = req.params.studentId;
   const requestUser = req.user;
@@ -128,6 +140,10 @@ export async function getAcademicHistory(req, res) {
     return res.status(403).json({ error: 'You do not have permission to view academic history' });
   }
 
+  if (!mongoose.isValidObjectId(targetStudentId)) {
+    return res.status(400).json({ error: 'Invalid student ID' });
+  }
+
   try {
     // 2. Fetch Student Info
     const student = await User.findById(targetStudentId);
@@ -135,9 +151,9 @@ export async function getAcademicHistory(req, res) {
       return res.status(404).json({ error: 'Student not found' });
     }
 
-    // Check if target is actually a student
-    if (!STUDENT_ROLES.includes(student.role)) {
-      return res.status(400).json({ error: 'Target user is not a student' });
+    // Only advising students have an academic history to view (#54)
+    if (student.role !== 'advising_student') {
+      return res.status(400).json({ error: 'Target user is not an advising student' });
     }
 
     // Populate Advisor for summary
@@ -166,7 +182,8 @@ export async function getAcademicHistory(req, res) {
 
     // 4. Fetch Academic Records and Course Catalogue
     const records = await AcademicRecord.find({ student: student._id }).populate('course term');
-    const catalogue = await Course.find({ majors: majorId });
+    // Prerequisites are loaded as their course codes so they can be shown (#54)
+    const catalogue = await Course.find({ majors: majorId }).populate('prerequisites', 'code');
 
     // 5. Categorize courses
     const completedRecords = [];
@@ -174,8 +191,10 @@ export async function getAcademicHistory(req, res) {
     const passedCourseIds = new Set();
     const inProgressCourseIds = new Set();
 
-    // Passing grades are non-F and non-U
-    const isPassingGrade = (grade) => grade && !['F', 'U'].includes(grade.toUpperCase());
+    // Only the listed grades are passes; F, U, W, I, missing, non-text and unknown
+    // grades are not. Grades are compared trimmed and uppercased.
+    const isPassingGrade = (grade) =>
+      typeof grade === 'string' && HISTORY_PASSING_GRADES.has(grade.trim().toUpperCase());
 
     for (const record of records) {
       if (record.status === 'completed') {
@@ -189,13 +208,16 @@ export async function getAcademicHistory(req, res) {
       }
     }
 
-    const remainingCourseIds = catalogue
-      .filter((course) => !passedCourseIds.has(course._id.toString()) && !inProgressCourseIds.has(course._id.toString()))
-      .map((course) => course._id);
+    // Archived (deleted) courses are never remaining. A passed archived course
+    // still counts toward completed hours, which use the full catalogue below.
+    const remainingCatalogue = catalogue.filter((course) =>
+      !course.isArchived
+      && !passedCourseIds.has(course._id.toString())
+      && !inProgressCourseIds.has(course._id.toString()));
 
     // Fetch all offerings for these remaining courses in one go
     const offerings = await CourseOffering.find({
-      course: { $in: remainingCourseIds },
+      course: { $in: remainingCatalogue.map((course) => course._id) },
     }).populate('term');
 
     // Map offerings to courses for efficient lookup: { courseId: [seasons] }
@@ -212,8 +234,7 @@ export async function getAcademicHistory(req, res) {
       }
     }
 
-    const remainingCourses = catalogue
-      .filter((course) => !passedCourseIds.has(course._id.toString()) && !inProgressCourseIds.has(course._id.toString()))
+    const remainingCourses = remainingCatalogue
       .map((course) => {
         const courseId = course._id.toString();
         const seasons = courseSeasonsMap[courseId]
@@ -222,9 +243,11 @@ export async function getAcademicHistory(req, res) {
 
         return {
           code: course.code,
-          name: course.name,
+          // The label is added to the response only; the stored course name is unchanged
+          name: isElective(course) ? `${course.name}${ELECTIVE_OPTION_LABEL}` : course.name,
           creditHours: course.lectureHours + course.tutorialHours + course.labHours,
-          prerequisites: course.prerequisites,
+          // Codes only; a reference to a course that no longer exists is left out
+          prerequisites: course.prerequisites.map((prerequisite) => prerequisite?.code).filter(Boolean),
           offeringSeasons: seasons,
         };
       });
@@ -238,9 +261,13 @@ export async function getAcademicHistory(req, res) {
       }
     }
 
+    // Elective options are not required courses, so they add no remaining hours.
+    // Known limitation: elective slots the student still has to fill are not
+    // stored anywhere yet, so remainingCreditHours can be lower than the hours
+    // the student actually still needs.
     let remainingHours = 0;
-    for (const course of remainingCourses) {
-      remainingHours += course.creditHours;
+    for (const course of remainingCatalogue) {
+      if (!isElective(course)) remainingHours += course.lectureHours + course.tutorialHours + course.labHours;
     }
 
     // 7. Build Response
