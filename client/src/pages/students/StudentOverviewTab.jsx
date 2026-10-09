@@ -5,6 +5,7 @@ import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
+import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Detail from '../../components/ui/Detail.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Modal from '../../components/ui/Modal.jsx'
@@ -12,10 +13,11 @@ import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
-import { assignAdvisor, getAdvisors } from '../../services/advisorService.js'
+import { assignAdvisor, unassignAdvisor, getAdvisors } from '../../services/advisorService.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
 import { advisingReasonLabel } from '../../utils/statuses.js'
+import { overviewAdvisingEvidence } from '../../utils/advisingEvidence.js'
 
 // Loay owns this action. Until his component is supplied, show a clear
 // unavailable state rather than implementing account activation here.
@@ -24,7 +26,7 @@ const AccountStatusAction = lazy(() => import('../account/AccountStatusAction.js
 })))
 
 // Overview for requirements 9, 53 and 14. The student comes from the hub; a
-// coordinator can assign or reassign an advising student's advisor, chosen
+// coordinator can assign, reassign, or remove an advising student's advisor, chosen
 // from the advisors in the advising system (advisorService.js).
 export default function StudentOverviewTab({ student }) {
   const { user } = useAuth()
@@ -35,7 +37,11 @@ export default function StudentOverviewTab({ student }) {
   const [touched, setTouched] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(null)
+  const [removing, setRemoving] = useState(null)
+  const [removingBusy, setRemovingBusy] = useState(false)
+  const [removeError, setRemoveError] = useState(null)
   const advising = student?.studentType === STUDENT_TYPES.ADVISING
+  const advisingEvidence = overviewAdvisingEvidence(student)
   const canAssign = user?.role === ROLES.COORDINATOR && advising
   // Only coordinators may read the advisor list, and only they need it.
   const advisorsQuery = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors, enabled: canAssign })
@@ -54,6 +60,7 @@ export default function StudentOverviewTab({ student }) {
   if (!student) return <Card><EmptyState icon="user" title="Student information is unavailable" description="Choose a student from the list to view their overview." /></Card>
 
   const startAssignment = () => {
+    if (!canAssign || saving || removingBusy) return
     setAdvisorId('')
     setTouched(false)
     setSaveError(null)
@@ -65,20 +72,47 @@ export default function StudentOverviewTab({ student }) {
   const submit = async (event) => {
     event.preventDefault()
     setTouched(true)
-    if (validation || unavailable || saving || !canAssign) return
+    if (validation || unavailable || saving || removingBusy || !canAssign) return
     setSaving(true)
     setSaveError(null)
     try {
       await assignAdvisor({ studentId: student.id, advisorId: selected.id })
       // Wait for the hub's student, so the card shows the new advisor before the
       // dialog closes; the Students list shows the advisor too.
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ['student', student.id] }), queryClient.invalidateQueries({ queryKey: ['students'] }), queryClient.invalidateQueries({ queryKey: ['advising-students'] })])
+      await refreshAssignments()
       toast.success(reassigning ? 'Advisor reassigned' : 'Advisor assigned', { description: `${selected.fullName} (${selected.email}) is now assigned to ${student.fullName}.` })
       setOpen(false)
     } catch (error) {
       setSaveError(error?.message || 'The advisor could not be assigned. Try again.')
     } finally {
       setSaving(false)
+    }
+  }
+  const refreshAssignments = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['student', student.id] }),
+    queryClient.invalidateQueries({ queryKey: ['students'] }),
+    queryClient.invalidateQueries({ queryKey: ['advising-students'] }),
+    queryClient.invalidateQueries({ queryKey: ['advisors'] }),
+  ])
+  const startRemoval = () => {
+    if (!canAssign || !currentAdvisor || saving || removingBusy) return
+    setRemoveError(null)
+    setRemoving({ studentId: student.id, studentName: student.fullName, advisor: { ...currentAdvisor } })
+  }
+  const removeAssignment = async () => {
+    if (!canAssign || !removing || removing.studentId !== student.id || removingBusy || saving) return
+    setRemovingBusy(true)
+    setRemoveError(null)
+    try {
+      await unassignAdvisor({ studentId: removing.studentId, advisorId: removing.advisor.id })
+      await refreshAssignments()
+      toast.success('Assigned advisor removed', { description: `${removing.studentName} now has no assigned advisor.` })
+      setRemoving(null)
+    } catch (error) {
+      setRemoveError(error?.message || 'The advisor assignment could not be removed. Try again.')
+      if (error?.status === 409) await refreshAssignments()
+    } finally {
+      setRemovingBusy(false)
     }
   }
 
@@ -107,8 +141,9 @@ export default function StudentOverviewTab({ student }) {
             <Card.Header title="Advising reasons" />
             <Card.Body className="flex flex-col gap-3">
               {student.advisingReasons?.length ? <ul className="list-disc space-y-1 pl-5">{student.advisingReasons.map((reason) => <li key={reason}>{advisingReasonLabel(reason)}{reason === 'PROBATION' && student.gpa != null ? ` — GPA ${Number(student.gpa).toFixed(3)} exceeds 3.7` : reason === 'SPRING_INTAKE' ? ` — student ID ${student.studentId}` : ''}</li>)}</ul> : <p>No current reason. The previous advising classification is retained.</p>}
-              {student.advisingEvidence?.length ? <ul className="space-y-2 text-small text-ink-muted">{student.advisingEvidence.map((item, index) => <li key={`${item.courseId}-${item.source}-${index}`}>
-                {item.courseCode ?? 'Registered course'}: {item.source === 'PREREQUISITE_BLOCKED' ? 'blocked by an overdue prerequisite' : item.source === 'ADVANCED_COURSES' ? 'registered ahead of its curriculum semester' : item.source === 'UNREGISTERED' ? 'not registered' : item.source === 'UNATTENDED' ? 'not attended' : 'not passed'}
+              {student.advisingReasons?.includes('PROBATION') ? <p className="text-small text-ink-muted">Probation is based on GPA from completed, graded courses. Current registrations without final grades do not count toward GPA.</p> : null}
+              {advisingEvidence.length ? <ul aria-label="Courses supporting current advising reasons" className="space-y-2 text-small text-ink-muted">{advisingEvidence.map((item, index) => <li key={`${item.courseId}-${item.source}-${index}`}>
+                {item.courseCode ?? 'Registered course'}: {item.source === 'PREREQUISITE_BLOCKED' ? 'blocked by an overdue prerequisite' : item.source === 'ADVANCED_COURSES' ? 'registered ahead of its curriculum semester' : item.source === 'UNREGISTERED' ? 'overdue course with no registration' : 'overdue course without a passing result'}
                 {item.prerequisiteCodes?.length ? ` (${item.prerequisiteCodes.join(', ')})` : ''}{item.termName ? ` · ${item.termName}` : ''}
                 {item.originTerm ? ` · Origin: ${item.originTerm}` : ''}{item.grades?.length ? ` · Grades: ${item.grades.join(', ')}` : ''}{item.deadline ? ` · Makeup deadline: ${formatDateTime(item.deadline)}${item.overdue ? ' (overdue)' : ''}` : ''}
               </li>)}</ul> : null}
@@ -127,13 +162,27 @@ export default function StudentOverviewTab({ student }) {
             </Card.Body>
           </Card>
           <Card>
-            <Card.Header title="Assigned advisor" actions={canAssign ? <Button size="sm" onClick={startAssignment}>{reassigning ? 'Reassign advisor' : 'Assign advisor'}</Button> : undefined} />
+            <Card.Header title="Assigned advisor" actions={canAssign ? <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button size="sm" onClick={startAssignment} disabled={saving || removingBusy}>{reassigning ? 'Reassign advisor' : 'Assign advisor'}</Button>
+              {currentAdvisor ? <Button size="sm" variant="danger-quiet" onClick={startRemoval} disabled={saving || removingBusy}>Remove assigned advisor</Button> : null}
+            </div> : undefined} />
             <Card.Body>
               {advising ? currentAdvisor ? <dl className="grid gap-5 sm:grid-cols-2"><Detail label="Name">{currentAdvisor.fullName}</Detail><Detail label="GUC email"><span className="break-all">{currentAdvisor.email ?? 'Not available'}</span></Detail></dl> : <p className="text-small text-ink-muted">No advisor has been assigned to this student.</p> : <p className="text-small text-ink-muted">Advisor assignment applies to advising students.</p>}
             </Card.Body>
           </Card>
         </div>
       </div>
+      <ConfirmDialog
+        open={Boolean(canAssign && removing?.studentId === student.id)}
+        onCancel={() => { if (!removingBusy) setRemoving(null) }}
+        onConfirm={removeAssignment}
+        loading={removingBusy}
+        title="Remove assigned advisor?"
+        description={`Remove ${removing?.advisor.fullName ?? 'the advisor'} (${removing?.advisor.email ?? ''}) from ${removing?.studentName ?? student.fullName}? The student will have no assigned advisor afterward.`}
+        confirmLabel="Remove assigned advisor"
+        error={removeError}
+        confirmDisabledReason={removing && removing.advisor.id !== currentAdvisor?.id ? 'The assignment has changed. Close this confirmation and review the current advisor.' : undefined}
+      />
       <Modal
         open={open && canAssign} onClose={close} busy={saving}
         title={reassigning ? 'Reassign advisor' : 'Assign advisor'}

@@ -73,10 +73,11 @@ export function timetableFromSessions(sessions) {
     courseType: course.type, slots: Object.values(course.details).flat() }));
 }
 
-export async function readAssignedSchedule(studentId) {
-  const term = await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).lean();
+export async function readAssignedSchedule(studentId, { term: suppliedTerm, allowUnassigned = false } = {}) {
+  const term = suppliedTerm ?? await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).lean();
   if (!term) readError(404, 'No active academic term found');
   const assignment = await StudentSchedule.findOne({ student: studentId, academicTerm: term._id }).lean();
+  if (!assignment && allowUnassigned) return null;
   if (!assignment) readError(404, 'No assigned schedule found for the current term');
   const cohort = { academicTerm: term._id, major: assignment.major, semesterNumber: assignment.semesterNumber, groupNumber: assignment.groupNumber };
   const [lecture, tutorial] = await Promise.all([

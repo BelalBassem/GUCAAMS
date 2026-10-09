@@ -4,6 +4,7 @@ import User, { ADVISING_REASONS, PENDING_REQUEST_TYPES, closedAdvisorHistory } f
 import Major from '../models/majorModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import { getWorkflowState } from './userController.js';
+import { readAdvisingCourseEvidence } from './studentStandingService.js';
 
 const assignAdvisorSchema = Joi.object({
   advisorId: Joi.string().hex().length(24).required(),
@@ -136,6 +137,57 @@ export async function assignAdvisor(req, res, next) {
   }
 }
 
+// Remove the advisor assignment from one student, retaining an audit entry.
+// advisorId is the advisor confirmed by the caller, not an instruction to remove
+// whichever advisor happens to be assigned when the request arrives.
+export async function unassignAdvisor(req, res, next) {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid student ID' });
+  }
+  const { error, value } = assignAdvisorSchema.validate(req.body ?? {});
+  if (error) return res.status(400).json({ error: error.details[0].message });
+
+  try {
+    const student = await User.findById(req.params.id)
+      .select('fullName email role studentId assignedAdvisor advisorHistory');
+    if (!student) return res.status(404).json({ error: 'Student not found' });
+    if (student.role !== 'advising_student') {
+      return res.status(400).json({ error: 'Only advising students can have an assigned advisor removed' });
+    }
+
+    const respond = (previousAdvisor, removed) => res.json({
+      student: { id: student._id, fullName: student.fullName, email: student.email,
+        studentId: student.studentId ?? null, assignedAdvisor: null },
+      previousAdvisor: serializePerson(previousAdvisor), removed,
+    });
+    const previousAdvisorId = student.assignedAdvisor;
+    if (!previousAdvisorId) return respond(null, false);
+    if (String(previousAdvisorId) !== value.advisorId.toLowerCase()) {
+      return res.status(409).json({ error: "The student's advisor has changed. Refresh the student details before removing the assignment." });
+    }
+    const previousAdvisor = await User.findById(previousAdvisorId).select('fullName email');
+    const now = new Date();
+    const closedHistory = closedAdvisorHistory(now, req.user._id, 'unassigned');
+    const hasOpenEntry = (student.advisorHistory ?? []).some((entry) =>
+      !entry.endedAt && String(entry.advisor) === String(previousAdvisorId));
+    const advisorHistory = hasOpenEntry ? closedHistory : {
+      $concatArrays: [closedHistory, [{ advisor: previousAdvisorId,
+        endedAt: now, endedBy: req.user._id, endReason: 'unassigned' }]],
+    };
+    // History and assignment change together in one atomic document update.
+    const result = await User.collection.updateOne(
+      { _id: student._id, role: 'advising_student', assignedAdvisor: previousAdvisorId },
+      [{ $set: { advisorHistory, updatedAt: now } }, { $unset: 'assignedAdvisor' }]
+    );
+    if (result.matchedCount === 0) {
+      return res.status(409).json({ error: "The student's advisor was changed by another request. Refresh the student details before removing the assignment." });
+    }
+    return respond(previousAdvisor, true);
+  } catch (unassignError) {
+    return next(unassignError);
+  }
+}
+
 // #50 - View a list of all advising students, including students assigned to other advisors
 // #51 - ?search= matches part of the student ID, full name or GUC email, ignoring case
 // #52 - ?advisorId= (id, "me" or "none"), majorId, advisingReason, scheduleStatus and pendingRequestType.
@@ -181,7 +233,8 @@ export async function getAdvisingStudent(req, res, next) {
     const [student] = await findAdvisingStudents({ _id: req.params.id, role: 'advising_student' });
     // Users with any other role are reported the same way, so their data is never exposed
     if (!student) return res.status(404).json({ error: 'Advising student not found' });
-    return res.json({ student: { ...student, studentType: 'ADVISING' } });
+    const advisingEvidence = await readAdvisingCourseEvidence(student);
+    return res.json({ student: { ...student, advisingEvidence, studentType: 'ADVISING' } });
   } catch (error) {
     return next(error);
   }

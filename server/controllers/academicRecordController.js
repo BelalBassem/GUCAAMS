@@ -4,26 +4,65 @@ import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
 import Major, { CURRICULUM_LAST_SEMESTER } from '../models/majorModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
+import AcademicTerm from '../models/termModel.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import PDFDocument from 'pdfkit';
 import { remainingCurriculumCourses, projectTranscript } from '../config/academicHistory.js';
+import { PASSING_GRADES, FAILURE_GRADES, normalizeGermanGrade } from '../config/studentGpa.js';
+import { readAssignedSchedule } from './generatedScheduleReadService.js';
 
 // Mandatory-course candidates (#61)
-const MANDATORY_PASSING_GRADES = new Set([
-  'A+', 'A', 'A-',
-  'B+', 'B', 'B-',
-  'C+', 'C', 'C-',
-  'D+', 'D', 'D-',
-]);
-const normalizeGrade = (grade) => (typeof grade === 'string' ? grade.trim().toUpperCase() : '');
-const isPassingRecord = (record) =>
-  record.status === 'completed' && MANDATORY_PASSING_GRADES.has(normalizeGrade(record.grade));
+const MANDATORY_PASSING_GRADES = new Set(PASSING_GRADES);
+const MANDATORY_FAILURE_GRADES = new Set(FAILURE_GRADES);
+const normalizeGrade = normalizeGermanGrade;
 const isMandatoryElective = (course) => String(course.courseType ?? '').trim().toUpperCase() === 'ELECTIVE';
-// Distinct failing grades, in record order; a missing grade is shown as "No grade"
-const failedGradeLabel = (attempts) =>
-  [...new Set(attempts.map((attempt) => normalizeGrade(attempt.grade) || 'No grade'))].join(', ');
+const idOf = (value) => String(value?._id ?? value);
+const invalidMandatoryHistory = (course, detail) => {
+  throw Object.assign(new Error(`Academic history for ${course.code} ${detail}`), { status: 409 });
+};
+const isEmptyGrade = (grade) => grade == null || (typeof grade === 'string' && !grade.trim());
+const isUnattendedPlaceholder = (record) => record.status === 'unattended'
+  && isEmptyGrade(record.grade) && isEmptyGrade(record.courseworkGrade)
+  && !record.assessmentHistory?.length && !record.gradeCorrections?.length;
 
-// Electives due in semesters strictly before the current one. null when the major's
+function mandatoryAttemptOrder(record, course) {
+  const period = (term) => {
+    const start = term?.termStart == null ? NaN : new Date(term.termStart).getTime();
+    const end = term?.termEnd == null ? NaN : new Date(term.termEnd).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) invalidMandatoryHistory(course, 'has a missing or invalid assessment term.');
+    return [end, start];
+  };
+  const enrollment = period(record.term);
+  const assessments = (record.assessmentHistory ?? []).map((assessment) => {
+    if (![0, 1, 2].includes(assessment.attemptNumber)) invalidMandatoryHistory(course, 'has an invalid assessment attempt number.');
+    return { order: [...period(assessment.term), assessment.attemptNumber] };
+  }).sort((a, b) => compareAttemptOrder(b.order, a.order));
+  const latest = assessments[0]?.order ?? [...enrollment, 0];
+  // Calendar periods determine attempt order. Entry/correction timestamps do not.
+  return [...latest.slice(0, 2), ...enrollment, latest[2], idOf(record)];
+}
+function compareAttemptOrder(a, b) {
+  for (let index = 0; index < a.length; index++) {
+    const difference = typeof a[index] === 'number' ? a[index] - b[index] : a[index].localeCompare(b[index]);
+    if (difference) return difference;
+  }
+  return 0;
+}
+function latestMandatoryAttempt(records, course) {
+  const attempts = records.filter((record) => !isUnattendedPlaceholder(record))
+    .map((record) => ({ record, order: mandatoryAttemptOrder(record, course) }));
+  attempts.sort((a, b) => compareAttemptOrder(b.order, a.order));
+  return attempts[0]?.record ?? null;
+}
+function mandatoryOutcome(record, course) {
+  if (!record) return { type: 'unattended' };
+  const grade = normalizeGrade(record.grade);
+  if (MANDATORY_FAILURE_GRADES.has(grade)) return { type: 'failed', grade };
+  if (record.status === 'completed' && MANDATORY_PASSING_GRADES.has(grade)) return { type: 'passed' };
+  invalidMandatoryHistory(course, 'has an attempted course without a recognized final grade.');
+}
+
+// Electives due at least two curriculum semesters ago. null when the major's
 // requirements are not configured; once configured, a semester with no entry needs 0.
 function electivesRequiredBefore(major, currentSemester) {
   const entries = major.requiredElectivesBySemester;
@@ -33,7 +72,7 @@ function electivesRequiredBefore(major, currentSemester) {
     // Data written around the schema validators is treated as not configured, never guessed
     if (!Number.isInteger(semester) || semester < 1 || semester > CURRICULUM_LAST_SEMESTER
       || !Number.isInteger(count) || count < 0) return null;
-    if (semester < currentSemester) total += count;
+    if (semester <= currentSemester - 2) total += count;
   }
   return total;
 }
@@ -71,7 +110,21 @@ export async function getMandatoryCourseCandidates(req, res, next) {
     const records = await AcademicRecord.find({
       student: student._id,
       course: { $in: majorCourses.map((course) => course._id) },
-    }).select('course status grade');
+    }).select('course status grade term courseworkGrade assessmentHistory gradeCorrections')
+      .populate('term assessmentHistory.term', 'name termStart termEnd');
+    const activeTerm = await AcademicTerm.findOne({ isActive: true, isArchived: false })
+      .select('_id name makeupAttemptNumber');
+    const activeRegularTerm = activeTerm && !activeTerm.makeupAttemptNumber
+      && ['Winter', 'Spring', 'Summer Round 1', 'Summer Round 2'].includes(deriveTermDetails(activeTerm.name)?.season) ? activeTerm : null;
+    const assignedSchedule = activeRegularTerm
+      ? await readAssignedSchedule(student._id, { term: activeRegularTerm, allowUnassigned: true }) : null;
+    const scheduledCourseIds = new Set(assignedSchedule?.courses.map((course) => course.courseId) ?? []);
+    // Ungraded current registrations may be seeded/planned before any schedule
+    // is assigned. They are not a new result and must not erase a failed attempt.
+    const isPendingRegistration = (record) => activeRegularTerm && record.status === 'in-progress'
+      && idOf(record.term) === idOf(activeRegularTerm)
+      && isEmptyGrade(record.grade) && isEmptyGrade(record.courseworkGrade)
+      && !record.assessmentHistory?.length && !record.gradeCorrections?.length;
 
     const recordsByCourse = new Map();
     for (const record of records) {
@@ -80,9 +133,15 @@ export async function getMandatoryCourseCandidates(req, res, next) {
       recordsByCourse.get(key).push(record);
     }
 
-    // Distinct electives of this major passed at least once: any semester, archived included
-    const passedElectives = majorCourses.filter((course) => isMandatoryElective(course)
-      && (recordsByCourse.get(course._id.toString()) ?? []).some(isPassingRecord)).length;
+    // Current registrations do not erase earned elective credit. Its latest
+    // recorded result determines credit, including archived and advanced electives.
+    const passedElectives = majorCourses.filter((course) => {
+      if (!isMandatoryElective(course)) return false;
+      const results = (recordsByCourse.get(idOf(course)) ?? []).filter((record) =>
+        record.status === 'completed' || MANDATORY_FAILURE_GRADES.has(normalizeGrade(record.grade)));
+      const latest = latestMandatoryAttempt(results, course);
+      return latest?.status === 'completed' && MANDATORY_PASSING_GRADES.has(normalizeGrade(latest.grade));
+    }).length;
     const requiredSoFar = electivesRequiredBefore(major, student.currentSemester);
     const remainingElectives = requiredSoFar === null ? null : Math.max(0, requiredSoFar - passedElectives);
 
@@ -96,30 +155,31 @@ export async function getMandatoryCourseCandidates(req, res, next) {
         ?.find((entry) => String(entry.major) === String(student.major))?.semester;
 
       if (course.isArchived) continue;
-      if (!(Number.isInteger(semester) && semester < student.currentSemester)) continue;   // past semesters only
-      if (courseRecords.some(isPassingRecord)) continue;                                   // passed at any time
-      if (courseRecords.some((record) => record.status === 'in-progress')) continue;       // being taken
+      if (!(Number.isInteger(semester) && semester > 0 && semester <= student.currentSemester - 2)) continue;
+      if (scheduledCourseIds.has(id)) continue;
+      if (isMandatoryElective(course) && remainingElectives === 0) continue;
 
-      const failedAttempts = courseRecords.filter((record) => record.status === 'completed');
+      const outcome = mandatoryOutcome(latestMandatoryAttempt(courseRecords.filter((record) => !isPendingRegistration(record)), course), course);
+      if (outcome.type === 'passed') continue;
       const candidate = { id, code: course.code, name: course.name };
 
       if (isMandatoryElective(course)) {
         // Never-taken and unattended-only electives are never listed; failed ones only while needed
-        if (!failedAttempts.length || remainingElectives === 0) continue;
+        if (outcome.type !== 'failed') continue;
         const suffix = remainingElectives === null
           ? ' (Elective, elective requirement not set)'
           : ` (Elective, needs to pass ${remainingElectives} elective(s))`;
-        failedCourses.push({ ...candidate, name: `${course.name}${suffix}`, grade: failedGradeLabel(failedAttempts) });
+        failedCourses.push({ ...candidate, name: `${course.name}${suffix}`, grade: outcome.grade });
         continue;
       }
 
-      // Failed beats unattended; otherwise unattended records or never taken
-      if (failedAttempts.length) failedCourses.push({ ...candidate, grade: failedGradeLabel(failedAttempts) });
+      if (outcome.type === 'failed') failedCourses.push({ ...candidate, grade: outcome.grade });
       else unattendedCourses.push(candidate);
     }
 
     return res.json({ failedCourses, unattendedCourses });
   } catch (error) {
+    if (error.status === 409) return res.status(409).json({ error: error.message });
     return next(error);
   }
 }
