@@ -17,7 +17,10 @@
     "test:seed-users": "node --import ./test/noDatabase.js --test test/seedUsers.test.js",
     "test:seed-schedule-test-users": "node --import ./test/noDatabase.js --test test/seedScheduleTestUsers.test.js",
     "test": "node --test",
-    "test:schedule-unit": "node --import ./test/noDatabase.js --test test/generatedTimetable.test.js test/generatedScheduleTemplates.test.js test/studentWorkflow.test.js test/migrateTutorialTemplates.test.js test/courseOffering.test.js test/courseArchive.test.js test/courseCsvImport.test.js"
+    "test:schedule-unit": "node --import ./test/noDatabase.js --test test/generatedTimetable.test.js test/generatedScheduleTemplates.test.js test/studentWorkflow.test.js test/migrateTutorialTemplates.test.js test/courseOffering.test.js test/courseArchive.test.js test/courseCsvImport.test.js",
+    "seed:electives": "node seedElectives.js",
+    "verify:electives": "node verifyElectives.js",
+    "test:electives": "node --import ./test/noDatabase.js --test test/electives.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

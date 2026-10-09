@@ -11,8 +11,8 @@ export { clearSignedOutNotice, readSignedOutNotice } from './apiClient.js'
 // The server names roles in lower case ('normal_student'); the app's ROLES are upper case.
 export const toRole = (role) => ROLES[String(role).toUpperCase()] ?? role
 
-// The server keeps academic standing and schedule status as free text ('Good
-// Standing', 'Swap Request Open'); the app's statuses are constants
+// The server sends academic-standing labels ('Good Standing', 'Probation')
+// and schedule-status text ('Swap Request Open'); the app's statuses are constants
 // ('GOOD_STANDING'). Text that names no known status is kept as written, and
 // StatusBadge shows it as it is.
 export function toStatus(text) {
@@ -52,8 +52,8 @@ export async function login({ email, password }) {
 
 // GET /users/me
 // Response: { id, fullName, email, role } plus, for students,
-//   { studentId, studentType, major (name), majorId, currentSemester, academicStanding (free
-//     text), workflowStatus (calculated as in the student list: 'NO_SCHEDULE_YET' or
+//   { studentId, studentType, major (name), majorId, currentSemester, academicStanding
+//     ('Good Standing' | 'Probation'), workflowStatus (calculated as in the student list: 'NO_SCHEDULE_YET' or
 //     'SCHEDULE_ASSIGNED'), blockingStep, assignedAdvisor: { fullName, email } | null (advising students only) }
 // Returns { user } in the app's shape; advising students show NOT_STARTED,
 // and normal students use the server's workflow status as their scheduleStatus.

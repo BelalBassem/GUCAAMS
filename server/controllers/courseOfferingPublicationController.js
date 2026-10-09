@@ -1,4 +1,5 @@
 import Joi from 'joi';
+import { isElective } from '../config/electiveProgress.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { offeringReferenceBlocker } from '../config/offeringReferences.js';
@@ -27,6 +28,10 @@ export async function setOfferingPublication(req, res, next) {
       });
       if (target !== offering.publicationStatus) {
         if (target === 'published') {
+          if (isElective(info.course) && (!Number.isInteger(offering.electiveBlock) || offering.electiveBlock < 1
+            || info.course.lectureHours !== 2 || info.course.tutorialHours !== 2 || info.course.labHours !== 0)) {
+            fail(409, 'Elective publication requires a choice block, 2 lecture hours, 2 tutorial hours and no lab');
+          }
           const blocker = await generatedCohortBlocker(offering, info.course, session);
           if (blocker) fail(409, blocker);
         }

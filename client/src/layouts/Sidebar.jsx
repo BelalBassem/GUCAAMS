@@ -10,7 +10,7 @@ import BrandMark from './BrandMark.jsx'
 // signed-in user's role; do not add links here by hand.
 export default function Sidebar() {
   const { user } = useAuth()
-  const groups = sidebarFor(user.role)
+  const groups = sidebarFor(user.role, user)
 
   return (
     <nav aria-label="Main navigation" className="flex h-full flex-col gap-5.5 bg-graphite-900 px-3 py-4 text-side-ink">

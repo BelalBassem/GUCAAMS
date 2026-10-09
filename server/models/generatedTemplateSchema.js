@@ -34,6 +34,8 @@ export function generatedTemplateSchema(tutorial = false) {
       version: { type: Number, enum: [1], required: true },
       targetDaysOff: { type: Number, enum: [0, 1, 2], required: true },
       searchLimited: { type: Boolean, default: false },
+      // Reserved target days, rather than every day without a core meeting.
+      // Legacy tutorial arrays are interpreted by reservedCoreDaysOff on reads.
       offDays: { type: [{ type: String, enum: DAY_FIELDS }], required: true,
         validate: { validator: (days) => new Set(days).size === days.length, message: 'Off days must be unique' } },
     }, { _id: false, strict: 'throw' }), default: undefined },

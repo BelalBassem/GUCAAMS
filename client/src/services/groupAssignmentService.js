@@ -1,6 +1,10 @@
 import apiClient from './apiClient.js'
 import { toServerCohort } from './templateService.js'
 
+// Cohort transactions may include standing recalculation and wait for a grade
+// writer. Keep waiting for their outcome beyond the general 15-second timeout.
+const COHORT_TIMEOUT = 90000
+
 // Contract status for every function in this file: agreed with Belal, read
 // from server/controllers/generatedScheduleAssignmentService.js on 8 Oct 2026.
 // Every function calls the server. The endpoints are for coordinators only.
@@ -23,7 +27,7 @@ import { toServerCohort } from './templateService.js'
 //             seats: { LECTURE, TUTORIAL } }   the most students assigned to a lecture group and to a tutorial group
 // Errors:   404 the term or major doesn't exist
 export async function getCohortAssignments(cohort) {
-  const { data } = await apiClient.get('/schedule-assignments', { params: toServerCohort(cohort) })
+  const { data } = await apiClient.get('/schedule-assignments', { params: toServerCohort(cohort), timeout: COHORT_TIMEOUT })
   return {
     assignments: data.assignments.map((assignment) => ({
       id: String(assignment._id),
@@ -52,7 +56,7 @@ export async function getCohortAssignments(cohort) {
 //           STUDENT_ALREADY_ASSIGNED a student has a group in another cohort of the term;
 //           also 409 when a schedule no longer fits its offerings, instructors or rooms.
 export async function assignCohort(cohort) {
-  const { data } = await apiClient.post('/schedule-assignments', toServerCohort(cohort))
+  const { data } = await apiClient.post('/schedule-assignments', toServerCohort(cohort), { timeout: COHORT_TIMEOUT })
   return { assigned: data.assignedCount, unchanged: data.unchangedCount, total: data.totalAssignedCount, students: data.studentCount }
 }
 
@@ -64,6 +68,6 @@ export async function assignCohort(cohort) {
 // Server:   { deletedCount }
 // Returns:  { removed }
 export async function unassignCohort(cohort, studentId) {
-  const { data } = await apiClient.delete(`/schedule-assignments/${studentId ?? 'cohort'}`, { params: toServerCohort(cohort) })
+  const { data } = await apiClient.delete(`/schedule-assignments/${studentId ?? 'cohort'}`, { params: toServerCohort(cohort), timeout: COHORT_TIMEOUT })
   return { removed: data.deletedCount }
 }

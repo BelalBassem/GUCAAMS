@@ -1,3 +1,5 @@
+import ElectiveSchedulesPanel from './ElectiveSchedulesPanel.jsx'
+import Input from '../../components/ui/Input.jsx'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -18,7 +20,6 @@ import { useToast } from '../../hooks/useToast.js'
 import { assignCohort, getCohortAssignments, unassignCohort } from '../../services/groupAssignmentService.js'
 import { deleteCohortTemplates, generateTemplates, getCohortMajors, getCohortTemplates, getTerms } from '../../services/templateService.js'
 import { formatRelative, plural } from '../../utils/formatters.js'
-import { SEMESTERS } from '../../utils/statuses.js'
 import { TEMPLATE_KINDS, finalSessions, sessionCounts, templateName, templatePath } from '../../utils/templates.js'
 import { weekSummary } from '../../utils/timetable.js'
 
@@ -108,8 +109,9 @@ export default function ScheduleTemplatesPage() {
   // Schedules are made for the active term only; an administrator chooses it.
   const term = termList.find((item) => item.active)
   const major = majorList.find((item) => item.id === params.get('major')) ?? majorList[0]
-  const semester = SEMESTERS.includes(Number(params.get('semester'))) ? Number(params.get('semester')) : null
-  const cohort = term && major && semester ? { termId: term.id, majorId: major.id, semester } : null
+  const requestedSemester = Number(params.get('semester'))
+  const semester = Number.isInteger(requestedSemester) && requestedSemester > 0 ? requestedSemester : null
+  const cohort = term && major && semester && semester !== 8 ? { termId: term.id, majorId: major.id, semester } : null
   const cohortName = cohort ? `${major.code} semester ${semester}` : ''
 
   const queryKey = ['schedule-templates', cohort?.termId, cohort?.majorId, cohort?.semester]
@@ -172,7 +174,11 @@ export default function ScheduleTemplatesPage() {
       if (result.assigned) toast.success(`Assigned ${plural(result.assigned, 'student')} of ${cohortName}`, { description: result.unchanged ? `${plural(result.unchanged, 'student')} already had a group` : 'The schedules are now published' })
       else toast.success(`No student of ${cohortName} was waiting for a group`, { description: `${plural(result.total, 'student')} already assigned` })
     },
-    onError: refreshAfter,
+    onError: (error) => {
+      refreshAfter(error)
+      // Losing the response does not tell us whether the transaction committed.
+      if (error.status === 0 || error.status >= 500) refreshAssignments()
+    },
   })
 
   const unassignment = useMutation({
@@ -258,17 +264,13 @@ export default function ScheduleTemplatesPage() {
           </Field>
           <Field label="Semester">
             {(props) => (
-              <Select
-                {...props}
-                placeholder="Choose a semester"
-                value={semester ?? ''}
-                options={SEMESTERS.map((item) => ({ value: item, label: `Semester ${item}` }))}
-                onChange={(event) => setParam('semester', event.target.value)}
-              />
+              <Input {...props} type="number" min="1" step="1" placeholder="Semester (except 8)" value={semester ?? ''} onChange={(event) => setParam('semester', event.target.value)} />
             )}
           </Field>
         </Card.Body>
       </Card>
+
+      {semester === 8 ? <Alert tone="info" title="Semester 8 is reserved for the bachelor project">Schedule templates and group assignments are unavailable for this semester.</Alert> : null}
 
       {setupError ? (
         <Card>
@@ -292,14 +294,15 @@ export default function ScheduleTemplatesPage() {
         </Card>
       ) : (
         <>
-          {templates.data?.dayOffSummary?.targetDaysOff != null ? <Alert tone={templates.data.dayOffSummary.warnings?.length ? 'warning' : 'info'} title={tutorials.length ? `Final schedules: ${templates.data.dayOffSummary.achievedDaysOff ?? 'pending'} teaching days off` : `Final schedule target: ${templates.data.dayOffSummary.targetDaysOff} teaching days off`}>
-            Every tutorial in a lecture group shares its off days. All groups in this major and semester share the same number of days off. {templates.data.dayOffSummary.warnings?.join(' ')}
+          {templates.data?.dayOffSummary?.targetDaysOff != null ? <Alert tone={templates.data.dayOffSummary.warnings?.length ? 'warning' : 'info'} title={tutorials.length ? semester >= 9 ? `Core timetable: ${templates.data.dayOffSummary.achievedDaysOff ?? 'pending'} days without core classes` : `Final schedules: ${templates.data.dayOffSummary.achievedDaysOff ?? 'pending'} teaching days off` : `Final schedule target: ${templates.data.dayOffSummary.targetDaysOff} teaching days off`}>
+            {semester >= 9 ? `${templates.data.dayOffSummary.targetDaysOff} days off are reserved. Electives may use the other empty days and free positions; the core meetings stay in place.` : 'Every tutorial in a lecture group shares its off days. All groups in this major and semester share the same number of days off.'} {templates.data.dayOffSummary.warnings?.join(' ')}
           </Alert> : null}
           {published ? (
             <Alert tone="locked" icon="info" title="These schedules are published.">
               Students were assigned to them, so they can no longer be changed. To start over, unassign every student, delete the cohort's schedules and generate them again.
             </Alert>
           ) : null}
+
 
           <section className="flex min-w-0 flex-col gap-3" aria-label="Lecture schedules">
             <div className="flex flex-wrap items-end justify-between gap-3">
@@ -374,11 +377,13 @@ export default function ScheduleTemplatesPage() {
             />
           </section>
 
+          {semester >= 9 ? <ElectiveSchedulesPanel cohort={cohort} ready={Boolean(lectures.length && tutorials.length)} /> : null}
+
           <section className="flex min-w-0 flex-col gap-3" aria-label="Group assignment">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex flex-col gap-0.5">
                 <h2 className="flex items-center gap-2 text-section font-semibold text-ink-strong">
-                  3. Group assignment
+                  {semester >= 9 ? '4. Group assignment' : '3. Group assignment'}
                   {tutorials.length ? <Badge tone={published ? 'success' : 'neutral'}>{published ? 'Published' : 'Not published'}</Badge> : null}
                 </h2>
                 <p className="text-small text-ink-muted">
@@ -497,7 +502,7 @@ export default function ScheduleTemplatesPage() {
         }
         confirmLabel="Assign students"
         loading={assignment.isPending}
-        error={assignment.error ? `${assignment.error.message}. Nobody was assigned.` : undefined}
+        error={assignment.error ? `${assignment.error.message}${assignment.error.status === 0 || assignment.error.status >= 500 ? ' Assignment may still be finishing. Check the assignments before trying again.' : ''}` : undefined}
         onCancel={() => setAssigning(false)}
         onConfirm={() => assignment.mutate()}
       />

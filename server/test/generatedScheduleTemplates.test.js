@@ -1,3 +1,5 @@
+import ElectiveSchedule from '../models/electiveScheduleModel.js';
+import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
@@ -51,6 +53,11 @@ function matches(document, filter) {
 }
 
 function fixture(t, studentCount = 25) {
+  t.mock.method(ElectiveSchedule, 'find', () => query([]));
+  t.mock.method(ElectiveSchedule, 'exists', () => query(null));
+  t.mock.method(ElectiveSchedule, 'deleteMany', async () => ({ deletedCount: 0 }));
+  t.mock.method(ElectiveDeclaration, 'find', () => query([]));
+  t.mock.method(ElectiveDeclaration, 'exists', () => query(null));
   const cohort = { academicTerm: id(), major: id(), semesterNumber: 1 };
   const term = { _id: cohort.academicTerm, name: 'Winter 2027', termStart: new Date('2027-09-01Z'), termEnd: new Date('2028-01-15Z'), isArchived: false, isActive: true };
   const major = { _id: cohort.major, name: 'Computer Science and Engineering' };
@@ -61,7 +68,7 @@ function fixture(t, studentCount = 25) {
   const rooms = ['LECTURE', 'TUTORIAL', 'LAB'].flatMap((roomType) => [1, 2].map((number) => ({ _id: id(), roomType, roomLocation: `${roomType}${number}` })));
   const users = Array.from({ length: studentCount }, (_, index) => ({ _id: id(), studentId: `73-${String(index + 1).padStart(4, '0')}`,
     fullName: `Student ${index + 1}`, email: `student${index + 1}@student.guc.edu.eg`,
-    role: 'normal_student', gpa: null, isActive: true, major: cohort.major, currentSemester: 1 }));
+    role: 'normal_student', gpa: null, academicStanding: 'Good Standing', isActive: true, major: cohort.major, currentSemester: 1 }));
   const majors = [major];
   const lectures = new Map(); const tutorials = new Map();
   const state = { failOnWrite: 0, writes: 0, failOnDelete: null, failOnPublish: null, publicationWrites: 0, assignments: [] };
@@ -121,11 +128,19 @@ function fixture(t, studentCount = 25) {
     });
   }
   t.mock.method(AcademicTerm, 'findById', (key) => query(idOf(key) === term._id ? term : null));
+  t.mock.method(Major, 'find', () => query(majors));
   t.mock.method(Major, 'exists', (filter) => query(majors.find((entry) => matches(entry, filter)) ?? null));
   t.mock.method(Major, 'findById', (key) => query(majors.find((entry) => idOf(entry) === idOf(key)) ?? null));
   t.mock.method(Room, 'find', () => query(rooms));
   const count = t.mock.method(User, 'countDocuments', (filter) => query(users.filter((entry) => matches(entry, filter)).length));
   t.mock.method(User, 'findOneAndUpdate', (filter) => query(users.find((row) => idOf(row) === idOf(filter._id))));
+  t.mock.method(User, 'updateMany', async (filter, update, { session: activeSession, timestamps }) => {
+    assert.equal(activeSession, session);
+    assert.equal(timestamps, false);
+    const selected = users.filter((row) => matches(row, filter));
+    for (const row of selected) row.__v = (row.__v ?? 0) + update.$inc.__v;
+    return { matchedCount: selected.length };
+  });
   t.mock.method(User, 'updateOne', async (filter, update) => { Object.assign(users.find((row) => idOf(row) === idOf(filter._id)), update.$set); return { matchedCount: 1 }; });
   t.mock.method(AcademicTerm, 'find', () => query([term]));
   t.mock.method(AcademicRecord, 'find', () => query([]));
@@ -150,6 +165,12 @@ function fixture(t, studentCount = 25) {
     assert.ok(!state.assignments.some((entry) => idOf(entry.student) === idOf(this.student) && idOf(entry.academicTerm) === idOf(this.academicTerm)), 'Unique student/term index');
     state.assignments.push(this.toObject());
     return this;
+  });
+  t.mock.method(StudentSchedule, 'insertMany', async (documents, options) => {
+    assert.equal(options.ordered, true);
+    for (const document of documents) await document.validate();
+    for (const document of documents) await document.save(options);
+    return documents;
   });
   t.mock.method(StudentSchedule, 'deleteMany', async (filter, { session: activeSession }) => {
     assert.equal(activeSession, session);
@@ -286,9 +307,9 @@ test('cohort deletion removes both template collections, preserves other cohorts
     store.set(copy._id, copy);
   }
   const remaining = [f.lectures, f.tutorials].map((store) => JSON.stringify([...store.values()].filter((entry) => !matches(entry, f.cohort))));
-  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 2, deletedTutorialTemplates: 4 });
+  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 2, deletedTutorialTemplates: 4, deletedElectiveSchedules: 0 });
   for (const [index, store] of [f.lectures, f.tutorials].entries()) assert.equal(JSON.stringify([...store.values()]), remaining[index]);
-  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 0, deletedTutorialTemplates: 0 });
+  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 0, deletedTutorialTemplates: 0, deletedElectiveSchedules: 0 });
   assert.equal((await generateTemplates('LECTURE', f.cohort)).groupCount, 2);
   assert.equal((await generateTemplates('TUTORIAL', f.cohort)).subgroupCount, 4);
   assert.equal(f.state.assignments.length, 1);
@@ -528,7 +549,7 @@ test('both template APIs require active authenticated coordinators and reject ma
       const query = { academicTermId: f.cohort.academicTerm, majorId: f.cohort.major, semesterNumber: 1 };
       const deleted = await request(router, 'DELETE', '/cohort', 'coordinator', {}, true, query);
       assert.equal(deleted.statusCode, 200);
-      assert.deepEqual(deleted.body, { deletedLectureTemplates: 0, deletedTutorialTemplates: 0 });
+      assert.deepEqual(deleted.body, { deletedLectureTemplates: 0, deletedTutorialTemplates: 0, deletedElectiveSchedules: 0 });
       assert.equal((await request(router, 'DELETE', '/cohort', 'coordinator', {}, true, { ...query, semesterNumber: 0 })).statusCode, 400);
     }
   }
@@ -570,7 +591,8 @@ test('cohort assignment selects only active matching normal students, balances d
     { ...f.users[0], _id: id(), currentSemester: 3 },
     ...ROLES.filter((role) => !['normal_student', 'advising_student'].includes(role)).map((role) => ({ ...f.users[0], _id: id(), role })),
   ]);
-  const userSnapshot = JSON.stringify(f.users);
+  const withoutLockVersion = (key, value) => key === '__v' ? undefined : value;
+  const userSnapshot = JSON.stringify(f.users, withoutLockVersion);
   const lectures = await generateTemplates('LECTURE', f.cohort);
   const tutorials = await generateTemplates('TUTORIAL', f.cohort);
   assert.equal(lectures.studentCount, 40);
@@ -602,7 +624,7 @@ test('cohort assignment selects only active matching normal students, balances d
   const mapping = (items) => items.map((entry) => [idOf(entry.student), entry.groupNumber, entry.tutorialNumber]);
   await unassignCohort(f.cohort);
   f.users.reverse();
-  assert.equal(JSON.stringify(f.users), userSnapshot);
+  assert.equal(JSON.stringify(f.users, withoutLockVersion), userSnapshot);
   assert.deepEqual(mapping((await assignCohort(f.cohort)).assignments), mapping(result.assignments));
 });
 
@@ -624,7 +646,7 @@ test('assignment permanently publishes the whole cohort until all students are u
   for (const [kind, template] of [['LECTURE', lecture], ['TUTORIAL', tutorial]]) {
     await assert.rejects(editTemplate(kind, template._id, {}), (error) => error.code === 'SCHEDULE_PUBLISHED');
   }
-  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 1, deletedTutorialTemplates: 1 });
+  assert.deepEqual(await deleteCohortTemplates(f.cohort), { deletedLectureTemplates: 1, deletedTutorialTemplates: 1, deletedElectiveSchedules: 0 });
   assert.equal((await generateTemplates('LECTURE', f.cohort)).templates[0].publicationStatus, 'draft');
 });
 

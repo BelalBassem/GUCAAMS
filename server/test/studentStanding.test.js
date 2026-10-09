@@ -72,11 +72,14 @@ test('corequisites require concurrent registration and dual dependencies also al
   assert.deepEqual(dependencyBlocks({ ...coreq, prerequisites: ['one'] }, terms[2], [record('one', 'A')], [], byId), []);
 });
 test('probation uses the exact boundary, unions manual reasons, and never demotes advising students', () => {
-  assert.ok(!standing([record('one', 'D+')]).advisingReasons.includes('PROBATION'));
+  const boundary = standing([record('one', 'D+')]);
+  assert.ok(boundary.advisingReasons.includes('PROBATION'));
+  assert.equal(boundary.academicStanding, 'Probation');
   assert.ok(standing([record('one', 'D')]).advisingReasons.includes('PROBATION'));
   const person = { ...student, role: 'advising_student', advisingReasons: ['TRANSFER', 'PROBATION'] };
   const result = standing(courses.slice(0, 3).map((row) => record(row._id, 'A')), { student: person });
   assert.equal(result.role, 'advising_student');
+  assert.equal(result.academicStanding, 'Good Standing');
   assert.deepEqual(result.advisingReasons, ['TRANSFER']);
   const changes = standingChanges(person, result);
   assert.deepEqual(changes.classificationHistory[0].previousReasons, ['TRANSFER', 'PROBATION']);

@@ -1,3 +1,5 @@
+import ElectiveSchedule from '../models/electiveScheduleModel.js';
+import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -60,6 +62,9 @@ function assignCourses(state, courses) {
 }
 
 function setup(t) {
+  t.mock.method(ElectiveSchedule, 'findOne', () => ({ lean: async () => null }));
+  t.mock.method(ElectiveDeclaration, 'findOne', () => ({ lean: async () => null }));
+  t.mock.method(AcademicTerm, 'find', () => ({ lean: async () => [WINTER_2025, ACTIVE_TERM] }));
   const previousSecret = process.env.JWT_SECRET;
   process.env.JWT_SECRET = SECRET;
   t.after(() => {
@@ -96,7 +101,7 @@ function setup(t) {
       assert.equal(String(userId), CALLER);
       return state.caller;
     }
-    assert.equal(fields, 'role major currentSemester');
+    assert.equal(fields, 'role major currentSemester studentId');
     assert.equal(String(userId), STUDENT);
     state.reads.target += 1;
     return state.student;
@@ -184,7 +189,7 @@ function setup(t) {
 }
 
 // Calendar chronology, not database return order, determines the latest result.
-async function mandatory(t, { semester = 7, courses, records = [], major = {}, activeTerm = ACTIVE_TERM, assignedCourses = [] }) {
+async function mandatory(t, { semester = 7, courses, records = [], major = {}, activeTerm = ACTIVE_TERM, assignedCourses = [], includeProgress = false }) {
   const { state, request } = setup(t);
   Object.assign(state, { courses, records, major, activeTerm });
   state.student.currentSemester = semester;
@@ -193,7 +198,7 @@ async function mandatory(t, { semester = 7, courses, records = [], major = {}, a
   assert.equal(forward.status, 200);
   state.records = [...records].reverse();
   assert.deepEqual(await request(), forward, 'record order does not matter');
-  return forward.body;
+  return includeProgress ? forward.body : { failedCourses: forward.body.failedCourses, unattendedCourses: forward.body.unattendedCourses };
 }
 
 test('Req #61 isolated mandatory-course candidates', async (t) => {
@@ -379,9 +384,13 @@ test('Req #61 isolated mandatory-course candidates', async (t) => {
     rec(practical, 'completed', 'C+', { term: WINTER_2025 }),
     ...[as, chem, de].map((entry) => rec(entry, 'in-progress'))];
     const expected = { status: 200, body: listsOf({ failedCourses: [failed(as, 'FC'), failed(chem, 'FF'), failed(de, 'FF')] }) };
-    assert.deepEqual(await request(), expected);
+    const response = await request();
+    assert.equal(response.status, expected.status);
+    assert.deepEqual({ failedCourses: response.body.failedCourses, unattendedCourses: response.body.unattendedCourses }, expected.body);
     state.records.reverse();
-    assert.deepEqual(await request(), expected);
+    const reversed = await request();
+    assert.equal(reversed.status, expected.status);
+    assert.deepEqual({ failedCourses: reversed.body.failedCourses, unattendedCourses: reversed.body.unattendedCourses }, expected.body);
   });
   await t.test('a historical in-progress attempt does not suppress a later completed failure', async (t) => {
     assert.deepEqual(await mandatory(t, { courses: [theory], records: [rec(theory, 'in-progress', undefined, { term: WINTER_2024 }),
@@ -424,60 +433,37 @@ test('Req #61 isolated mandatory-course candidates', async (t) => {
       listsOf({ unattendedCourses: [unattended(own)] }));
   });
 
-  // ---- Elective quotas remain optional unless an attempted elective is needed ----
-  const REQ = [{ semester: 9, count: 2 }, { semester: 10, count: 3 }];
-  const configured = (requirements) => ({ requiredElectivesBySemester: requirements });
-  const B = elective(901, 9); const C = elective(902, 10);
-  const POOL = [911, 912, 913, 914, 915].map((n) => elective(n, 9));
-  const needs = (doc, x, grade = 'F') => failed(doc, grade, `${doc.name} (Elective, needs to pass ${x} elective(s))`);
-  const notSet = (doc) => failed(doc, 'F', `${doc.name} (Elective, elective requirement not set)`);
-  async function electives(t, options) {
-    const { semester = 11, passed = 0, failing = [B], courses = [], records = [] } = options;
-    return mandatory(t, { semester, major: 'major' in options ? options.major : configured(REQ), courses: [...POOL, ...failing, ...courses],
-      records: [...POOL.slice(0, passed).map((doc) => rec(doc, 'completed', 'A')), ...failing.map((doc) => rec(doc, 'completed', 'F')), ...records] });
-  }
-  for (const [name, options, expected] of [
-    ['semester 10 is too early for semester 9', { semester: 10 }, NONE],
-    ['semester 11, zero passes', {}, listsOf({ failedCourses: [needs(B, 2)] })],
-    ['semester 11, one pass', { passed: 1 }, listsOf({ failedCourses: [needs(B, 1)] })],
-    ['semester 11, quota met', { passed: 2 }, NONE],
-    ['semester 12, both prior quotas apply', { semester: 12, passed: 1, failing: [B, C] }, listsOf({ failedCourses: [needs(B, 4), needs(C, 4)] })],
-    ['semester 13 adds no invented curriculum quotas', { semester: 13, passed: 2 }, listsOf({ failedCourses: [needs(B, 3)] })],
-    ['empty quota', { major: configured([]) }, NONE],
-    ['explicit zero quota', { major: configured([{ semester: 9, count: 0 }]) }, NONE],
-    ['quota not configured', { major: {} }, listsOf({ failedCourses: [notSet(B)] })],
-    ['invalid quota remains unconfigured', { major: configured([{ semester: 9, count: -1 }]) }, listsOf({ failedCourses: [notSet(B)] })],
-    ['an archived pass counts', { courses: [elective(930, 9, { isArchived: true })], records: [rec(elective(930, 9), 'completed', 'A')] }, listsOf({ failedCourses: [needs(B, 1)] })],
-    ['an advanced elective pass counts', { courses: [elective(931, 12)], records: [rec(elective(931, 12), 'completed', 'A')] }, listsOf({ failedCourses: [needs(B, 1)] })],
-    ['another major does not provide elective credit', { courses: [elective(932, 9, { majors: [OTHER] })], records: [rec(elective(932, 9), 'completed', 'A')] }, listsOf({ failedCourses: [needs(B, 2)] })],
-    ['failed elective now passed', { records: [rec(B, 'completed', 'D', { term: WINTER_2025 })] }, NONE],
-    ['failed elective pending registration', { records: [rec(B, 'in-progress')] }, listsOf({ failedCourses: [needs(B, 2)] })],
-    ['unattended placeholder does not erase an elective failure', { records: [rec(B, 'unattended', undefined, { term: WINTER_2025 })] }, listsOf({ failedCourses: [needs(B, 2)] })],
-    ['latest elective failure grade only', { records: [rec(B, 'completed', 'FF', { term: WINTER_2025 })] }, listsOf({ failedCourses: [needs(B, 2, 'FF')] })],
-    ['archived failed elective', { failing: [elective(940, 9, { isArchived: true })] }, NONE],
-    ['one elective passed twice counts once', { records: [rec(POOL[0], 'completed', 'A'), rec(POOL[0], 'completed', 'D', { term: WINTER_2025 })] }, listsOf({ failedCourses: [needs(B, 1)] })],
-  ]) await t.test(`elective: ${name}`, async (t) => {
-    assert.deepEqual(await electives(t, options), expected);
+  // Elective deficits are pooled slots; no specific failed elective is mandatory.
+  const REQ = [{ semester: 9, count: 2 }, { semester: 10, count: 2 }];
+  const pool = [901, 902, 903, 904, 905].map((n) => elective(n, 9));
+  for (const passed of [0, 1, 3, 4]) await t.test(`elective progress with ${passed} distinct passes`, async (t) => {
+    const result = await mandatory(t, { semester: 11, major: { requiredElectivesBySemester: REQ }, courses: pool,
+      records: [...pool.slice(0, passed).map((doc) => rec(doc, 'completed', 'A')), rec(pool[4], 'completed', 'F')], includeProgress: true });
+    assert.deepEqual(result.failedCourses, []);
+    assert.deepEqual(result.unattendedCourses, []);
+    assert.equal(result.electiveProgress.passedCount, passed);
+    assert.equal(result.electiveProgress.remainingCount, 4 - passed);
   });
-  await t.test('an elective whose latest result is a failure no longer counts as passed', async (t) => {
-    const { state, request } = setup(t); state.student.currentSemester = 11; state.major = configured(REQ); state.courses = [B, POOL[0]];
-    state.records = [rec(POOL[0], 'completed', 'D'), rec(POOL[0], 'completed', 'FF', { term: WINTER_2025 }), rec(B, 'completed', 'F')];
-    assert.deepEqual((await request()).body, listsOf({ failedCourses: [needs(B, 2), needs(POOL[0], 2, 'FF')] }));
+  await t.test('archived and early passes count once; later repeats do not erase earned credit', async (t) => {
+    const archived = elective(930, 9, { isArchived: true });
+    const advanced = elective(931, 12);
+    const foreign = elective(932, 9, { majors: [OTHER] });
+    const result = await mandatory(t, { semester: 12, major: { requiredElectivesBySemester: REQ }, courses: [...pool, archived, advanced, foreign],
+      records: [rec(pool[0], 'completed', 'A'), rec(pool[0], 'completed', 'F', { term: WINTER_2025 }),
+        rec(pool[0], 'in-progress'), rec(archived, 'completed', 'D'), rec(advanced, 'completed', 'B'), rec(foreign, 'completed', 'A')], includeProgress: true });
+    assert.equal(result.electiveProgress.passedCount, 3);
+    assert.equal(result.electiveProgress.remainingCount, 1);
+    assert.deepEqual(result.failedCourses, []);
   });
-  for (const major of [configured(REQ), {}]) await t.test('unchosen electives and empty placeholders remain optional', async (t) => {
-    assert.deepEqual(await electives(t, { major, failing: [], courses: [B, C], records: [rec(B, 'unattended')] }), NONE);
+  for (const major of [{}, { requiredElectivesBySemester: [{ semester: 9, count: -1 }] }]) await t.test('invalid or absent quota is reported without inventing mandatory elective identities', async (t) => {
+    const result = await mandatory(t, { semester: 11, major, courses: pool, records: [rec(pool[0], 'completed', 'F')], includeProgress: true });
+    assert.equal(result.electiveProgress.configured, false);
+    assert.equal(result.electiveProgress.remainingCount, null);
+    assert.deepEqual(result.failedCourses, []);
   });
-  await t.test('a current elective repetition does not erase earlier earned quota credit', async (t) => {
-    assert.deepEqual(await electives(t, { passed: 1, records: [rec(POOL[0], 'in-progress')] }), listsOf({ failedCourses: [needs(B, 1)] }));
-  });
-  await t.test('core and humanities candidates do not depend on elective configuration', async (t) => {
+  await t.test('core and humanities candidates remain independent of elective configuration', async (t) => {
     const huma = course(80, 3, { courseType: 'HUMA' });
-    assert.deepEqual(await mandatory(t, { major: configured([]), courses: [theory, huma], records: [rec(theory, 'completed', 'F')] }),
+    assert.deepEqual(await mandatory(t, { major: { requiredElectivesBySemester: [] }, courses: [theory, huma], records: [rec(theory, 'completed', 'F')] }),
       { failedCourses: [failed(theory, 'F')], unattendedCourses: [unattended(huma)] });
-  });
-  await t.test('elective labels change only response names', async (t) => {
-    const result = await electives(t, {});
-    assert.equal(B.name, 'Course 901');
-    assert.equal(result.failedCourses[0].name, 'Course 901 (Elective, needs to pass 2 elective(s))');
   });
 });

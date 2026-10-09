@@ -1,3 +1,7 @@
+import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
+import { isElective } from '../config/electiveProgress.js';
+import { PASSING_GRADES } from '../config/studentGpa.js';
+import { assertRegistrationDropAllowed } from '../config/electiveDeclaration.js';
 import AcademicRecord from '../models/academicRecordModel.js';
 import User, { STUDENT_ROLES } from '../models/userModel.js';
 import Course from '../models/courseModel.js';
@@ -20,6 +24,8 @@ export async function withAcademicRecordTransaction(work) {
   return withCurriculumTransaction(work);
 }
 
+const STUDENT_STANDING_FIELDS = '_id studentId role isActive gpa academicStanding advisingReasons advisingEvidence standingConfigurationIssues classificationHistory major currentSemester assignedAdvisor';
+
 // Acquire a real write conflict before reading history. Even an unchanged GPA
 // must serialize with other grade writers, so no concurrent attempt is omitted.
 // All academic-record writers must use this lock in their transaction.
@@ -28,9 +34,22 @@ export async function lockStudentForAcademicRecords(studentId, session) {
     { _id: studentId, role: { $in: STUDENT_ROLES } },
     { $inc: { __v: 1 } },
     { session, returnDocument: 'after', timestamps: false },
-  ).select('_id studentId role gpa advisingReasons advisingEvidence standingConfigurationIssues classificationHistory major currentSemester assignedAdvisor');
+  ).select(STUDENT_STANDING_FIELDS);
   if (!student) fail(404, 'Student not found');
   return student;
+}
+
+// Cohort assignment takes the same student write locks in one command. Read
+// history only after these increments so concurrent grade writers still conflict.
+export async function lockStudentsForAcademicRecords(studentIds, session) {
+  const ids = [...new Set(studentIds.map(idOf))].sort();
+  if (!ids.length) return [];
+  const filter = { _id: { $in: ids }, role: { $in: STUDENT_ROLES } };
+  const result = await User.updateMany(filter, { $inc: { __v: 1 } }, { session, timestamps: false });
+  if (result.matchedCount !== ids.length) fail(409, 'A student changed; reload the cohort and try again');
+  const students = await User.find(filter).select(STUDENT_STANDING_FIELDS).sort({ _id: 1 }).session(session);
+  if (students.length !== ids.length) fail(409, 'A student changed; reload the cohort and try again');
+  return students;
 }
 
 export async function readStudentGpa(studentId, session = null) {
@@ -54,7 +73,7 @@ function serializeRecord(record) {
   };
 }
 
-async function enrollmentOrigin(student, courseId, term, session) {
+export async function enrollmentOrigin(student, courseId, term, session) {
   const rows = await AcademicRecord.find({ student: student._id, course: courseId }).select('term originTerm').session(session).lean();
   const evidence = (student.advisingEvidence ?? []).find((item) => item.courseId === idOf(courseId) && item.originTermId);
   const termIds = [...rows.flatMap((row) => [row.term, row.originTerm]).filter(Boolean), ...(evidence ? [evidence.originTermId] : []), term._id];
@@ -140,7 +159,7 @@ function materializeHistory(record, asOf) {
       grade: requireScaleGrade(record.grade), recordedAt: record.createdAt ?? asOf }];
   }
 }
-async function validateEnrollment(student, staged, termId, session, asOf) {
+export async function validateEnrollment(student, staged, termId, session, asOf) {
   const context = await readStandingContext(student._id, session);
   const term = context.terms.find((row) => idOf(row) === idOf(termId));
   if (!term || term.isArchived || term.makeupAttemptNumber) fail(400, 'A non-archived regular enrollment term is required');
@@ -149,6 +168,8 @@ async function validateEnrollment(student, staged, termId, session, asOf) {
   for (const row of staged) {
     const course = context.courses.find((entry) => idOf(entry) === idOf(row.course));
     if (!course || course.isArchived || !course.majors.some((id) => idOf(id) === idOf(student.major))) fail(400, 'Course is not available for the student major');
+    if (isElective(course) && context.records.some((row) => idOf(row.course) === idOf(course)
+      && row.status === 'completed' && PASSING_GRADES.includes(normalizeGermanGrade(row.grade)))) fail(409, 'A passed elective cannot be retaken');
     if (dependencyBlocks(course, term, [...context.records, ...staged], context.approvals, byId).length) {
       fail(409, 'Prerequisites/corequisites require completion, concurrent registration or an approved exception');
     }
@@ -197,9 +218,10 @@ export async function dropAcademicRegistration(recordId, { asOf = new Date() } =
   return withAcademicRecordTransaction(async (session) => {
     const { student, record } = await lockedRecord(recordId, session);
     const term = await AcademicTerm.findById(record.term).session(session);
-    if (record.status !== 'in-progress' || record.grade || record.assessmentHistory?.length) fail(409, 'Only ungraded registrations can be dropped');
-    if (!term || asOf > new Date(new Date(term.termStart).getTime() + 28 * 86400000)) fail(409, 'The four-week drop deadline has passed');
+    assertRegistrationDropAllowed(record, term, asOf);
     await AcademicRecord.deleteOne({ _id: record._id }, { session });
+    await ElectiveDeclaration.updateMany({ 'selections.academicRecord': record._id },
+      { $pull: { selections: { academicRecord: record._id } }, $inc: { revision: 1, __v: 1 } }, { session });
     return { deletedCount: 1, student: await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'DROP' }) };
   });
 }

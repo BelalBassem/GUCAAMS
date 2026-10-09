@@ -1,3 +1,4 @@
+import ElectiveProgress from '../../components/ElectiveProgress.jsx'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import DataTable from '../../components/DataTable.jsx'
@@ -82,6 +83,7 @@ export default function AcademicHistoryPage({ student }) {
             )}
           </Card.Body>
         </Card>
+        {ready && history.currentSemester >= 9 ? <ElectiveProgress progress={history.electiveProgress} /> : null}
         <Tabs label="Academic course sections" value={active} onChange={setActive} tabs={SECTIONS.map((item) => ({ key: item.key, label: item.label, count: ready ? history[item.key].length : undefined }))} />
         <div role="tabpanel" aria-label={`${section.label} courses`}>
           <DataTable

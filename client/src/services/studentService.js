@@ -12,7 +12,7 @@ import { toRole, toStatus } from './authService.js'
 //   student:
 //     { id (User id), fullName, email, studentId,
 //       studentType ('NORMAL' | 'ADVISING'), major (code), majorId, currentSemester,
-//       academicStanding,   an ACADEMIC_STANDING value, or the server's text when it names none
+//       academicStanding,   an ACADEMIC_STANDING value
 //       assignedAdvisor,    { id, fullName, email }, or null (always null for a normal student)
 //       workflowStatus,     normal students use the server's assignment state; advising students show NOT_STARTED
 //       blockingStep,       text, or null
@@ -46,7 +46,7 @@ const toStudent = (student) => ({
 // The server can search (?q=); the pages search and filter in the browser, so
 // the whole list is read once.
 // Server:   [{ id, fullName, email, studentId, studentType, major (name), majorId, currentSemester,
-//             academicStanding (free text), assignedAdvisor, accountStatus, workflowStatus,
+//             academicStanding ('Good Standing' | 'Probation'), assignedAdvisor, accountStatus, workflowStatus,
 //             blockingStep, updatedAt }]
 // Returns:  [student], by full name
 // Errors:   403 the signed-in user is not a coordinator or an administrator
@@ -69,7 +69,7 @@ export async function getStudent(studentId) {
 }
 
 const toAdvisingStudent = (student) => ({
-  ...toStudent({ ...student, studentType: STUDENT_TYPES.ADVISING, academicStanding: null, accountStatus: null }),
+  ...toStudent({ ...student, studentType: STUDENT_TYPES.ADVISING, accountStatus: null }),
   advisingReasons: student.advisingReasons ?? [],
   pendingRequestTypes: student.pendingRequestTypes ?? [],
   // Advising workflow is not implemented; its filter matches the displayed status.
@@ -82,14 +82,14 @@ const toAdvisingStudent = (student) => ({
 // server can search and filter (?search=, advisorId, majorId, advisingReason,
 // scheduleStatus, pendingRequestType); the page does both in the browser, so
 // the whole list is read once.
-// Server:   { students: [{ id, fullName, email, studentId, major (name), majorId, currentSemester,
+// Server:   { students: [{ id, fullName, email, studentId, major (name), majorId, currentSemester, academicStanding,
 //             scheduleStatus (free text), assignedAdvisor, advisingReasons, pendingRequestTypes,
 //             workflowStatus, blockingStep, updatedAt }] }
 // Returns:  [student, plus
 //             advisingReasons (ADVISING_REASONS values),
 //             pendingRequestTypes (values from the filter options; ['NONE'] when nothing is pending),
 //             scheduleStatus ('Not Started'; what the Schedule status filter matches)]
-//           academicStanding and accountStatus are null: this list does not carry them.
+//           academicStanding is preserved; accountStatus is not used by this page.
 // Errors:   403 not an advisor, or an advisor removed from the advising system
 export async function getAdvisingStudents() {
   const { data } = await apiClient.get('/advising-students')
@@ -110,7 +110,7 @@ export async function getAdvisingStudent(studentId) {
 // GET /advising-students/filter-options
 // What the Advising Students filters offer (req 52), each as FilterBar options.
 // Server:   { advisors: [{ id, fullName, email }], majors: [{ id, name }], advisingReasons: [{ value, label }],
-//             scheduleStatuses: [text], pendingRequestTypes: [{ value, label }] }
+//             academicStandings: [{ value, label }], scheduleStatuses: [text], pendingRequestTypes: [{ value, label }] }
 // Returns:  { advisors (by User id), majors (by Major id, the programme code as label),
 //             scheduleStatuses ('Not Started'), pendingRequestTypes ('NONE' included) }, each [{ value, label }]
 // Errors:   as getAdvisingStudents
@@ -120,6 +120,7 @@ export async function getAdvisingFilterOptions() {
     advisors: data.advisors.map((advisor) => ({ value: String(advisor.id), label: advisor.fullName })),
     majors: data.majors.map((major) => ({ value: String(major.id), label: majorCode(major.name) })),
     advisingReasons: data.advisingReasons ?? [],
+    academicStandings: data.academicStandings ?? [],
     scheduleStatuses: [{ value: statusLabel(ADVISING_STATUS.NOT_STARTED), label: statusLabel(ADVISING_STATUS.NOT_STARTED) }],
     pendingRequestTypes: data.pendingRequestTypes,
   }

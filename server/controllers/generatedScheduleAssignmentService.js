@@ -1,3 +1,5 @@
+import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
+import { selectionsFitSchedule, validateElectiveSchedules, sameTutorial } from '../config/electiveTimetable.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import Lecture from '../models/lectureScheduleTemplateModel.js';
 import Tutorial from '../models/tutorialScheduleTemplateModel.js';
@@ -7,8 +9,8 @@ import Major from '../models/majorModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { CAPACITIES, NORMAL_CAPACITIES, idOf, sameCohort, scheduleError, validateTimetables } from '../config/generatedTimetable.js';
 import { termState } from './generatedScheduleTemplateService.js';
-import { lockStudentForAcademicRecords } from './academicRecordWriteService.js';
-import { recalculateLockedStudentStanding } from './studentStandingService.js';
+import { lockStudentsForAcademicRecords } from './academicRecordWriteService.js';
+import { readStandingContext, recalculateLockedStudentStanding } from './studentStandingService.js';
 
 const plain = (document) => document.toObject ? document.toObject() : document;
 const subgroupCapacity = Math.min(NORMAL_CAPACITIES.TUTORIAL, NORMAL_CAPACITIES.LAB);
@@ -16,7 +18,18 @@ const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const assignmentOrder = (a, b) => a.groupNumber - b.groupNumber || a.tutorialNumber - b.tutorialNumber
   || compare(idOf(a.student), idOf(b.student));
 
+function groupByStudent(rows) {
+  const grouped = new Map();
+  for (const row of rows) {
+    const key = idOf(row.student);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(row);
+  }
+  return grouped;
+}
+
 async function requireCohort(cohort, session, { history = false } = {}) {
+  if (!history && cohort.semesterNumber === 8) throw scheduleError('Semester 8 is reserved for the bachelor project', 'BACHELOR_SEMESTER', 400);
   const term = await AcademicTerm.findById(cohort.academicTerm).session(session);
   if (!term) throw scheduleError('Academic term not found', 'NOT_FOUND', 404);
   if (!history && term.isArchived) throw scheduleError('A non-archived academic term is required', 'ARCHIVED_TERM');
@@ -75,12 +88,22 @@ export async function assignCohort(cohort) {
     const groups = groupAvailability(lectures, tutorials, current);
     // Publishing requires complete, valid grids and current offering/staff/room references.
     validateTimetables([...state.lectures, ...state.tutorials], state.offerings, state.rooms);
+    validateElectiveSchedules(state.electives, [...state.lectures, ...state.tutorials], state.offerings, state.rooms, state.majors);
+    const declarations = await ElectiveDeclaration.find({ academicTerm: cohort.academicTerm }).session(session).lean();
     const candidates = await User.find({ role: 'normal_student', isActive: true, major: cohort.major,
       currentSemester: cohort.semesterNumber }).select('_id studentId').session(session);
+    const lockedStudents = await lockStudentsForAcademicRecords(candidates.map((student) => student._id), session);
+    // Reuse one locked snapshot instead of reloading the entire catalogue and
+    // calendar for every student. Each calculation receives only its own history.
+    const context = lockedStudents.length ? await readStandingContext(lockedStudents.map((student) => student._id), session) : null;
+    const records = groupByStudent(context?.records ?? []);
+    const approvals = groupByStudent(context?.approvals ?? []);
+    const knownMajorIds = new Set((context?.majors ?? []).map(idOf));
+    const asOf = new Date();
     const students = [];
-    for (const candidate of [...candidates].sort((a, b) => compare(idOf(a), idOf(b)))) {
-      const locked = await lockStudentForAcademicRecords(candidate._id, session);
-      const standing = await recalculateLockedStudentStanding(locked, session, { trigger: 'SCHEDULE_ASSIGNMENT' });
+    for (const locked of lockedStudents) {
+      const standing = await recalculateLockedStudentStanding(locked, session, { trigger: 'SCHEDULE_ASSIGNMENT', asOf, knownMajorIds,
+        context: { ...context, records: records.get(idOf(locked)) ?? [], approvals: approvals.get(idOf(locked)) ?? [] } });
       if (standing.standingConfigurationIssues.length) throw scheduleError('Configure academic history and makeup deadlines before assignment', 'STANDING_CONFIGURATION_REQUIRED');
       if (standing.role === 'normal_student') students.push(locked);
     }
@@ -95,18 +118,20 @@ export async function assignCohort(cohort) {
         unchangedCount += 1;
         continue;
       }
+      const selections = declarations.find((row) => idOf(row.student) === idOf(student))?.selections ?? [];
+      const compatible = (groupNumber, tutorialNumber) => selectionsFitSchedule(selections, state.electives.find((row) => sameTutorial(row, { ...cohort, groupNumber, tutorialNumber })));
       const group = groups.filter((entry) => entry.count < NORMAL_CAPACITIES.LECTURE
-        && [...entry.subgroups.values()].some((child) => child.count < subgroupCapacity))
+        && [...entry.subgroups.values()].some((child) => child.count < subgroupCapacity && compatible(entry.number, child.number)))
         .sort((a, b) => a.count - b.count || a.number - b.number)[0];
-      if (!group) throw scheduleError('Not enough seats within the 80% limit; unassign and regenerate enough cohort templates', 'NORMAL_CAPACITY_EXCEEDED');
-      const subgroup = [...group.subgroups.values()].filter((entry) => entry.count < subgroupCapacity)
+      if (!group) throw scheduleError(selections.length ? 'No available group supports the student’s declared electives' : 'Not enough seats within the 80% limit; unassign and regenerate enough cohort templates', selections.length ? 'ELECTIVE_ASSIGNMENT_INCOMPATIBLE' : 'NORMAL_CAPACITY_EXCEEDED');
+      const subgroup = [...group.subgroups.values()].filter((entry) => entry.count < subgroupCapacity && compatible(group.number, entry.number))
         .sort((a, b) => a.count - b.count || a.number - b.number)[0];
       documents.push(new StudentSchedule({ ...cohort, student: student._id, groupNumber: group.number, tutorialNumber: subgroup.number }));
       group.count += 1;
       subgroup.count += 1;
     }
     for (const document of documents) await document.validate();
-    for (const document of documents) await document.save({ session });
+    if (documents.length) await StudentSchedule.insertMany(documents, { session, ordered: true });
     if (current.length + documents.length) await publishTemplates(cohort, lectures, tutorials, session);
     const assignments = [...current, ...documents.map(plain)].sort(assignmentOrder);
     return { assignments, studentCount: students.length, assignedCount: documents.length, unchangedCount,

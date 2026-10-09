@@ -23,6 +23,8 @@ const { NORMAL_STUDENT, ADVISING_STUDENT, ADVISOR, COORDINATOR, ADMINISTRATOR } 
 export const ROUTES = [
   // ---- Students
   { path: '/schedule', load: () => import('../pages/schedule/MySchedulePage.jsx'), roles: STUDENT_ROLES, label: 'My Schedule', group: 'Schedule', icon: 'calendar', owner: 'Omar', reqs: '31, 49' },
+  { path: '/electives', load: () => import('../pages/schedule/ElectiveDeclarationPage.jsx'), roles: [NORMAL_STUDENT, ADVISING_STUDENT], navigationRoles: [NORMAL_STUDENT], minSemester: 9, label: 'Elective Declaration', group: 'Schedule', icon: 'book' },
+  { path: '/elective-schedules/:scheduleId', load: () => import('../pages/templates/ElectiveScheduleEditorPage.jsx'), roles: [COORDINATOR], label: 'Elective Schedule' },
   { path: '/courses', load: () => import('../pages/schedule/MyCoursesPage.jsx'), roles: STUDENT_ROLES, label: 'My Courses', group: 'Schedule', icon: 'book', owner: 'Omar', reqs: '32, 33' },
   { path: '/swap', load: () => import('../pages/schedule/ScheduleSwapPage.jsx'), roles: [NORMAL_STUDENT], label: 'Schedule Swap', group: 'Schedule', icon: 'swap', owner: 'Omar', reqs: '34' },
   { path: '/preferences', load: () => import('../pages/preferences/PreferencesPage.jsx'), roles: [ADVISING_STUDENT], label: 'Preferences', group: 'Schedule', icon: 'sliders', owner: 'Omar', reqs: '57' },
@@ -73,10 +75,10 @@ export const PUBLIC_ROUTES = [
 export const enabledRoutes = () => ROUTES.filter((route) => route.enabled !== false && route.load)
 
 // Sidebar for a role: [{ label, items: [{ path, label, icon }] }], in config order.
-export function sidebarFor(role) {
+export function sidebarFor(role, user) {
   const groups = []
   for (const route of enabledRoutes()) {
-    if (!route.group || !route.roles.includes(role)) continue
+    if (!route.group || !(route.navigationRoles ?? route.roles).includes(role) || (route.minSemester && Number(user?.semester ?? 0) < route.minSemester)) continue
     let group = groups.find((g) => g.label === route.group)
     if (!group) {
       group = { label: route.group, items: [] }

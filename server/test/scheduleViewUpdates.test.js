@@ -14,6 +14,8 @@ import Tutorial from '../models/tutorialScheduleTemplateModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import Room from '../models/roomModel.js';
 import Major from '../models/majorModel.js';
+import ElectiveSchedule from '../models/electiveScheduleModel.js';
+import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import { getMyRegisteredCourses, downloadMySchedule, getStudentSchedule } from '../controllers/scheduleController.js';
 import offeringRoutes from '../routes/courseOfferingRoutes.js';
 import scheduleRoutes from '../routes/scheduleRoutes.js';
@@ -115,6 +117,7 @@ test('registered-course and PDF controllers read the exact assigned pair without
   const mocks = [
     mock.method(AcademicTerm, 'findOne', () => query(term)), mock.method(StudentSchedule, 'findOne', () => query(assignment)),
     mock.method(Lecture, 'findOne', () => query(lecture1)), mock.method(Tutorial, 'findOne', () => query(tutorial11)),
+    mock.method(ElectiveSchedule, 'findOne', () => query(null)), mock.method(ElectiveDeclaration, 'findOne', () => query(null)),
     mock.method(CourseOffering, 'find', () => query([offering])), mock.method(Room, 'find', () => query([room])), mock.method(Major, 'find', () => query([major])),
   ];
   try {
@@ -136,6 +139,7 @@ test('offering schedule returns every simultaneous option and live subgroup occu
   const mocks = [mock.method(CourseOffering, 'findById', () => query({ ...offering, term: term._id })),
     mock.method(CourseOffering, 'find', () => query([offering])), mock.method(AcademicTerm, 'findById', () => query(term)),
     mock.method(Lecture, 'find', () => query([lecture1])), mock.method(Tutorial, 'find', () => query([tutorial11, tutorial12])),
+    mock.method(ElectiveSchedule, 'find', () => query([])), mock.method(ElectiveDeclaration, 'find', () => query([])),
     mock.method(StudentSchedule, 'find', () => query([assignment])), mock.method(Room, 'find', () => query([room])), mock.method(Major, 'find', () => query([major]))];
   try {
     const res = response(); await getCourseOfferingSchedule({ params: { id: String(offering._id) } }, res, (error) => { throw error; });

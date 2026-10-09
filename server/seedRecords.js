@@ -8,7 +8,7 @@ import AcademicRecord from './models/academicRecordModel.js';
 import AcademicTerm from './models/termModel.js';
 import Course from './models/courseModel.js';
 import User from './models/userModel.js';
-import { GERMAN_GRADE_TENTHS } from './config/studentGpa.js';
+import { GERMAN_GRADE_TENTHS, academicStandingForGpa } from './config/studentGpa.js';
 import { lockStudentForAcademicRecords, recalculateLockedStudentGpa, withAcademicRecordTransaction } from './controllers/academicRecordWriteService.js';
 
 export const RECORD_TERM_NAMES = Object.freeze([
@@ -97,20 +97,22 @@ function recommendedSemester(course, majorId) {
   return matches[0].semester;
 }
 
-// Downgrade only D grades that would put a term above the 3.7 limit. D remains
-// available where other grades offset it. Every other allowed grade is <= 3.7.
+// Improve only the weakest grades needed to keep normal students below 3.7.
+// An all-D+ term is exactly 3.7, so it also needs at least one improvement.
 export function capTermGrades(rows) {
   const hours = rows.reduce((sum, row) => sum + row.hours, 0);
   if (!hours) throw new SeedError('A student term has no course hours.');
   let weightedTenths = rows.reduce((sum, row) => sum + GRADE_TENTHS[row.grade] * row.hours, 0);
-  const dRows = rows.filter((row) => row.grade === 'D')
-    .sort((a, b) => b.hours - a.hours || a.code.localeCompare(b.code));
-  for (const row of dRows) {
-    if (weightedTenths <= 37 * hours) break;
-    row.grade = 'D+';
-    weightedTenths -= 3 * row.hours;
+  for (const [from, to] of [['D', 'D+'], ['D+', 'C-']]) {
+    const candidates = rows.filter((row) => row.grade === from)
+      .sort((a, b) => b.hours - a.hours || a.code.localeCompare(b.code));
+    for (const row of candidates) {
+      if (weightedTenths < 37 * hours) break;
+      row.grade = to;
+      weightedTenths -= (GRADE_TENTHS[from] - GRADE_TENTHS[to]) * row.hours;
+    }
   }
-  if (weightedTenths > 37 * hours) throw new SeedError('Could not keep a student term GPA at or below 3.7.');
+  if (weightedTenths >= 37 * hours) throw new SeedError('Could not keep a student term GPA below 3.7.');
   return { hours, weightedTenths };
 }
 
@@ -122,7 +124,7 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
 
   const [existingTerms, students, courses] = await Promise.all([
     AcademicTerm.find({ name: { $in: RECORD_TERM_NAMES } }),
-    User.find({ role: 'normal_student' }).select('_id studentId major currentSemester role gpa').lean(),
+    User.find({ role: 'normal_student' }).select('_id studentId major currentSemester role gpa academicStanding').lean(),
     Course.find({ isArchived: false })
       .select('_id code courseType majors recommendedSemesters lectureHours tutorialHours labHours')
       .lean(),
@@ -195,7 +197,7 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
       totalWeightedTenths += totals.weightedTenths;
       planned.push(...rows);
     }
-    if (totalWeightedTenths > 37 * totalHours) throw new SeedError(`Normal student ${idOf(student)} exceeds the cumulative GPA limit.`);
+    if (totalWeightedTenths >= 37 * totalHours) throw new SeedError(`Normal student ${idOf(student)} reaches or exceeds the cumulative GPA limit.`);
     plannedGpas.set(idOf(student), totalWeightedTenths / (10 * totalHours));
   }
 
@@ -232,7 +234,8 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
     recordsCreated: newRecords.length,
     recordsExisting: existingRecords.length,
     recordsTotal: planned.length,
-    gpasUpdated: students.filter((student) => student.gpa !== plannedGpas.get(idOf(student))).length,
+    gpasUpdated: students.filter((student) => student.gpa !== plannedGpas.get(idOf(student))
+      || student.academicStanding !== academicStandingForGpa(plannedGpas.get(idOf(student)))).length,
     applied: apply,
   };
   log(`Database: ${mongoose.connection.db.databaseName}`);

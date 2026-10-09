@@ -5,6 +5,7 @@ import Major from '../models/majorModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import { getWorkflowState } from './userController.js';
 import { readAdvisingCourseEvidence } from './studentStandingService.js';
+import { ACADEMIC_STANDINGS, normalizeAcademicStanding } from '../config/studentGpa.js';
 
 const assignAdvisorSchema = Joi.object({
   advisorId: Joi.string().hex().length(24).required(),
@@ -43,6 +44,9 @@ const listQuerySchema = Joi.object({
   majorId: Joi.string().trim().allow('').hex().length(24)
     .messages({ 'string.hex': 'majorId must be a valid id', 'string.length': 'majorId must be a valid id' }),
   advisingReason: oneOf('advisingReason', [...ADVISING_REASONS, 'NO_CURRENT_REASON']),
+  academicStanding: Joi.string().trim().allow('').max(100)
+    .custom((value, helpers) => normalizeAcademicStanding(value) ?? helpers.error('any.invalid'))
+    .messages({ 'any.invalid': 'academicStanding must be Good Standing or Probation', 'string.base': 'academicStanding must be a single value' }),
   // The calculated workflow status (#6), as shown in the list: its label ("No Schedule Yet") or code (NO_SCHEDULE_YET)
   scheduleStatus: Joi.string().trim().allow('').max(100).pattern(/^[A-Za-z_ ]+$/)
     .messages({ 'string.pattern.base': 'scheduleStatus must be a workflow status, e.g. "No Schedule Yet"', 'string.base': 'scheduleStatus must be a single value' }),
@@ -190,7 +194,7 @@ export async function unassignAdvisor(req, res, next) {
 
 // #50 - View a list of all advising students, including students assigned to other advisors
 // #51 - ?search= matches part of the student ID, full name or GUC email, ignoring case
-// #52 - ?advisorId= (id, "me" or "none"), majorId, advisingReason, scheduleStatus and pendingRequestType.
+// #52 - ?advisorId= (id, "me" or "none"), majorId, advisingReason, academicStanding, scheduleStatus and pendingRequestType.
 // All given filters and the search must match. scheduleStatus matches the calculated status shown in the
 // list (#6's getWorkflowState), so the filter and the status column always agree.
 export async function listAdvisingStudents(req, res, next) {
@@ -206,6 +210,7 @@ export async function listAdvisingStudents(req, res, next) {
   else if (value.advisorId === 'none') conditions.push({ assignedAdvisor: null });
   else if (value.advisorId) conditions.push({ assignedAdvisor: value.advisorId });
   if (value.majorId) conditions.push({ major: value.majorId });
+  if (value.academicStanding) conditions.push({ academicStanding: value.academicStanding });
   // Array fields match when they contain the value
   if (value.advisingReason === 'NO_CURRENT_REASON') conditions.push({ $or: [{ advisingReasons: { $size: 0 } }, { advisingReasons: { $exists: false } }] });
   else if (value.advisingReason) conditions.push({ advisingReasons: value.advisingReason });
@@ -301,6 +306,7 @@ export async function getFilterOptions(req, res, next) {
       advisors: advisors.map(serializePerson),
       majors: majors.map((major) => ({ id: major._id, name: major.name })),
       advisingReasons: ADVISING_REASONS.map((value) => ({ value, label: ADVISING_REASON_LABELS[value] })),
+      academicStandings: Object.entries(ACADEMIC_STANDINGS).map(([value, label]) => ({ value, label })),
       // The calculated statuses advising students currently have, as shown in the list
       scheduleStatuses: [...new Set(students.map((student) => student.workflowStatusLabel).filter(Boolean))].sort(),
       pendingRequestTypes: PENDING_REQUEST_TYPES.map((value) => ({ value, label: PENDING_REQUEST_TYPE_LABELS[value] })),

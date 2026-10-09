@@ -19,6 +19,7 @@ const offeringSchema = new mongoose.Schema({
     required: true,
     validate: { validator: (entries) => entries.length > 0, message: 'At least one instructor is required' },
   },
+  electiveBlock: { type: Number, min: 1, validate: Number.isInteger },
   publicationStatus: { type: String, enum: ['draft', 'published'], default: 'draft', required: true },
 }, { strict: 'throw', timestamps: false, versionKey: false });
 

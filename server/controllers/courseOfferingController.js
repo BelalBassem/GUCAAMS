@@ -19,12 +19,14 @@ const instructors = Joi.array().items(Joi.object({
   email: Joi.string().trim().lowercase().email(),
   instructorType: Joi.string().valid(...INSTRUCTOR_TYPES).required(),
 }).or('userId', 'email', 'name').unknown(false)).min(1);
+const electiveBlock = Joi.number().integer().min(1);
 const createSchema = Joi.object({
   courseId: objectId.required(),
   termId: objectId.required(),
   instructors: instructors.required(),
+  electiveBlock,
 }).unknown(false).required();
-const updateSchema = Joi.object({ instructors: instructors.required() }).unknown(false).required();
+const updateSchema = Joi.object({ instructors, electiveBlock }).min(1).unknown(false).required();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
 export function handleOfferingError(error, res, next) {
@@ -43,13 +45,14 @@ export function serializeOffering(offering, course, term) {
     _id: document._id,
     course: course ? {
       _id: course._id, code: course.code, name: course.name,
-      lectureHours: course.lectureHours, tutorialHours: course.tutorialHours, labHours: course.labHours,
+      courseType: course.courseType, majors: (course.majors ?? []).map(String), lectureHours: course.lectureHours, tutorialHours: course.tutorialHours, labHours: course.labHours,
     } : null,
     term: term ? { _id: term._id, name: term.name } : null,
     instructors: (document.instructors ?? []).map(({ userId, name, email, instructorType }) => ({
       ...(userId ? { userId: String(userId) } : {}), name, ...(email ? { email } : {}), instructorType,
     })),
     publicationStatus: document.publicationStatus,
+    electiveBlock: document.electiveBlock ?? null,
     ...(deriveTermDetails(term?.name) ?? { season: null, academicYear: null }),
     timezone: 'Africa/Cairo',
   };
@@ -132,9 +135,13 @@ export async function createCourseOffering(req, res, next) {
   try {
     await CourseOffering.init();
     const result = await withOfferingTermTransaction(value.termId, async (session) => {
-      const offering = new CourseOffering({ course: value.courseId, term: value.termId });
+      const offering = new CourseOffering({ course: value.courseId, term: value.termId, electiveBlock: value.electiveBlock });
       const info = await offeringMetadata(offering, session, { requireAvailable: true });
-      offering.instructors = await resolveInstructors(value.instructors, info.course, session);
+      if (value.instructors) offering.instructors = await resolveInstructors(value.instructors, info.course, session);
+      if (value.electiveBlock !== undefined) {
+        if (String(info.course.courseType).trim().toUpperCase() !== 'ELECTIVE') fail(400, 'Only elective offerings have a choice block');
+        offering.electiveBlock = value.electiveBlock;
+      }
       await offering.save({ session });
       return offeringDetails(offering, info);
     });
@@ -156,7 +163,11 @@ export async function updateCourseOffering(req, res, next) {
       const blocker = await generatedOfferingReferenceBlocker(offering, session);
       if (blocker) fail(409, blocker);
       const info = await offeringMetadata(offering, session, { requireAvailable: true });
-      offering.instructors = await resolveInstructors(value.instructors, info.course, session);
+      if (value.instructors) offering.instructors = await resolveInstructors(value.instructors, info.course, session);
+      if (value.electiveBlock !== undefined) {
+        if (String(info.course.courseType).trim().toUpperCase() !== 'ELECTIVE') fail(400, 'Only elective offerings have a choice block');
+        offering.electiveBlock = value.electiveBlock;
+      }
       await offering.save({ session });
       return offeringDetails(offering, info);
     });

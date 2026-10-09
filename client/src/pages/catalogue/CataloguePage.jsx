@@ -1,3 +1,4 @@
+import ElectiveRequirementsEditor from './ElectiveRequirementsEditor.jsx'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -243,6 +244,8 @@ export default function CataloguePage() {
           </>
         }
       />
+
+      <ElectiveRequirementsEditor />
 
       <FilterBar
         search={{ value: search, onChange: (text) => setParam('q', text), placeholder: 'Search by code or name' }}

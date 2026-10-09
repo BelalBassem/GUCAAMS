@@ -6,7 +6,7 @@ import apiClient, { ApiError } from './apiClient.js'
 // The import contract is from Belal's handoff of 6 Oct 2026.
 // Every endpoint is for administrators only.
 
-const toMajor = (major) => ({ id: major._id, name: major.name, code: majorCode(major.name), faculty: major.faculty?.name ?? '' })
+const toMajor = (major) => ({ id: major._id, name: major.name, code: majorCode(major.name), faculty: major.faculty?.name ?? '', requiredElectivesBySemester: major.requiredElectivesBySemester ?? null })
 
 // The course as the pages use it. A deleted (archived) course is left out of
 // the prerequisites: it is no longer in the catalogue.
@@ -135,4 +135,9 @@ export async function importCourses(file) {
 export async function getMajors() {
   const { data } = await apiClient.get('/majors')
   return { majors: data.majors.map(toMajor) }
+}
+
+export async function updateElectiveRequirements(id, requiredElectivesBySemester) {
+  const { data } = await apiClient.patch(`/majors/${id}/elective-requirements`, { requiredElectivesBySemester })
+  return toMajor(data.major)
 }

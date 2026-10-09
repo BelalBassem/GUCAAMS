@@ -51,12 +51,15 @@ function toOffering({ warnings = [], ...offering }) {
     termName: offering.term?.name ?? '',
     course: {
       id: offering.course?._id ?? null,
+      type: offering.course?.courseType?.trim().toUpperCase() ?? '',
+      majorIds: offering.course?.majors ?? [],
       code: offering.course?.code ?? 'Unknown course',
       name: offering.course?.name ?? '',
       lectureHours: offering.course?.lectureHours ?? 0,
       tutorialHours: offering.course?.tutorialHours ?? 0,
       labHours: offering.course?.labHours ?? 0,
     },
+    electiveBlock: offering.electiveBlock ?? null,
     instructors: offering.instructors.map((instructor) => ({
       userId: instructor.userId ?? null,
       name: instructor.name,
@@ -175,8 +178,8 @@ export async function getOfferingSchedule(id) {
 //           400 an instructor is not an active staff, advisor or coordinator
 //           account, has no teaching major among the course's majors, or is
 //           listed twice in one category (fieldErrors.instructors)
-export async function createOffering({ termId, courseId, instructors }) {
-  const { data } = await send(() => apiClient.post('/offerings', { termId, courseId, instructors: toServerInstructors(instructors) }))
+export async function createOffering({ termId, courseId, instructors, electiveBlock }) {
+  const { data } = await send(() => apiClient.post('/offerings', { termId, courseId, instructors: toServerInstructors(instructors), ...(electiveBlock ? { electiveBlock: Number(electiveBlock) } : {}) }))
   return fromResponse(data)
 }
 
@@ -187,8 +190,8 @@ export async function createOffering({ termId, courseId, instructors }) {
 // Returns:  the offering
 // Errors:   409 the offering is published, or a generated schedule uses it;
 //           400 as createOffering (fieldErrors.instructors)
-export async function updateOffering(id, { instructors }) {
-  const { data } = await send(() => apiClient.patch(`/offerings/${id}`, { instructors: toServerInstructors(instructors) }))
+export async function updateOffering(id, { instructors, electiveBlock }) {
+  const { data } = await send(() => apiClient.patch(`/offerings/${id}`, { instructors: toServerInstructors(instructors), ...(electiveBlock ? { electiveBlock: Number(electiveBlock) } : {}) }))
   return fromResponse(data)
 }
 

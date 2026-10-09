@@ -73,7 +73,7 @@ export default function StudentsPage() {
     { key: 'workflowStatus', label: 'Workflow status', options: WORKFLOW_STATUS_OPTIONS },
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned (advising students)' }, ...advisors] },
     { key: 'currentSemester', label: 'Semester', options: semesters.map((value) => ({ value, label: `Semester ${value}` })) },
-    { key: 'academicStanding', label: 'Standing', options: statusOptions(ACADEMIC_STANDING) },
+    { key: 'academicStanding', label: 'Academic standing', options: statusOptions(ACADEMIC_STANDING) },
     { key: 'blockingStep', label: 'Blocking step', options: [{ value: NONE, label: 'None' }, ...blockingSteps] },
     { key: 'accountStatus', label: 'Account status', options: statusOptions(ACCOUNT_STATUS) },
   ].map((filter) => {
@@ -113,9 +113,10 @@ export default function StudentsPage() {
       const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(text) ? `'${text}` : text
       return `"${safe.replaceAll('"', '""')}"`
     }
-    const header = ['Full name', 'GUC email', 'Student ID', 'Student type', 'Major', 'Current semester', 'Advisor', 'Workflow status', 'Blocking step', 'Last update']
+    const header = ['Full name', 'GUC email', 'Student ID', 'Student type', 'Major', 'Current semester', 'Academic standing', 'Advisor', 'Workflow status', 'Blocking step', 'Last update']
     const content = [header, ...matching.map((row) => [
       row.fullName, row.email, row.studentId, STUDENT_TYPE_LABELS[row.studentType], row.major, row.currentSemester,
+      row.academicStanding ? statusLabel(row.academicStanding) : 'Not available',
       row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned',
       row.workflowStatus ? statusLabel(row.workflowStatus) : 'No schedule yet',
       row.blockingStep || 'None', row.updatedAt ? formatDateTime(row.updatedAt) : '',
@@ -143,6 +144,7 @@ export default function StudentsPage() {
     { key: 'studentType', header: 'Type', render: (row) => <Badge dot={false} tone={row.studentType === STUDENT_TYPES.ADVISING ? 'review' : 'outline'}>{STUDENT_TYPE_LABELS[row.studentType] ?? 'Not set'}</Badge> },
     { key: 'major', header: 'Major' },
     { key: 'currentSemester', header: 'Sem', mono: true, sortable: true },
+    { key: 'academicStanding', header: 'Academic standing', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
     { key: 'advisor', header: 'Advisor', render: (row) => row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned' },
     { key: 'workflowStatus', header: 'Workflow status', render: (row) => row.workflowStatus ? <StatusBadge status={row.workflowStatus} /> : <span className="text-ink-muted">No schedule yet</span> },
     { key: 'blockingStep', header: 'Blocking step', render: (row) => row.blockingStep || 'None' },

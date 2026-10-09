@@ -14,6 +14,7 @@ const id = () => new mongoose.Types.ObjectId();
 const asOf = new Date('2026-10-09Z');
 function fixture() {
   const majors = [{ _id: id(), name: 'Computer Science and Engineering' }, { _id: id(), name: 'Digital Media Engineering and Technology' }];
+  for (const major of majors) major.requiredElectivesBySemester = [{ semester: 9, count: 2 }, { semester: 10, count: 2 }];
   const winter = { _id: id(), name: 'Winter 2026', isActive: true, isArchived: false,
     termStart: new Date('2026-09-05Z'), termEnd: new Date('2027-01-15Z'), teachingStart: new Date('2026-09-12Z'), teachingEnd: new Date('2026-12-11Z'),
     advisingStart: new Date('2026-09-06Z'), advisingEnd: new Date('2026-09-15Z'), scheduleSwapStart: new Date('2026-09-08Z'), scheduleSwapEnd: new Date('2026-09-11Z') };

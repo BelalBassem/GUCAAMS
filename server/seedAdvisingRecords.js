@@ -232,7 +232,7 @@ export function buildAdvisingSeedPlan(source, { asOf = new Date() } = {}) {
       if (!expected || !matchingRecord(record, expected)) fail(`Existing academic history conflicts: ${student.email}/${keyOf(record)}`);
     }
     const approvals = [...existingApprovals.filter((row) => idOf(row.student) === idOf(student)), ...(seededApproval ? [seededApproval] : [])];
-    const standing = calculateStudentStanding({ student: { ...student, advisingReasons: [] }, courses, terms, records: rows, approvals, asOf });
+    const standing = calculateStudentStanding({ student: { ...student, advisingReasons: [] }, majors, courses, terms, records: rows, approvals, asOf });
     if (standing.standingConfigurationIssues.length || !standing.advisingReasons.length) fail(`Cannot support advising classification for ${student.email}: ${standing.standingConfigurationIssues.join('; ')}`);
     // Check dependency consistency of every planned registration/result.
     for (const row of rows) {

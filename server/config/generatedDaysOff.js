@@ -5,6 +5,23 @@ export const daysOff = (templates) => DAY_FIELDS.filter((day) => !usedDays(templ
 const combinations = (days, count) => count === 0 ? [[]] : days.flatMap((day, index) =>
   combinations(days.slice(index + 1), count - 1).map((rest) => [day, ...rest]));
 
+// Older tutorial templates saved every unused core day in offDays. Only the
+// requested target is reserved; other unused days remain available for electives.
+export function reservedCoreDaysOff(tutorial, core) {
+  const parent = core.find((row) => row.tutorialNumber == null && sameCohort(row, tutorial)
+    && row.groupNumber === tutorial.groupNumber);
+  const policy = tutorial.generationPolicy ?? parent?.generationPolicy;
+  if (!policy) return [];
+  const target = Number.isInteger(policy.targetDaysOff) ? policy.targetDaysOff : policy.offDays.length;
+  const siblings = core.filter((row) => row.tutorialNumber != null && sameCohort(row, tutorial)
+    && row.groupNumber === tutorial.groupNumber);
+  const available = daysOff([...(parent ? [parent] : []), ...siblings]);
+  const preferred = [...new Set([...(parent?.generationPolicy?.offDays ?? []), ...(policy.offDays ?? []), ...available])]
+    .filter((day) => available.includes(day));
+  if (preferred.length < target) throw scheduleError('Core meetings leave too few days for the reserved days-off target', 'DAYS_OFF_CONFLICT');
+  return preferred.slice(0, target);
+}
+
 function maskChoices(groupNumbers, options, limit = 24) {
   const choices = []; const seen = new Set();
   const total = groupNumbers.reduce((count, group) => count * options.get(group).length, 1);
@@ -58,11 +75,11 @@ export function validateSharedDaysOff(lectures, tutorials) {
 
 // Each invocation places only the supplied component templates. Lecture planning
 // uses component totals for space checks; it never creates tutorial/lab meetings.
-export function placeWithDaysOff(kind, documents, offerings, rooms, existing, { maxMilliseconds = 5000, maxNodes = 40000, random = Math.random } = {}) {
+export function placeWithDaysOff(kind, documents, offerings, rooms, existing, { maxMilliseconds = 5000, maxNodes = 40000, random = Math.random, reserveSlots = 0, existingMeetings = [] } = {}) {
   const cohort = documents[0];
   const parents = kind === 'LECTURE' ? documents : existing.filter((row) => row.tutorialNumber == null && sameCohort(row, cohort));
   const groupNumbers = [...new Set(documents.map((row) => row.groupNumber))];
-  const totalUnits = offerings.reduce((sum, offering) => sum + Object.values(HOUR_FIELDS).reduce((hours, field) => hours + offering.course[field], 0), 0);
+  const totalUnits = reserveSlots * 2 + offerings.reduce((sum, offering) => sum + Object.values(HOUR_FIELDS).reduce((hours, field) => hours + offering.course[field], 0), 0);
   let hitSearchLimit = false;
   for (const target of [2, 1, 0]) {
     // Two weekly slot units per cell, including alternating sessions.
@@ -85,16 +102,24 @@ export function placeWithDaysOff(kind, documents, offerings, rooms, existing, { 
       const allowed = new Map([...masks].map(([group, mask]) => [group, DAY_FIELDS.filter((day) => !mask.includes(day))]));
       try {
         placeMeetings(documents, offerings, rooms, existing, { random, maxNodes, maxMilliseconds: Math.max(1, deadline - Date.now()),
-          allowedDays: allowed, compact: true, completed: () => {
+          allowedDays: allowed, existingMeetings, compact: true, completed: () => {
             if (kind === 'LECTURE') return true;
-            try { validateSharedDaysOff(parents, documents); return true; } catch { return false; }
+            try {
+              validateSharedDaysOff(parents, documents);
+              return documents.every((row) => {
+                const parent = parents.find((entry) => entry.groupNumber === row.groupNumber);
+                const occupied = new Set([parent, row].flatMap(flattenTemplate).map((entry) => `${entry.day}:${entry.slot}`));
+                const free = allowed.get(row.groupNumber).reduce((sum, day) => sum + Array.from({ length: 5 }, (_, slot) => !occupied.has(`${day}:${slot + 1}`)).filter(Boolean).length, 0);
+                return free >= reserveSlots;
+              });
+            } catch { return false; }
           } });
         if (kind !== 'LECTURE') {
           const actual = dayOffSummary(parents, documents).achievedDaysOff;
           if (actual < target) continue;
         }
         for (const row of documents) row.generationPolicy = { version: 1, targetDaysOff: target,
-          offDays: kind === 'LECTURE' ? masks.get(row.groupNumber) : daysOff([parents.find((parent) => parent.groupNumber === row.groupNumber), row]),
+          offDays: masks.get(row.groupNumber),
           searchLimited: hitSearchLimit };
         return { targetDaysOff: target, searchLimited: hitSearchLimit };
       } catch (error) {

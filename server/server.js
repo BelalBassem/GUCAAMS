@@ -1,3 +1,5 @@
+import electiveScheduleRoutes from './routes/electiveScheduleRoutes.js';
+import electiveDeclarationRoutes from './routes/electiveDeclarationRoutes.js';
 import dotenv from 'dotenv';
 dotenv.config();
 import express from 'express';
@@ -49,6 +51,8 @@ app.use('/api/terms', authenticate, termRoutes);
 app.use('/api/courses', authenticate, requireAdmin, courseRoutes);
 app.use('/api/faculties', authenticate, requireAdmin, facultyRoutes);
 app.use('/api/majors', majorRoutes);
+app.use('/api/elective-schedules', electiveScheduleRoutes);
+app.use('/api/elective-declarations', electiveDeclarationRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/academic-history', academicRecordRoutes);
 app.use('/api/academic-records', academicRecordGradeRoutes);

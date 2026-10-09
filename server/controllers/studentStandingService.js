@@ -22,11 +22,13 @@ export async function readAdvisingCourseEvidence(student) {
 }
 
 export async function readStandingContext(studentId, session = null) {
+  const studentFilter = Array.isArray(studentId) ? { $in: studentId } : studentId;
   const queries = {
+    majors: () => Major.find({}).session(session).lean(),
     courses: () => Course.find({}).session(session).lean(),
     terms: () => AcademicTerm.find({}).session(session).lean(),
-    records: () => AcademicRecord.find({ student: studentId }).session(session).lean(),
-    approvals: () => PrerequisiteApproval.find({ student: studentId, revokedAt: { $exists: false } }).session(session).lean(),
+    records: () => AcademicRecord.find({ student: studentFilter }).session(session).lean(),
+    approvals: () => PrerequisiteApproval.find({ student: studentFilter, revokedAt: { $exists: false } }).session(session).lean(),
   };
   const context = {};
   if (session) for (const [key, read] of Object.entries(queries)) context[key] = await read();
@@ -34,10 +36,12 @@ export async function readStandingContext(studentId, session = null) {
   return context;
 }
 export async function readStudentStanding(student, session = null, options = {}) {
+  const { context, knownMajorIds, ...calculationOptions } = options;
   const plain = student.toObject ? student.toObject() : student;
-  const input = options.resetManualReasons ? { ...plain, advisingReasons: [] } : plain;
-  const standing = calculateStudentStanding({ student: input, ...await readStandingContext(student._id, session), ...options });
-  if (!student.major || !await Major.exists({ _id: student.major }).session(session)) {
+  const input = calculationOptions.resetManualReasons ? { ...plain, advisingReasons: [] } : plain;
+  const standing = calculateStudentStanding({ student: input, ...(context ?? await readStandingContext(student._id, session)), ...calculationOptions });
+  const majorExists = student.major && (knownMajorIds ? knownMajorIds.has(idOf(student.major)) : await Major.exists({ _id: student.major }).session(session));
+  if (!majorExists) {
     standing.standingConfigurationIssues.push('Student major does not exist');
     standing.standingConfigurationIssues.sort();
   }

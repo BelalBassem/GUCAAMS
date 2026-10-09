@@ -1,31 +1,10 @@
-import { calculateStudentGpa, PASSING_GRADES, normalizeGermanGrade } from './studentGpa.js';
-import { deriveTermDetails } from './termDetails.js';
+import { calculateStudentGpa, academicStandingForGpa, PASSING_GRADES, normalizeGermanGrade } from './studentGpa.js';
 
 export const idOf = (value) => String(value?._id ?? value);
 const passes = (row) => row.status === 'completed' && PASSING_GRADES.includes(normalizeGermanGrade(row.grade));
-const regularOrdinal = (name) => {
-  const details = deriveTermDetails(name);
-  if (!details || !['Winter', 'Spring'].includes(details.season)) return null;
-  const year = Number(name.split(' ').at(-1));
-  return 2 * year - (details.season === 'Spring' ? 1 : 0);
-};
-export function intakeFromStudentId(studentId) {
-  const match = /^(\d+)-\d{4,5}$/.exec(studentId ?? '');
-  if (!match || Number(match[1]) < 1) return null;
-  const prefix = Number(match[1]);
-  const remainder = (prefix - 1) % 3;
-  const winterYear = 2026 + (prefix - remainder - 70) / 3;
-  return { prefix, season: ['Winter', 'Spring', 'Summer'][remainder],
-    year: winterYear + (remainder ? 1 : 0) };
-}
-export function expectedTermName(student, semester) {
-  const intake = intakeFromStudentId(student.studentId);
-  if (!intake) return null;
-  // A Summer intake starts its regular curriculum sequence in the following Winter.
-  const first = 2 * intake.year - (intake.season === 'Spring' ? 1 : 0);
-  const ordinal = first + semester - 1;
-  return ordinal % 2 ? `Spring ${(ordinal + 1) / 2}` : `Winter ${ordinal / 2}`;
-}
+import { regularOrdinal, intakeFromStudentId, expectedTermName } from './studentCurriculum.js';
+import { calculateElectiveProgress, isElective } from './electiveProgress.js';
+export { intakeFromStudentId, expectedTermName };
 export function recommendedSemester(course, major) {
   if (!(course.majors ?? []).some((value) => idOf(value) === idOf(major))) return null;
   return course.recommendedSemesters?.find((entry) => idOf(entry.major) === idOf(major))?.semester ?? null;
@@ -57,7 +36,7 @@ export function dependencyBlocks(course, term, records, approvals, termById) {
   });
 }
 
-export function calculateStudentStanding({ student, courses, terms, records, approvals = [], asOf = new Date() }) {
+export function calculateStudentStanding({ student, courses, terms, records, approvals = [], majors = [], asOf = new Date() }) {
   const courseById = new Map(courses.map((row) => [idOf(row), row]));
   const termById = new Map(terms.map((row) => [idOf(row), row]));
   const termByName = new Map(terms.map((row) => [row.name, row]));
@@ -77,7 +56,7 @@ export function calculateStudentStanding({ student, courses, terms, records, app
   const active = terms.filter((term) => term.isActive && !term.isArchived && regularOrdinal(term.name) !== null);
   if (active.length > 1) configurationIssues.add('More than one active regular term');
   const current = active[0];
-  const dueCourses = courses.filter((course) => !course.isArchived
+  const dueCourses = courses.filter((course) => !course.isArchived && !isElective(course)
     && recommendedSemester(course, student.major) > 0
     && ((['CORE', 'HUMA'].includes(String(course.courseType).toUpperCase())
       && recommendedSemester(course, student.major) <= student.currentSemester)
@@ -107,7 +86,10 @@ export function calculateStudentStanding({ student, courses, terms, records, app
     unresolved.push(item);
     evidence.push(item);
   }
-  if (unresolved.filter((row) => row.overdue).length >= 3) reasons.add('FAILED_COURSES');
+  const electiveProgress = calculateElectiveProgress({ student, major: majors.find((row) => idOf(row) === idOf(student.major)), courses, records, terms, asOf });
+  for (const issue of electiveProgress.configurationIssues) configurationIssues.add(issue);
+  evidence.push(...electiveProgress.unfilledSlots);
+  if (unresolved.filter((row) => row.overdue).length + electiveProgress.overdueCount >= 3) reasons.add('FAILED_COURSES');
   if (current) {
     for (const course of dueCourses.filter((row) => recommendedSemester(row, student.major) === student.currentSemester)) {
       if (passed.has(idOf(course))) continue;
@@ -127,25 +109,25 @@ export function calculateStudentStanding({ student, courses, terms, records, app
     if (!term) { configurationIssues.add(`Missing record term ${idOf(row.term)}`); continue; }
     const first = intake ? regularOrdinal(expectedTermName(student, 1)) : null;
     const ordinal = regularOrdinal(term.name);
-    if (course && first !== null && ordinal !== null && recommendedSemester(course, student.major) > ordinal - first + 1) {
+    if (course && !isElective(course) && first !== null && ordinal !== null && recommendedSemester(course, student.major) > ordinal - first + 1) {
       reasons.add('ADVANCED_COURSES');
       evidence.push({ source: 'ADVANCED_COURSES', courseId: idOf(course), termId: idOf(term) });
     }
   }
-  return { gpa: totals.gpa, role: reasons.size ? 'advising_student' : student.role,
+  return { gpa: totals.gpa, academicStanding: academicStandingForGpa(totals.gpa), role: reasons.size ? 'advising_student' : student.role,
     advisingReasons: [...reasons].sort(), advisingEvidence: evidence.map((item) => ({ ...item,
       courseCode: courseById.get(item.courseId)?.code,
       courseName: courseById.get(item.courseId)?.name,
       ...(item.termId ? { termName: termById.get(item.termId)?.name } : {}),
       ...(item.prerequisites ? { prerequisiteCodes: item.prerequisites.map((id) => courseById.get(id)?.code).filter(Boolean) } : {}),
     })),
-    standingConfigurationIssues: [...configurationIssues].sort() };
+    electiveProgress, standingConfigurationIssues: [...configurationIssues].sort() };
 }
 
 export function standingChanges(student, standing, { trigger = 'RECALCULATION', asOf = new Date() } = {}) {
   const changes = {};
-  for (const field of ['gpa', 'role', 'advisingReasons', 'advisingEvidence', 'standingConfigurationIssues']) {
-    const previous = field === 'gpa' ? student.gpa : student[field] ?? (field === 'role' ? student.role : []);
+  for (const field of ['gpa', 'academicStanding', 'role', 'advisingReasons', 'advisingEvidence', 'standingConfigurationIssues']) {
+    const previous = ['gpa', 'academicStanding', 'role'].includes(field) ? student[field] : student[field] ?? [];
     if (JSON.stringify(previous) !== JSON.stringify(standing[field])) changes[field] = standing[field];
   }
   if (changes.role || changes.advisingReasons) {

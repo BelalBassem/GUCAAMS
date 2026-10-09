@@ -1,3 +1,6 @@
+import ElectiveSchedule from '../models/electiveScheduleModel.js';
+import { validateElectiveSchedules, flattenElectiveSchedule } from '../config/electiveTimetable.js';
+import { electiveTermCount } from '../config/electiveProgress.js';
 import Lecture from '../models/lectureScheduleTemplateModel.js';
 import Tutorial from '../models/tutorialScheduleTemplateModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
@@ -12,7 +15,7 @@ import {
   DAY_FIELDS, CAPACITIES, NORMAL_CAPACITIES, HOUR_FIELDS, balancedSizes, emptyDays, eligibleOffering,
   validateTimetables, combineDays, idOf, sameCohort, scheduleError,
 } from '../config/generatedTimetable.js';
-import { placeWithDaysOff, dayOffSummary, validateSharedDaysOff, daysOff } from '../config/generatedDaysOff.js';
+import { placeWithDaysOff, dayOffSummary, validateSharedDaysOff, daysOff, reservedCoreDaysOff } from '../config/generatedDaysOff.js';
 
 const plain = (document) => document.toObject ? document.toObject() : document;
 export const termState = async (termId, session) => ({
@@ -20,10 +23,12 @@ export const termState = async (termId, session) => ({
   tutorials: (await Tutorial.find({ academicTerm: termId }).session(session)).map(plain),
   offerings: (await CourseOffering.find({ term: termId }).populate('course').session(session)).map(plain),
   rooms: (await Room.find({}).session(session)).map(plain),
+  electives: (await ElectiveSchedule.find({ academicTerm: termId }).session(session)).map(plain),
+  majors: (await Major.find({}).session(session)).map(plain),
 });
 
 async function assertCohortEditable(cohort, state, session) {
-  if ([...state.lectures, ...state.tutorials].some((entry) => sameCohort(entry, cohort) && entry.publicationStatus === 'published')
+  if ([...state.lectures, ...state.tutorials, ...state.electives].some((entry) => sameCohort(entry, cohort) && entry.publicationStatus === 'published')
       || await StudentSchedule.exists({ academicTerm: cohort.academicTerm, major: cohort.major,
         semesterNumber: cohort.semesterNumber }).session(session)) {
     throw scheduleError('Published cohort schedules cannot be changed; unassign all students and delete the cohort to start over', 'SCHEDULE_PUBLISHED');
@@ -31,6 +36,7 @@ async function assertCohortEditable(cohort, state, session) {
 }
 
 async function availableCohort(cohort, session) {
+  if (cohort.semesterNumber === 8) throw scheduleError('Semester 8 is reserved for the bachelor project', 'BACHELOR_SEMESTER', 400);
   const term = await AcademicTerm.findById(cohort.academicTerm).session(session);
   if (!term) throw scheduleError('Academic term not found', 'NOT_FOUND', 404);
   if (term.isArchived) throw scheduleError('A non-archived academic term is required');
@@ -54,7 +60,7 @@ export async function generateTemplates(kind, cohort) {
     if (current.length) throw scheduleError('Templates already exist for this cohort; edit them instead of generating again', 'TEMPLATES_EXIST');
     await assertCohortEditable(cohort, state, session);
     const offerings = state.offerings.filter((offering) => eligibleOffering(offering, cohort));
-    if (!offerings.length) throw scheduleError('No published offerings match this major and semester');
+    if (!offerings.length && cohort.semesterNumber < 9) throw scheduleError('No published offerings match this major and semester');
     const documents = [];
     let studentCount;
     let groupCount;
@@ -70,7 +76,7 @@ export async function generateTemplates(kind, cohort) {
       const parents = state.lectures.filter((template) => sameCohort(template, cohort)).sort((a, b) => a.groupNumber - b.groupNumber);
       if (!parents.length) throw scheduleError('Generate lecture templates for this cohort first', 'LECTURES_REQUIRED');
       const components = ['TUTORIAL', 'LAB'].filter((component) => offerings.some((offering) => offering.course[HOUR_FIELDS[component]] > 0));
-      if (!components.length) throw scheduleError('Eligible courses have no tutorial or lab sessions');
+      if (!components.length && cohort.semesterNumber < 9) throw scheduleError('Eligible courses have no tutorial or lab sessions');
       studentCount = parents.reduce((sum, template) => sum + template.plannedStudentCount, 0);
       groupCount = parents.length;
       for (const parent of parents) {
@@ -83,8 +89,11 @@ export async function generateTemplates(kind, cohort) {
       }
     }
     const existing = [...state.lectures, ...state.tutorials];
-    const generation = placeWithDaysOff(kind, documents, offerings, state.rooms, existing);
+    const reserveSlots = electiveTermCount(state.majors.find((row) => idOf(row) === idOf(cohort.major)), cohort.semesterNumber) * 2;
+    const generation = offerings.length ? placeWithDaysOff(kind, documents, offerings, state.rooms, existing, { reserveSlots,
+      existingMeetings: state.electives.flatMap((row) => flattenElectiveSchedule(row, state.offerings)) }) : { targetDaysOff: 0 };
     validateTimetables([...existing, ...documents], state.offerings, state.rooms);
+    validateElectiveSchedules(state.electives, [...existing, ...documents], state.offerings, state.rooms, state.majors);
     const models = documents.map((document) => new Model({ ...document, offeringIds: offerings.map((offering) => offering._id) }));
     for (const document of models) await document.validate();
     // All scheduling/validation precedes writes, and the term lock prevents races.
@@ -112,6 +121,7 @@ export async function editTemplate(kind, id, changes) {
     await document.validate();
     const templates = [...state.lectures, ...state.tutorials].filter((template) => idOf(template) !== idOf(document));
     validateTimetables([...templates, plain(document)], state.offerings, state.rooms);
+    validateElectiveSchedules(state.electives, [...templates, plain(document)], state.offerings, state.rooms, state.majors);
     const cohortLectures = [...templates, plain(document)].filter((row) => row.tutorialNumber == null && sameCohort(row, document));
     const cohortTutorials = [...templates, plain(document)].filter((row) => row.tutorialNumber != null && sameCohort(row, document));
     if (cohortLectures.some((row) => row.generationPolicy) || cohortTutorials.some((row) => row.generationPolicy)) {
@@ -121,8 +131,8 @@ export async function editTemplate(kind, id, changes) {
         if (free.length < document.generationPolicy.targetDaysOff) throw scheduleError('Lecture meetings leave too few days off for the final schedule target', 'DAYS_OFF_CONFLICT');
         if (document.generationPolicy.offDays.some((day) => !free.includes(day))) document.generationPolicy.offDays = free.slice(0, document.generationPolicy.targetDaysOff);
       }
-      if (kind !== 'LECTURE' && document.generationPolicy) document.generationPolicy.offDays = daysOff([
-        cohortLectures.find((row) => row.groupNumber === document.groupNumber), plain(document),
+      if (kind !== 'LECTURE' && document.generationPolicy) document.generationPolicy.offDays = reservedCoreDaysOff(plain(document), [
+        ...cohortLectures, ...cohortTutorials,
       ]);
     }
     await document.save({ session });
@@ -162,9 +172,10 @@ export async function deleteCohortTemplates(cohort) {
     if (await StudentSchedule.exists(cohort).session(session)) {
       throw scheduleError('Student schedules reference this cohort; its templates cannot be deleted', 'STUDENT_SCHEDULE_REFERENCED');
     }
+    const electives = await ElectiveSchedule.deleteMany(cohort, { session });
     const tutorials = await Tutorial.deleteMany(cohort, { session });
     const lectures = await Lecture.deleteMany(cohort, { session });
-    return { deletedLectureTemplates: lectures.deletedCount, deletedTutorialTemplates: tutorials.deletedCount };
+    return { deletedLectureTemplates: lectures.deletedCount, deletedTutorialTemplates: tutorials.deletedCount, deletedElectiveSchedules: electives.deletedCount };
   }, { lockCurriculum: true });
 }
 
