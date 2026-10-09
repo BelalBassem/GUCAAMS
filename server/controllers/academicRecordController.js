@@ -357,6 +357,40 @@ export async function getTranscript(req, res) {
   }
 }
 
+// Transcript table columns; together they span the page between its 50pt margins.
+const TRANSCRIPT_COLUMNS = [
+  { x: 50, width: 90 }, // course code
+  { x: 145, width: 280 }, // course name
+  { x: 430, width: 60, align: 'right' }, // credit hours
+  { x: 495, width: 67, align: 'right' }, // grade
+];
+const TRANSCRIPT_HEADINGS = ['Course Code', 'Course Name', 'Credits', 'Grade'];
+const TRANSCRIPT_ROW_GAP = 4;
+
+const pageBottom = (doc) => doc.page.height - doc.page.margins.bottom;
+
+// Vertical space a row takes: its tallest cell (long text wraps inside its
+// column) plus the gap below it.
+function transcriptRowSpace(doc, texts, header = false) {
+  doc.font(header ? 'Helvetica-Bold' : 'Helvetica').fontSize(10);
+  const height = Math.max(...TRANSCRIPT_COLUMNS.map((column, index) =>
+    doc.heightOfString(String(texts[index]), { width: column.width })));
+  return height + TRANSCRIPT_ROW_GAP;
+}
+
+// Draws one table row with every cell starting on the same line, then moves
+// below it by exactly the space transcriptRowSpace reports.
+function drawTranscriptRow(doc, texts, header = false) {
+  const space = transcriptRowSpace(doc, texts, header);
+  const y = doc.y;
+  TRANSCRIPT_COLUMNS.forEach((column, index) => {
+    doc.text(String(texts[index]), column.x, y, { width: column.width, align: column.align ?? 'left' });
+  });
+  doc.font('Helvetica');
+  doc.x = doc.page.margins.left;
+  doc.y = y + space;
+}
+
 export async function downloadTranscriptPdf(req, res) {
   const targetStudentId = req.params.studentId;
   const requestUser = req.user;
@@ -396,6 +430,11 @@ export async function downloadTranscriptPdf(req, res) {
       return res.status(400).json({ error: `Student has no records for academic year ${academicYear}` });
     }
 
+    // The student stores a Major reference; print its name, not its ID
+    const major = mongoose.isValidObjectId(student.major)
+      ? await Major.findById(student.major).select('name')
+      : null;
+
     // 3. PDF Generation
     const doc = new PDFDocument({ margin: 50 });
 
@@ -412,7 +451,7 @@ export async function downloadTranscriptPdf(req, res) {
     // Student Info
     doc.fontSize(12).text(`Student Name: ${student.fullName}`);
     doc.text(`Student ID: ${student.studentId || '—'}`);
-    doc.text(`Major: ${student.major || '—'}`);
+    doc.text(`Major: ${major?.name ?? '—'}`);
     doc.text(`Academic Year: ${academicYear}`);
     doc.moveDown();
 
@@ -452,32 +491,40 @@ export async function downloadTranscriptPdf(req, res) {
       const results = selectedYearResults[season.key];
       if (results.length === 0) return;
 
-      doc.fontSize(14).text(season.label, { underline: true });
-      doc.moveDown(0.5);
-
-      // Table Header
-      doc.fontSize(10).text('Course Code', 50, doc.y, { bold: true });
-      doc.text('Course Name', 150, doc.y, { bold: true });
-      doc.text('Credits', 400, doc.y, { bold: true, align: 'right' });
-      doc.text('Grade', 450, doc.y, { bold: true, align: 'right' });
-      doc.moveDown(0.5);
-
-      results.forEach(r => {
+      const rows = results.map(r => {
         const course = r.course;
-        const code = course ? course.code : 'Unknown';
-        const name = course ? course.name : 'Unknown';
-        const credits = course ? (course.lectureHours + course.tutorialHours + course.labHours) : 0;
+        return [
+          course ? course.code : 'Unknown',
+          course ? course.name : 'Unknown',
+          course ? (course.lectureHours + course.tutorialHours + course.labHours) : 0,
+          r.grade || '—',
+        ];
+      });
 
-        doc.fontSize(10).text(code, 50, doc.y);
-        doc.text(name, 150, doc.y);
-        doc.text(String(credits), 400, doc.y, { align: 'right' });
-        doc.text(r.grade || '—', 450, doc.y, { align: 'right' });
-        doc.moveDown(0.5);
+      // Keep the season heading with its column headings and first course:
+      // heading + half-line gap + header row (with its gap) + first row (with its gap).
+      doc.font('Helvetica').fontSize(14);
+      const headingSpace = doc.heightOfString(season.label) + doc.currentLineHeight(true) * 0.5;
+      const openingSpace = headingSpace
+        + transcriptRowSpace(doc, TRANSCRIPT_HEADINGS, true)
+        + transcriptRowSpace(doc, rows[0]);
+      if (doc.y + openingSpace > pageBottom(doc)) doc.addPage();
+
+      doc.font('Helvetica').fontSize(14).text(season.label, doc.page.margins.left, doc.y, { underline: true });
+      doc.moveDown(0.5);
+      drawTranscriptRow(doc, TRANSCRIPT_HEADINGS, true);
+
+      rows.forEach(row => {
+        // A row that would not fit, with its gap, continues on a new page with the column headings repeated
+        if (doc.y + transcriptRowSpace(doc, row) > pageBottom(doc)) {
+          doc.addPage();
+          drawTranscriptRow(doc, TRANSCRIPT_HEADINGS, true);
+        }
+        drawTranscriptRow(doc, row);
       });
       doc.moveDown();
     });
 
-    doc.pipe(res);
     doc.end();
 
   } catch (error) {
