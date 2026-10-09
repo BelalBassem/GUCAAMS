@@ -1,0 +1,43 @@
+// The supplied German scale, in tenths for exact comparisons with 3.7.
+export const GERMAN_GRADE_TENTHS = Object.freeze({
+  'A+': 7, A: 10, 'A-': 13,
+  'B+': 17, B: 20, 'B-': 23,
+  'C+': 27, C: 30, 'C-': 33,
+  'D+': 37, D: 40, F: 50,
+});
+
+export const normalizeGermanGrade = (grade) =>
+  typeof grade === 'string' ? grade.trim().toUpperCase() : '';
+
+// Every completed, graded attempt counts, including archived courses and F.
+// Missing/unknown grades do not have a numeric value on this scale.
+export function calculateStudentGpa(records) {
+  let hours = 0;
+  let weightedTenths = 0;
+  for (const record of records) {
+    const grade = normalizeGermanGrade(record.grade);
+    if (record.status !== 'completed' || !Object.hasOwn(GERMAN_GRADE_TENTHS, grade)) continue;
+    const course = record.course;
+    const components = [course?.lectureHours, course?.tutorialHours, course?.labHours];
+    const weight = components.reduce((sum, value) => sum + value, 0);
+    if (components.some((value) => !Number.isInteger(value) || value < 0) || weight <= 0) {
+      throw Object.assign(new Error('A completed graded record references a missing course or invalid course hours'), { status: 409 });
+    }
+    hours += weight;
+    weightedTenths += GERMAN_GRADE_TENTHS[grade] * weight;
+  }
+  return {
+    gpa: hours ? weightedTenths / (10 * hours) : null,
+    isProbation: weightedTenths > 37 * hours,
+  };
+}
+
+export function studentGpaChanges(student, { gpa, isProbation }) {
+  const changes = {};
+  if (student.gpa !== gpa) changes.gpa = gpa;
+  if (student.role === 'normal_student' && isProbation) {
+    changes.role = 'advising_student';
+    changes.advisingReasons = ['PROBATION'];
+  }
+  return changes;
+}

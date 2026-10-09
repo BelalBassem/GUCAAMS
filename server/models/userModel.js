@@ -65,6 +65,8 @@ const userSchema = new mongoose.Schema(
     teachingMajor: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
     currentSemester: { type: Number, min: 1 },
     academicStanding: { type: String, trim: true },
+    // Derived from completed graded AcademicRecords; never accepted from profile input.
+    gpa: { type: Number, min: 0.7, max: 5 },
     // Current advisor, set by advisor assignment (#14); only applies to advising students
     assignedAdvisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     advisorHistory: { type: [advisorHistoryEntrySchema], default: undefined },

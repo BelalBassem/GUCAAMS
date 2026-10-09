@@ -186,7 +186,7 @@ export async function getAdvisingStudent(req, res, next) {
 // Shared by the list (#50-#52) and the details (#53), so both always show the same values
 async function findAdvisingStudents(filter) {
   const students = await User.find(filter)
-    .select('fullName email role isActive studentId major currentSemester academicStanding scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding gpa scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .sort({ fullName: 1 });
@@ -214,6 +214,7 @@ async function findAdvisingStudents(filter) {
       majorId: student.major?._id ?? null,
       currentSemester: student.currentSemester ?? null,
       academicStanding: student.academicStanding ?? null,
+      gpa: student.gpa ?? null,
       accountStatus: student.isActive ? 'ACTIVE' : 'INACTIVE',
       // The separate advising-stage field, kept as it is; the status column and the #52 filter use workflowStatus
       scheduleStatus: student.scheduleStatus ?? null,

@@ -8,6 +8,8 @@ import AcademicRecord from './models/academicRecordModel.js';
 import AcademicTerm from './models/termModel.js';
 import Course from './models/courseModel.js';
 import User from './models/userModel.js';
+import { GERMAN_GRADE_TENTHS } from './config/studentGpa.js';
+import { lockStudentForAcademicRecords, recalculateLockedStudentGpa } from './controllers/academicRecordWriteService.js';
 
 export const RECORD_TERM_NAMES = Object.freeze([
   'Winter 2022', 'Spring 2023', 'Winter 2023',
@@ -16,12 +18,9 @@ export const RECORD_TERM_NAMES = Object.freeze([
 ]);
 
 // German numeric grades in tenths, so GPA comparisons use exact integers.
-export const GRADE_TENTHS = Object.freeze({
-  'A+': 7, A: 10, 'A-': 13,
-  'B+': 17, B: 20, 'B-': 23,
-  'C+': 27, C: 30, 'C-': 33,
-  'D+': 37, D: 40,
-});
+export const GRADE_TENTHS = Object.freeze(Object.fromEntries(
+  Object.entries(GERMAN_GRADE_TENTHS).filter(([grade]) => grade !== 'F'),
+));
 const GRADE_LABELS = Object.freeze(Object.keys(GRADE_TENTHS));
 const CURRENT_TERM = RECORD_TERM_NAMES.at(-1);
 const TERM_DATE_FIELDS = Object.freeze([
@@ -116,13 +115,14 @@ export function capTermGrades(rows) {
 }
 
 export async function runRecordSeed({ apply = false, log = console.log } = {}) {
-  if (AcademicTerm.collection.name !== 'academicterms' || AcademicRecord.collection.name !== 'academicrecords') {
-    throw new SeedError('Refusing to write outside academicterms and academicrecords.');
+  if (AcademicTerm.collection.name !== 'academicterms' || AcademicRecord.collection.name !== 'academicrecords'
+    || User.collection.name !== 'users') {
+    throw new SeedError('Refusing to write outside academicterms, academicrecords and student GPA fields in users.');
   }
 
   const [existingTerms, students, courses] = await Promise.all([
     AcademicTerm.find({ name: { $in: RECORD_TERM_NAMES } }),
-    User.find({ role: 'normal_student' }).select('_id studentId major currentSemester role').lean(),
+    User.find({ role: 'normal_student' }).select('_id studentId major currentSemester role gpa').lean(),
     Course.find({ isArchived: false })
       .select('_id code courseType majors recommendedSemesters lectureHours tutorialHours labHours')
       .lean(),
@@ -166,6 +166,7 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
   students.sort((a, b) => String(a.studentId ?? '').localeCompare(String(b.studentId ?? '')) || idOf(a).localeCompare(idOf(b)));
   courses.sort((a, b) => a.code.localeCompare(b.code) || idOf(a).localeCompare(idOf(b)));
   const planned = [];
+  const plannedGpas = new Map();
   for (const student of students) {
     const rowsByTerm = new Map();
     for (const course of courses) {
@@ -195,6 +196,7 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
       planned.push(...rows);
     }
     if (totalWeightedTenths > 37 * totalHours) throw new SeedError(`Normal student ${idOf(student)} exceeds the cumulative GPA limit.`);
+    plannedGpas.set(idOf(student), totalWeightedTenths / (10 * totalHours));
   }
 
   const usedGrades = new Set(planned.map((row) => row.grade));
@@ -206,15 +208,19 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
   if (plannedByKey.size !== planned.length) throw new SeedError('Duplicate student/course/term combinations were planned.');
   const existingRecords = await AcademicRecord.find({ student: { $in: students.map((student) => student._id) } })
     .select('student course term status grade').lean();
-  const existingKeys = new Set();
-  for (const record of existingRecords) {
-    const key = recordKey(record);
-    const expected = plannedByKey.get(key);
-    if (!expected || existingKeys.has(key) || record.status !== 'completed' || record.grade !== expected.grade) {
-      throw new SeedError(`An existing academic record conflicts with the planned normal-student history (${key}).`);
+  function validateExistingRecords(records) {
+    const existingKeys = new Set();
+    for (const record of records) {
+      const key = recordKey(record);
+      const expected = plannedByKey.get(key);
+      if (!expected || existingKeys.has(key) || record.status !== 'completed' || record.grade !== expected.grade) {
+        throw new SeedError(`An existing academic record conflicts with the planned normal-student history (${key}).`);
+      }
+      existingKeys.add(key);
     }
-    existingKeys.add(key);
+    return existingKeys;
   }
+  const existingKeys = validateExistingRecords(existingRecords);
   const newRecords = planned.filter((row) => !existingKeys.has(recordKey(row)))
     .map(({ student, course, term, status, grade }) => ({ student, course, term, status, grade }));
   for (const record of newRecords) await new AcademicRecord(record).validate();
@@ -226,29 +232,49 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
     recordsCreated: newRecords.length,
     recordsExisting: existingRecords.length,
     recordsTotal: planned.length,
+    gpasUpdated: students.filter((student) => student.gpa !== plannedGpas.get(idOf(student))).length,
     applied: apply,
   };
   log(`Database: ${mongoose.connection.db.databaseName}`);
   log(`Normal students: ${result.students}; historical terms: ${result.termsCreated} to create, ${result.termsExisting} existing; completed records: ${result.recordsCreated} to create, ${result.recordsExisting} existing.`);
   log('Grade range A+–D and term/cumulative GPA limits validated in memory.');
+  log(`Stored student GPAs: ${result.gpasUpdated} to update.`);
   if (!apply) {
-    log('Preview only. Pass --apply to write academic terms and records.');
+    log('Preview only. Pass --apply to write academic terms, records and student GPAs.');
     return result;
   }
-  if (newTerms.length || newRecords.length) {
+  if (newTerms.length || newRecords.length || result.gpasUpdated) {
     await AcademicTerm.createIndexes();
     await AcademicRecord.createIndexes();
     const session = await mongoose.startSession();
     try {
       await session.withTransaction(async () => {
+        const lockedStudents = [];
+        // Use the same ordering as GPA backfills to avoid competing multi-student locks.
+        for (const student of [...students].sort((a, b) => idOf(a).localeCompare(idOf(b)))) {
+          const locked = await lockStudentForAcademicRecords(student._id, session);
+          if (locked.role !== 'normal_student' || idOf(locked.major) !== idOf(student.major)
+            || locked.currentSemester !== student.currentSemester) {
+            throw new SeedError('A student changed since preflight; rerun the seed preview.');
+          }
+          lockedStudents.push(locked);
+        }
+        validateExistingRecords(await AcademicRecord.find({ student: { $in: students.map((student) => student._id) } })
+          .select('student course term status grade').session(session).lean());
         if (newTerms.length) await AcademicTerm.insertMany(newTerms.map((term) => term.toObject()), { session, ordered: true });
         if (newRecords.length) await AcademicRecord.insertMany(newRecords, { session, ordered: true });
+        for (const student of lockedStudents) {
+          const updated = await recalculateLockedStudentGpa(student, session);
+          if (updated.role !== 'normal_student' || updated.gpa !== plannedGpas.get(idOf(student))) {
+            throw new SeedError('Course hours changed since preflight; rerun the seed preview.');
+          }
+        }
       }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
     } finally {
       await session.endSession();
     }
   }
-  log('Academic terms and normal-student records applied.');
+  log('Academic terms, normal-student records and stored GPAs applied.');
   return result;
 }
 
@@ -276,7 +302,7 @@ async function main() {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((error) => {
     console.error(error instanceof SeedError ? error.message
-      : 'Academic record seeding failed. The term/record transaction did not commit; resolve the database error and rerun.');
+      : 'Academic record seeding failed. The term/record/GPA transaction did not commit; resolve the database error and rerun.');
     process.exitCode = 1;
   });
 }

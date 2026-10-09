@@ -49,7 +49,7 @@ function fixture(t) {
   const term = { _id: id(), name: 'Winter 2027' };
   const userUpdatedAt = new Date('2026-10-01T00:00:00Z');
   const student = { _id: id(), fullName: 'Assigned Normal', email: 'assigned@student.guc.edu.eg', studentId: '61-0001',
-    role: 'normal_student', isActive: true, major, currentSemester: 7, updatedAt: userUpdatedAt };
+    role: 'normal_student', isActive: true, major, currentSemester: 7, gpa: 87 / 30, updatedAt: userUpdatedAt };
   const users = [student,
     { ...student, _id: id(), fullName: 'Unassigned Normal', email: 'unassigned@student.guc.edu.eg', studentId: '61-0002', scheduleStatus: 'Schedule Assigned' },
     { ...student, _id: id(), fullName: 'Advising Student', email: 'advising@student.guc.edu.eg', studentId: '61-0003', role: 'advising_student', scheduleStatus: 'Draft' },
@@ -81,6 +81,7 @@ test('student directory derives binary workflow from generated assignments, igno
   assert.equal(res.body.length, 3, 'Staff accounts must not enter the student directory');
   for (const user of f.users.slice(0, 3)) {
     const row = res.body.find((entry) => entry.id === user._id);
+    assert.equal(row.gpa, user.gpa);
     assertWorkflow(row, user === f.users[0] ? assigned : unassigned);
     assert.equal(row.updatedAt, user === f.users[0] ? f.latest.updatedAt : user.updatedAt);
   }
@@ -117,7 +118,10 @@ test('profiles agree with the student directory for both student roles and omit 
     const res = response();
     await getMyProfile({ user: { ...user, major: user.major._id, populate } }, res);
     if (user.role === 'staff') assert.equal(Object.hasOwn(res.body, 'workflowStatus'), false);
-    else assertWorkflow(res.body, index === 0 ? assigned : unassigned);
+    else {
+      assertWorkflow(res.body, index === 0 ? assigned : unassigned);
+      assert.equal(res.body.gpa, user.gpa);
+    }
     assert.equal(populate.mock.callCount(), user.role === 'advising_student' ? 1 : 0);
   }
   assert.equal(f.findOne.mock.callCount(), 3, 'Non-students do not query assignment status');
@@ -128,6 +132,7 @@ test('student details expose the latest generated group/tutorial assignment or a
   for (const [index, user] of f.users.slice(0, 3).entries()) {
     const res = response();
     await getStudentDetails({ params: { id: user._id } }, res);
+    assert.equal(res.body.gpa, user.gpa);
     assertWorkflow(res.body, index === 0 ? assigned : unassigned);
     if (index === 0) {
       assert.equal(res.body.schedule.id, f.latest._id);
@@ -156,6 +161,7 @@ test('advising views share assignment workflow while preserving their separate a
     for (const row of [list.body.students[0], details.body.student]) {
       assertWorkflow(row, hasAssignment ? assigned : unassigned);
       assert.equal(row.scheduleStatus, 'Draft');
+      assert.equal(row.gpa, advising.gpa);
     }
   }
 });

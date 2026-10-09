@@ -23,6 +23,7 @@ export async function getMyProfile(req, res) {
     profile.majorId = majorId;
     profile.currentSemester = user.currentSemester ?? null;
     profile.academicStanding = user.academicStanding ?? null;
+    profile.gpa = user.gpa ?? null;
 
     // Only advising students have an assigned Advisor
     if (user.role === 'advising_student') {
@@ -173,7 +174,7 @@ export async function listStudents(req, res) {
   }
 
   const students = await User.find(filter)
-    .select('fullName email role isActive studentId major currentSemester academicStanding assignedAdvisor updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding gpa assignedAdvisor updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .sort({ fullName: 1 })
@@ -202,6 +203,7 @@ export async function listStudents(req, res) {
     majorId: student.major?._id ?? null,
     currentSemester: student.currentSemester ?? null,
     academicStanding: student.academicStanding ?? null,
+    gpa: student.gpa ?? null,
     // Only advising students have an assigned Advisor
     assignedAdvisor:
       student.role === 'advising_student' && student.assignedAdvisor
@@ -233,7 +235,7 @@ export async function getStudentDetails(req, res) {
   }
 
   const student = await User.findOne({ _id: id, role: { $in: STUDENT_ROLES } })
-    .select('fullName email role isActive studentId major currentSemester academicStanding assignedAdvisor advisorHistory createdAt updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding gpa assignedAdvisor advisorHistory createdAt updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .populate('advisorHistory.advisor advisorHistory.assignedBy advisorHistory.endedBy', 'fullName email')
@@ -261,6 +263,7 @@ export async function getStudentDetails(req, res) {
     majorId: student.major?._id ?? null,
     currentSemester: student.currentSemester ?? null,
     academicStanding: student.academicStanding ?? null,
+    gpa: student.gpa ?? null,
     // Only advising students have advisors
     assignedAdvisor: isAdvising ? personSummary(student.assignedAdvisor) : null,
     advisorHistory: isAdvising
