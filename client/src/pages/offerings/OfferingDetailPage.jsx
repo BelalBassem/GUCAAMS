@@ -167,7 +167,7 @@ export default function OfferingDetailPage() {
             description="One row per account and category. The same person can hold more than one category."
             actions={
               <Button size="sm" icon="edit" disabledReason={locked} onClick={() => openDialog('edit')}>
-                Edit
+                Edit offering
               </Button>
             }
           />
@@ -197,6 +197,7 @@ export default function OfferingDetailPage() {
                 {[
                   ['Academic term', offering.termName],
                   ['Publication', published ? 'Published' : 'Unpublished'],
+                  ...(offering.course.type === 'ELECTIVE' ? [['Elective block', offering.electiveBlock ?? 'Not chosen']] : []),
                   ['Weekly hours', hoursSummary(offering.course) || 'None'],
                 ].map(([label, value]) => (
                   <div key={label} className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0">
@@ -251,7 +252,7 @@ export default function OfferingDetailPage() {
           saving={change.isPending}
           error={change.error}
           onClose={closeDialog}
-          onSave={(values) => change.mutate({ run: () => updateOffering(offering.id, values), message: `${code} instructors saved`, quiet: true })}
+          onSave={(values) => change.mutate({ run: () => updateOffering(offering.id, values), message: `${code} offering saved`, quiet: true })}
         />
       ) : null}
 

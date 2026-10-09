@@ -55,6 +55,7 @@ export async function getAcademicHistory(studentId) {
   const { student, history } = data
   return {
     studentId,
+    electiveProgress: data.electiveProgress ?? null,
     advisor: student.assignedAdvisor ?? null,
     gpa: student.gpa ?? null,
     completedHours: student.completedHours,
@@ -115,5 +116,5 @@ export async function downloadTranscriptPdf(studentId, academicYear) {
 //           409 the student's major, semester, attempt chronology or final grade is missing or invalid
 export async function getMandatoryCourses(studentId) {
   const { data } = await apiClient.get(`/students/${studentId}/mandatory-courses`)
-  return { failedCourses: data.failedCourses ?? [], unattendedCourses: data.unattendedCourses ?? [] }
+  return { failedCourses: data.failedCourses ?? [], unattendedCourses: data.unattendedCourses ?? [], electiveProgress: data.electiveProgress ?? null }
 }

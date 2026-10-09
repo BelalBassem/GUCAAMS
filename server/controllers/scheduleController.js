@@ -1,3 +1,5 @@
+import ElectiveSchedule from '../models/electiveScheduleModel.js';
+import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import mongoose from 'mongoose';
 import User from '../models/userModel.js';
 import LectureTemplate from '../models/lectureScheduleTemplateModel.js';
@@ -19,13 +21,15 @@ export async function getSwapEligibleGroups(req, res, next) {
   try {
     const own = await readAssignedSchedule(req.user._id);
     const cohort = { academicTerm: own.term._id, major: own.assignment.major, semesterNumber: own.assignment.semesterNumber };
-    const [lectures, tutorials] = await Promise.all([
+    const [lectures, tutorials, electives, declaration] = await Promise.all([
       LectureTemplate.find({ ...cohort, publicationStatus: 'published' }).lean(),
       TutorialTemplate.find({ ...cohort, publicationStatus: 'published' }).lean(),
+      ElectiveSchedule.find({ ...cohort, publicationStatus: 'published' }).lean(),
+      ElectiveDeclaration.findOne({ student: req.user._id, academicTerm: own.term._id }).lean(),
     ]);
-    const sessions = await readTemplateSessions([...lectures, ...tutorials]);
+    const sessions = await readTemplateSessions([...lectures, ...tutorials, ...electives], { selections: declaration?.selections ?? [] });
     return res.json({ currentAssignment: { groupNumber: own.assignment.groupNumber, tutorialNumber: own.assignment.tutorialNumber },
-      eligibleGroups: eligibleSchedulePairs(own.assignment, own.sessions, lectures, tutorials, sessions) });
+      eligibleGroups: eligibleSchedulePairs(own.assignment, own.sessions, lectures, tutorials, sessions, electives) });
   } catch (error) { return handle(error, res, next); }
 }
 

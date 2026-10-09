@@ -105,12 +105,15 @@ apiClient.interceptors.response.use(
     if ((status === 401 || (signedIn && deactivated)) && onUnauthorized) onUnauthorized()
 
     let message = body?.error || body?.message
+    const timedOut = !error.response && ['ECONNABORTED', 'ETIMEDOUT'].includes(error.code)
     if (!message) {
-      if (!error.response) message = "Couldn't reach the server. Check your connection and try again."
+      if (timedOut) message = 'The server took too long to respond. Refresh the page to check the latest state.'
+      else if (!error.response) message = "Couldn't reach the server. Check your connection and try again."
       else if (status >= 500) message = 'The server had a problem. Try again in a moment.'
       else message = 'The request could not be completed.'
     }
-    return Promise.reject(new ApiError({ message, status, code: body?.code ?? null, fieldErrors: body?.fieldErrors ?? body?.errors ?? {}, cause: error }))
+    const code = body?.code ?? (timedOut ? 'REQUEST_TIMEOUT' : !error.response ? 'NETWORK_ERROR' : null)
+    return Promise.reject(new ApiError({ message, status, code, fieldErrors: body?.fieldErrors ?? body?.errors ?? {}, cause: error }))
   },
 )
 

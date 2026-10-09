@@ -1,3 +1,4 @@
+import ElectiveProgress from '../../components/ElectiveProgress.jsx'
 import { useQuery } from '@tanstack/react-query'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -58,6 +59,7 @@ export default function MandatoryCoursesTab({ student }) {
         </div>
         <Badge tone="outline" dot={false}>Read-only</Badge>
       </div>
+      <ElectiveProgress progress={data?.electiveProgress} />
       <Alert tone="info" title="Viewing mandatory courses.">
         Advisors and Coordinators can view these courses. Removal requests are not available in this sprint.
       </Alert>

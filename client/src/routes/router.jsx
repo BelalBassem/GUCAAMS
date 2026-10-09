@@ -45,7 +45,7 @@ const router = createBrowserRouter([
     children: [
       ...enabledRoutes().map((route) => ({
         path: route.path,
-        element: <ProtectedRoute roles={route.roles}>{pageElement(route, 'app')}</ProtectedRoute>,
+        element: <ProtectedRoute roles={route.roles} minSemester={route.minSemester}>{pageElement(route, 'app')}</ProtectedRoute>,
       })),
       // An address that is no page: said so inside the app, with a way back. A signed-out user goes to /login.
       { path: '*', element: <NotFound /> },

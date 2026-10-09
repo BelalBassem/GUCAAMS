@@ -1,3 +1,5 @@
+import Major from '../models/majorModel.js';
+import AcademicTerm from '../models/termModel.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -47,6 +49,8 @@ const OFFERINGS = [
 ];
 
 function setup(t) {
+  t.mock.method(Major, 'findById', () => ({ lean: async () => state.major ?? { _id: MAJOR_ID } }));
+  t.mock.method(AcademicTerm, 'find', () => ({ lean: async () => [] }));
   // Fail immediately on any real connection, query or write.
   const forbidden = () => { throw new Error('Database access is forbidden in Req #54 tests'); };
   t.mock.method(mongoose, 'connect', forbidden);
@@ -331,7 +335,7 @@ test('Req #54 isolated academic history', async (t) => {
     }
   });
 
-  for (const grade of ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'D-']) {
+  for (const grade of ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D']) {
     await t.test(`grade ${grade} counts as passed`, async (t) => {
       const { student, sections } = await single(t, [['completed', grade]]);
       assert.equal(student.completedHours, 4);
@@ -366,7 +370,7 @@ test('Req #54 isolated academic history', async (t) => {
   for (const [name, attempts] of [
     ['F then B', [['completed', 'F'], ['completed', 'B']]],
     ['B then F', [['completed', 'B'], ['completed', 'F']]],
-    ['U then D-', [['completed', 'U'], ['completed', 'D-']]],
+    ['U then D', [['completed', 'U'], ['completed', 'D']]],
     ['F, W, then C+', [['completed', 'F'], ['completed', 'W'], ['completed', 'C+']]],
     ['passed twice', [['completed', 'A'], ['completed', 'B']]],
   ]) {
@@ -484,5 +488,18 @@ test('Req #54 isolated academic history', async (t) => {
 
   // Known gaps. These are reminders only: they test nothing and are not evidence
   // that Req #54 is complete.
-  await t.test('[blocked: no elective-selection data] G5a: once a verified source of chosen electives exists (possibly the Sprint 2 draft schedule, #62/#71, whose data model is not yet verified), show only the chosen electives, without the label', { todo: true });
-  await t.test('[blocked: no elective-selection data] G5b: handle partly filled elective slots; remainingCreditHours does not yet count unfilled required elective slots and can be too low', { todo: true });});
+  await t.test('unfilled elective slots add required hours once, rather than every catalogue option', async (t) => {
+    const state = setup(t); state.student.currentSemester = 9;
+    state.major = { _id: MAJOR_ID, requiredElectivesBySemester: [{ semester: 9, count: 2 }, { semester: 10, count: 2 }] };
+    state.catalogue = [...CATALOGUE, elective(60, 'ELCT901'), elective(61, 'ELCT902'), elective(62, 'ELCT903')];
+    const result = await history();
+    assert.equal(result.status, 200);
+    assert.equal(result.body.electiveProgress.requiredTotal, 4);
+    assert.equal(result.body.student.remainingCreditHours, 12 + 16);
+    state.records = [...RECORDS, record(state.catalogue.at(-1), 'Winter 2026', 'in-progress')];
+    const current = await history();
+    assert.equal(current.body.electiveProgress.activeRegistrationCount, 1);
+    assert.equal(current.body.student.remainingCreditHours, 12 + 12);
+    assert.ok(current.body.history.inProgress.some((row) => row.code === 'ELCT903' && !row.name.includes('If chosen')));
+  });
+});

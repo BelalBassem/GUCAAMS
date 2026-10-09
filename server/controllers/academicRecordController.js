@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import AcademicRecord from '../models/academicRecordModel.js';
 import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
-import Major, { CURRICULUM_LAST_SEMESTER } from '../models/majorModel.js';
+import Major from '../models/majorModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import AcademicTerm from '../models/termModel.js';
 import { deriveTermDetails } from '../config/termDetails.js';
@@ -10,6 +10,8 @@ import PDFDocument from 'pdfkit';
 import { remainingCurriculumCourses, projectTranscript } from '../config/academicHistory.js';
 import { PASSING_GRADES, FAILURE_GRADES, normalizeGermanGrade } from '../config/studentGpa.js';
 import { readAssignedSchedule } from './generatedScheduleReadService.js';
+
+import { calculateElectiveProgress } from '../config/electiveProgress.js';
 
 // Mandatory-course candidates (#61)
 const MANDATORY_PASSING_GRADES = new Set(PASSING_GRADES);
@@ -62,21 +64,6 @@ function mandatoryOutcome(record, course) {
   invalidMandatoryHistory(course, 'has an attempted course without a recognized final grade.');
 }
 
-// Electives due at least two curriculum semesters ago. null when the major's
-// requirements are not configured; once configured, a semester with no entry needs 0.
-function electivesRequiredBefore(major, currentSemester) {
-  const entries = major.requiredElectivesBySemester;
-  if (!Array.isArray(entries)) return null;
-  let total = 0;
-  for (const { semester, count } of entries) {
-    // Data written around the schema validators is treated as not configured, never guessed
-    if (!Number.isInteger(semester) || semester < 1 || semester > CURRICULUM_LAST_SEMESTER
-      || !Number.isInteger(count) || count < 0) return null;
-    if (semester <= currentSemester - 2) total += count;
-  }
-  return total;
-}
-
 export async function getMandatoryCourseCandidates(req, res, next) {
   try {
     const studentId = req.params.studentId;
@@ -86,7 +73,7 @@ export async function getMandatoryCourseCandidates(req, res, next) {
     }
 
     const student = await User.findById(studentId)
-      .select('role major currentSemester');
+      .select('role major currentSemester studentId');
     if (!student) {
       return res.status(404).json({ error: 'Student not found' });
     }
@@ -133,17 +120,7 @@ export async function getMandatoryCourseCandidates(req, res, next) {
       recordsByCourse.get(key).push(record);
     }
 
-    // Current registrations do not erase earned elective credit. Its latest
-    // recorded result determines credit, including archived and advanced electives.
-    const passedElectives = majorCourses.filter((course) => {
-      if (!isMandatoryElective(course)) return false;
-      const results = (recordsByCourse.get(idOf(course)) ?? []).filter((record) =>
-        record.status === 'completed' || MANDATORY_FAILURE_GRADES.has(normalizeGrade(record.grade)));
-      const latest = latestMandatoryAttempt(results, course);
-      return latest?.status === 'completed' && MANDATORY_PASSING_GRADES.has(normalizeGrade(latest.grade));
-    }).length;
-    const requiredSoFar = electivesRequiredBefore(major, student.currentSemester);
-    const remainingElectives = requiredSoFar === null ? null : Math.max(0, requiredSoFar - passedElectives);
+    const electiveProgress = calculateElectiveProgress({ student, major, courses: majorCourses, records, terms: await AcademicTerm.find({}).lean() });
 
     const failedCourses = [];
     const unattendedCourses = [];
@@ -157,27 +134,17 @@ export async function getMandatoryCourseCandidates(req, res, next) {
       if (course.isArchived) continue;
       if (!(Number.isInteger(semester) && semester > 0 && semester <= student.currentSemester - 2)) continue;
       if (scheduledCourseIds.has(id)) continue;
-      if (isMandatoryElective(course) && remainingElectives === 0) continue;
+      if (isMandatoryElective(course)) continue;
 
       const outcome = mandatoryOutcome(latestMandatoryAttempt(courseRecords.filter((record) => !isPendingRegistration(record)), course), course);
       if (outcome.type === 'passed') continue;
       const candidate = { id, code: course.code, name: course.name };
 
-      if (isMandatoryElective(course)) {
-        // Never-taken and unattended-only electives are never listed; failed ones only while needed
-        if (outcome.type !== 'failed') continue;
-        const suffix = remainingElectives === null
-          ? ' (Elective, elective requirement not set)'
-          : ` (Elective, needs to pass ${remainingElectives} elective(s))`;
-        failedCourses.push({ ...candidate, name: `${course.name}${suffix}`, grade: outcome.grade });
-        continue;
-      }
-
       if (outcome.type === 'failed') failedCourses.push({ ...candidate, grade: outcome.grade });
       else unattendedCourses.push(candidate);
     }
 
-    return res.json({ failedCourses, unattendedCourses });
+    return res.json({ failedCourses, unattendedCourses, electiveProgress });
   } catch (error) {
     if (error.status === 409) return res.status(409).json({ error: error.message });
     return next(error);
@@ -185,15 +152,9 @@ export async function getMandatoryCourseCandidates(req, res, next) {
 }
 
 // Academic history (#54): a completed course is passed only with one of these grades.
-const HISTORY_PASSING_GRADES = new Set([
-  'A+', 'A', 'A-',
-  'B+', 'B', 'B-',
-  'C+', 'C', 'C-',
-  'D+', 'D', 'D-',
-]);
+const HISTORY_PASSING_GRADES = new Set(PASSING_GRADES);
 
-// Elective courses (#54). No elective choice is stored anywhere yet, so every
-// available elective is listed as an option rather than as a required course.
+// Unchosen electives are catalogue alternatives, not individual mandatory courses.
 const ELECTIVE_OPTION_LABEL = ' (If chosen as elective)';
 const isElective = (course) => String(course.courseType ?? '').trim().toUpperCase() === 'ELECTIVE';
 
@@ -255,6 +216,9 @@ export async function getAcademicHistory(req, res) {
     // Prerequisites are loaded as their course codes so they can be shown (#54)
     const catalogue = await Course.find({ majors: majorId }).populate('prerequisites', 'code');
 
+    const electiveProgress = calculateElectiveProgress({ student: { ...(student.toObject ? student.toObject() : student), major: majorId },
+      major: await Major.findById(majorId).lean(), courses: catalogue, records, terms: await AcademicTerm.find({}).lean() });
+
     // 5. Categorize courses
     const completedRecords = [];
     const inProgressRecords = [];
@@ -280,7 +244,8 @@ export async function getAcademicHistory(req, res) {
 
     // Archived (deleted) courses are never remaining. A passed archived course
     // still counts toward completed hours, which use the full catalogue below.
-    const remainingCatalogue = remainingCurriculumCourses(catalogue, { major: majorId, currentSemester: student.currentSemester }, passedCourseIds, inProgressCourseIds);
+    const remainingCatalogue = remainingCurriculumCourses(catalogue, { major: majorId, currentSemester: student.currentSemester }, passedCourseIds, inProgressCourseIds)
+      .filter((course) => !isElective(course) || !electiveProgress.configured || electiveProgress.requiredTotal === 0 || electiveProgress.remainingToRegister > 0);
 
     // Fetch all offerings for these remaining courses in one go
     const offerings = await CourseOffering.find({
@@ -328,17 +293,17 @@ export async function getAcademicHistory(req, res) {
       }
     }
 
-    // Elective options are not required courses, so they add no remaining hours.
-    // Known limitation: elective slots the student still has to fill are not
-    // stored anywhere yet, so remainingCreditHours can be lower than the hours
-    // the student actually still needs.
+    // Count required slots once, rather than summing every catalogue option.
     let remainingHours = 0;
     for (const course of remainingCatalogue) {
       if (!isElective(course)) remainingHours += course.lectureHours + course.tutorialHours + course.labHours;
     }
 
+    remainingHours += (electiveProgress.remainingToRegister ?? 0) * 4;
+
     // 7. Build Response
     const response = {
+      electiveProgress,
       student: {
         fullName: student.fullName,
         studentId: student.studentId,

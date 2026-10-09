@@ -5,6 +5,7 @@ import { endAdvising } from './advisorController.js';
 import Joi from 'joi';
 import { withAcademicRecordTransaction, lockStudentForAcademicRecords } from './academicRecordWriteService.js';
 import { recalculateLockedStudentStanding, readAdvisingCourseEvidence } from './studentStandingService.js';
+import { normalizeAcademicStanding } from '../config/studentGpa.js';
 
 // #4 - View my own profile (the user comes from the token, so no one can view another user's profile)
 export async function getMyProfile(req, res) {
@@ -130,10 +131,12 @@ function parseStudentFilters(query) {
         conditions.push({ currentSemester: semester });
         break;
       }
-      case 'academicStanding':
-        // Stored as free text (e.g. "Good Standing"), so match the whole value ignoring case
-        conditions.push({ academicStanding: new RegExp(`^${escapeRegex(value)}$`, 'i') });
+      case 'academicStanding': {
+        const standing = normalizeAcademicStanding(value);
+        if (!standing) return { error: 'academicStanding must be Good Standing or Probation' };
+        conditions.push({ academicStanding: standing });
         break;
+      }
       case 'workflowStatus': {
         const status = value.toUpperCase().replace(/\s+/g, '_');
         if (value.toLowerCase() === NONE) calculated.workflowStatus = 'NO_SCHEDULE_YET';

@@ -11,13 +11,13 @@ import Checkbox from '../../components/ui/Checkbox.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { getAdvisingFilterOptions, getAdvisingStudents } from '../../services/studentService.js'
 import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
-import { ADVISING_REASONS, NO_ADVISING_REASON } from '../../utils/statuses.js'
+import { ACADEMIC_STANDING, ADVISING_REASONS, NO_ADVISING_REASON, statusOptions } from '../../utils/statuses.js'
 
 const EMPTY_ROWS = []
 // The server's value for "no assigned advisor" (?advisorId=none).
 const NONE = 'none'
 const PAGE_SIZES = [10, 25, 50]
-const FILTER_KEYS = ['advisorId', 'majorId', 'advisingReason', 'scheduleStatus', 'pendingRequestType']
+const FILTER_KEYS = ['advisorId', 'majorId', 'academicStanding', 'advisingReason', 'scheduleStatus', 'pendingRequestType']
 const SORT_KEYS = ['fullName', 'studentId', 'updatedAt']
 const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', updatedAt: 'last update' }
 
@@ -35,6 +35,7 @@ export default function AdvisingStudentsPage() {
   const onRetry = query.refetch
   const advisorOptions = options.data?.advisors
   const majorOptions = options.data?.majors ?? EMPTY_ROWS
+  const standingOptions = options.data?.academicStandings?.length ? options.data.academicStandings : statusOptions(ACADEMIC_STANDING)
   const scheduleStatusOptions = options.data?.scheduleStatuses ?? EMPTY_ROWS
   const pendingRequestOptions = options.data?.pendingRequestTypes ?? EMPTY_ROWS
   const { user } = useAuth()
@@ -90,6 +91,7 @@ export default function AdvisingStudentsPage() {
   const filters = [
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned' }, ...advisors] },
     { key: 'majorId', label: 'Major', options: majorOptions },
+    { key: 'academicStanding', label: 'Academic standing', options: standingOptions },
     { key: 'advisingReason', label: 'Advising reason', options: reasonOptions },
     { key: 'scheduleStatus', label: 'Schedule status', options: scheduleStatusOptions },
     { key: 'pendingRequestType', label: 'Pending request', options: [...requests.values()] },
@@ -104,6 +106,7 @@ export default function AdvisingStudentsPage() {
     if (needle && ![row.fullName, row.email, row.studentId].some((value) => String(value ?? '').toLowerCase().includes(needle))) return false
     if (values.advisorId && (values.advisorId === NONE ? Boolean(row.assignedAdvisor) : String(row.assignedAdvisor?.id ?? '') !== values.advisorId)) return false
     if (values.majorId && String(row.majorId ?? '') !== values.majorId) return false
+    if (values.academicStanding && row.academicStanding !== values.academicStanding) return false
     // Match the same advising state shown in the Workflow status column.
     if (values.scheduleStatus && row.scheduleStatus !== values.scheduleStatus) return false
     if (values.advisingReason && (values.advisingReason === NO_ADVISING_REASON ? Boolean(row.advisingReasons?.length) : !(row.advisingReasons ?? []).includes(values.advisingReason))) return false
@@ -124,6 +127,7 @@ export default function AdvisingStudentsPage() {
     { key: 'studentId', header: 'ID', mono: true, sortable: true },
     { key: 'major', header: 'Major' },
     { key: 'currentSemester', header: 'Sem', mono: true },
+    { key: 'academicStanding', header: 'Academic standing', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
     { key: 'advisor', header: 'Assigned advisor', render: (row) => row.assignedAdvisor?.fullName ?? 'Not assigned' },
     { key: 'advisingReasons', header: 'Advising reason', render: (row) => <span className="whitespace-normal">{(row.advisingReasons ?? []).map((value) => reasonLabels[value] ?? value).join(', ') || 'No current reason — advising classification retained'}</span> },
     { key: 'workflowStatus', header: 'Workflow status', render: (row) => <StatusBadge status={row.workflowStatus} /> },

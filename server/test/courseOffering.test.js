@@ -1,3 +1,5 @@
+import ElectiveSchedule from '../models/electiveScheduleModel.js';
+import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
@@ -51,6 +53,8 @@ function fixture(t) {
     role: ['staff', 'advisor', 'coordinator'][index], isActive: true, teachingMajor: majors[0]._id }));
   const documents = new Map();
   const references = { template: null, schedule: null };
+  t.mock.method(ElectiveSchedule, 'exists', () => query(null));
+  t.mock.method(ElectiveDeclaration, 'exists', () => query(null));
   t.mock.method(Lecture, 'exists', () => query(null));
   t.mock.method(Tutorial, 'exists', () => query(null));
   const state = { saveError: null };

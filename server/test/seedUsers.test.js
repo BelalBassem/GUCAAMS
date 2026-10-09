@@ -244,7 +244,7 @@ test('seed backfills every teaching-role account including inactive users and pr
   const original = TEACHING_ROLES.map((role, index) => ({
     _id: String(id()), fullName: `Existing ${role}`, email: `extra${index}@guc.edu.eg`, role,
     isActive: index !== 0, password: 'existing-password-hash', tokenVersion: 9, resetOtpAttempts: 0,
-    academicStanding: 'Keep this value', teachingMajor: String(id()),
+    academicStanding: 'Good Standing', teachingMajor: String(id()),
   }));
   for (const user of original) f.stored.set(user._id, copy(user));
   assert.deepEqual(await runUserSeed(f.options), { created: 58, updated: 3, unchanged: 0, total: 61 });

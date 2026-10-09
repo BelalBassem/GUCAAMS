@@ -13,7 +13,7 @@ import Field from '../../components/ui/Field.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useToast } from '../../hooks/useToast.js'
-import { getCatalogueCourses } from '../../services/courseService.js'
+import { getCatalogueCourses, getMajors } from '../../services/courseService.js'
 import { createOffering, getInstructorAccounts, getOfferings, getTerms } from '../../services/offeringService.js'
 import { cn } from '../../utils/cn.js'
 import { INSTRUCTOR_TYPE_FOR, hoursSummary, instructorsOfType, taughtTypes, weeklyHours } from '../../utils/offerings.js'
@@ -46,7 +46,7 @@ export default function OfferingFormPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
-  const [form, setForm] = useState({ termId: params.get('term') ?? '', courseId: '', instructors: [] })
+  const [form, setForm] = useState({ termId: params.get('term') ?? '', courseId: params.get('course') ?? '', instructors: [], electiveBlock: '' })
   const [touched, setTouched] = useState({})
   const [serverErrors, setServerErrors] = useState({})
 
@@ -61,9 +61,12 @@ export default function OfferingFormPage() {
   const offeredIds = new Set((offered.data?.offerings ?? []).map((offering) => offering.course.id))
   const courses = catalogue.data?.courses ?? []
   const course = courses.find((item) => item.id === form.courseId)
+  const majors = useQuery({ queryKey: ['majors'], queryFn: getMajors, enabled: course?.type === 'ELECTIVE' })
+  const relevantMajors = majors.data?.majors.filter((major) => course?.majors.some((item) => item.id === major.id)) ?? course?.majors ?? []
+  const blockCount = Math.max(0, ...relevantMajors.flatMap((major) => (major.requiredElectivesBySemester ?? []).map((entry) => entry.count)))
 
   const values = { ...form, termId }
-  const errors = { ...validate(values), ...serverErrors }
+  const errors = { ...validate(values), ...(course?.type === 'ELECTIVE' && !form.electiveBlock ? { electiveBlock: 'Choose an elective block.' } : {}), ...serverErrors }
   const shown = (field) => (touched[field] ? errors[field] : undefined)
   const listPath = termId ? `/offerings?term=${termId}` : '/offerings'
 
@@ -89,8 +92,8 @@ export default function OfferingFormPage() {
 
   const submit = (event) => {
     event.preventDefault()
-    setTouched({ termId: true, courseId: true, instructors: true })
-    if (Object.keys(validate(values)).length) return
+    setTouched({ termId: true, courseId: true, instructors: true, electiveBlock: true })
+    if (Object.keys(errors).length) return
     creation.mutate(values)
   }
 
@@ -168,7 +171,7 @@ export default function OfferingFormPage() {
                       disabled: offeredIds.has(item.id),
                     }))}
                     onChange={(event) => {
-                      update({ courseId: event.target.value })
+                      update({ courseId: event.target.value, electiveBlock: '' })
                       touch('courseId')
                     }}
                     onBlur={() => touch('courseId')}
@@ -176,6 +179,7 @@ export default function OfferingFormPage() {
                 )}
               </Field>
             </div>
+            {course?.type === 'ELECTIVE' ? <Field label="Elective choice block" required error={majors.error?.message ?? shown('electiveBlock')} help={blockCount ? 'Students choose one course from each block.' : majors.isPending ? 'Loading the major’s elective requirements…' : 'Configure elective requirements for this course’s majors in the catalogue first.'}>{(props) => <Select {...props} placeholder={majors.isPending && !blockCount ? 'Loading blocks…' : 'Choose a block'} value={form.electiveBlock} options={Array.from({ length: blockCount }, (_, index) => ({ value: index + 1, label: `Block ${index + 1}` }))} onChange={(event) => update({ electiveBlock: event.target.value })} onBlur={() => touch('electiveBlock')} />}</Field> : null}
             <InstructorsField
               value={form.instructors}
               accounts={accounts.data ?? []}

@@ -1,3 +1,4 @@
+import { isElective } from './electiveProgress.js';
 import { TEACHING_DAYS, instructorMatches } from './teachingTimetable.js';
 
 export const DAY_FIELDS = Object.freeze(TEACHING_DAYS.map((day) => day.toLowerCase()));
@@ -29,7 +30,7 @@ export function emptyDays() {
 export function eligibleOffering(offering, cohort) {
   const course = offering.course;
   return offering.publicationStatus === 'published' && idOf(offering.term) === idOf(cohort.academicTerm)
-    && course && !course.isArchived && (course.majors ?? []).some((major) => idOf(major) === idOf(cohort.major))
+    && course && !isElective(course) && !course.isArchived && (course.majors ?? []).some((major) => idOf(major) === idOf(cohort.major))
     && (course.recommendedSemesters ?? []).some((entry) => idOf(entry.major) === idOf(cohort.major) && entry.semester === cohort.semesterNumber);
 }
 
@@ -54,7 +55,7 @@ export function resourceConflict(a, b) {
   if (idOf(a.room) === idOf(b.room)) return 'room';
   if (instructorMatches(a.instructor, b.instructor)) return 'instructor';
   if (a.major === b.major && a.semesterNumber === b.semesterNumber && a.groupNumber === b.groupNumber
-      && (a.componentType === 'LECTURE' || b.componentType === 'LECTURE' || a.tutorialNumber === b.tutorialNumber)) return 'student group';
+      && ((a.componentType === 'LECTURE' && a.audience !== 'TUTORIAL') || (b.componentType === 'LECTURE' && b.audience !== 'TUTORIAL') || a.tutorialNumber === b.tutorialNumber)) return 'student group';
   return null;
 }
 
@@ -126,9 +127,9 @@ function shuffled(values, random) {
 // Pure scheduling: no database access or student assignment. All results are saved only after this succeeds.
 export function placeMeetings(templates, offerings, rooms, existing, {
   random = Math.random, maxNodes = 100000, maxMilliseconds = 5000,
-  allowedDays, compact = false, completed = () => true,
+  allowedDays, existingMeetings = [], compact = false, completed = () => true,
 } = {}) {
-  const busy = occupancy(existing.flatMap(flattenTemplate));
+  const busy = occupancy([...existing.flatMap(flattenTemplate), ...existingMeetings]);
   const tasks = [];
   for (const template of templates) for (const offering of offerings) for (const component of templateComponents(template)) {
     const hours = offering.course[HOUR_FIELDS[component]];

@@ -73,7 +73,7 @@ function withCourseDetails(query) {
   return query
     .populate({
       path: 'majors',
-      select: 'name faculty',
+      select: 'name faculty requiredElectivesBySemester',
       populate: { path: 'faculty', select: 'name' },
     })
     .populate({ path: 'prerequisites', select: 'code name isArchived' })

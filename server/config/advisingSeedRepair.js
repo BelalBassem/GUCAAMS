@@ -181,9 +181,9 @@ export function buildAdvisingRepairPlan(source, legacy, { asOf = new Date(), see
       success.assessmentHistory[0].grade = 'F';
       success.assessmentHistory.push({ attemptNumber: 1, term: makeup._id, grade: success.grade, recordedAt: makeup.termEnd });
     }
-    const standing = calculateStudentStanding({ student, courses: source.courses, terms, records: rows, approvals, asOf });
+    const standing = calculateStudentStanding({ student, majors: source.majors, courses: source.courses, terms, records: rows, approvals, asOf });
     if (standing.standingConfigurationIssues.length || !standing.advisingReasons.length) fail(`Invalid repaired standing: ${student.studentId}: ${standing.standingConfigurationIssues.join('; ')}`);
-    if (profile.startsWith('PROBATION') && !standing.advisingReasons.includes('PROBATION')) fail(`Probation history does not exceed 3.7: ${student.studentId}`);
+    if (profile.startsWith('PROBATION') && !standing.advisingReasons.includes('PROBATION')) fail(`Probation history is below 3.7: ${student.studentId}`);
     for (const row of rows) {
       const course = source.courses.find((course) => idOf(course) === idOf(row.course)); const term = termById.get(idOf(row.term));
       if (dependencyBlocks(course, term, rows, approvals, termById).length) fail(`Invalid prerequisite history: ${student.studentId}/${course.code}`);

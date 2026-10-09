@@ -233,6 +233,10 @@ function CourseForm({ course, majors, catalogue }) {
             <Field label="Course type" required help="Electives and humanities use the same catalogue." error={shown('type')}>
               {(props) => <Select {...props} placeholder="Choose a type" options={COURSE_TYPES} value={form.type} onChange={change('type')} onBlur={blur('type')} />}
             </Field>
+            {form.type === 'ELECTIVE' ? <Alert tone="info" title="Elective choice blocks are set per term">
+              Assign this course to a choice block in Course Offerings when adding or editing its term offering. The coordinator sets the block’s lecture and tutorial times under Schedule Templates → Electives.
+              <div className="mt-2"><Button size="sm" to={course ? `/offerings/new?course=${course.id}` : '/offerings'}>Open Course Offerings</Button></div>
+            </Alert> : null}
             <div className="grid gap-4 sm:grid-cols-3">
               {HOURS.map(({ key, label }) => (
                 <Field key={key} label={label} required error={shown(key)}>

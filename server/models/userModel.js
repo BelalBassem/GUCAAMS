@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { TEACHING_ROLES, teachingMajorCode } from '../config/teachingMajors.js';
+import { ACADEMIC_STANDINGS, academicStandingForGpa } from '../config/studentGpa.js';
 
 // 'staff' is an ordinary staff member. A Coordinator adds a staff member to the advising system,
 // which makes their role 'advisor', and removing them makes it 'staff' again (#11, #12).
@@ -65,7 +66,7 @@ const userSchema = new mongoose.Schema(
     major: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
     teachingMajor: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
     currentSemester: { type: Number, min: 1 },
-    academicStanding: { type: String, trim: true },
+    academicStanding: { type: String, trim: true, enum: Object.values(ACADEMIC_STANDINGS) },
     // Derived from completed graded AcademicRecords; never accepted from profile input.
     gpa: { type: Number, min: 0.7, max: 5 },
     // Current advisor, set by advisor assignment (#14); only applies to advising students
@@ -107,6 +108,14 @@ const userSchema = new mongoose.Schema(
 
 // Used when an advisor is removed and when filtering students by advisor
 userSchema.index({ assignedAdvisor: 1 });
+
+// Initialize new students and keep document saves consistent with GPA changes.
+// Do not use hydration defaults: a legacy missing value must remain visible to backfill.
+userSchema.pre('validate', function () {
+  if (!STUDENT_ROLES.includes(this.role) || !(this.isNew || this.isModified('gpa') || this.isModified('role'))) return;
+  try { this.academicStanding = academicStandingForGpa(this.gpa); }
+  catch (error) { this.invalidate('gpa', error.message); }
+});
 
 // Legacy accounts may lack this until seed:users is run. Validate new values
 // without making unrelated account/password updates depend on a backfill.

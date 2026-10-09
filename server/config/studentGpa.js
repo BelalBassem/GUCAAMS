@@ -9,6 +9,26 @@ export const PASSING_GRADES = Object.freeze(Object.keys(GERMAN_GRADE_TENTHS).fil
 export const FAILURE_GRADES = Object.freeze(['F', 'FF', 'FA', 'FX', 'FC', 'ABS']);
 export const MAKEUP_GRADES = Object.freeze(['F', 'FF', 'FA', 'FX']);
 
+export const ACADEMIC_STANDINGS = Object.freeze({
+  GOOD_STANDING: 'Good Standing',
+  PROBATION: 'Probation',
+});
+
+export function academicStandingForGpa(gpa) {
+  if (gpa == null) return ACADEMIC_STANDINGS.GOOD_STANDING;
+  if (!Number.isFinite(gpa) || gpa < 0.7 || gpa > 5) {
+    throw Object.assign(new Error('GPA must be a number on the German scale or null'), { status: 409 });
+  }
+  return gpa >= 3.7 ? ACADEMIC_STANDINGS.PROBATION : ACADEMIC_STANDINGS.GOOD_STANDING;
+}
+
+// Both display labels and UI codes identify the same stored value.
+export function normalizeAcademicStanding(value) {
+  if (typeof value !== 'string') return null;
+  const code = value.trim().toUpperCase().replace(/\s+/g, '_');
+  return Object.hasOwn(ACADEMIC_STANDINGS, code) ? ACADEMIC_STANDINGS[code] : null;
+}
+
 export const normalizeGermanGrade = (grade) =>
   typeof grade === 'string' ? grade.trim().toUpperCase() : '';
 
@@ -31,13 +51,15 @@ export function calculateStudentGpa(records) {
   }
   return {
     gpa: hours ? weightedTenths / (10 * hours) : null,
-    isProbation: weightedTenths > 37 * hours,
+    isProbation: hours > 0 && weightedTenths >= 37 * hours,
   };
 }
 
 export function studentGpaChanges(student, { gpa, isProbation }) {
   const changes = {};
   if (student.gpa !== gpa) changes.gpa = gpa;
+  const academicStanding = academicStandingForGpa(gpa);
+  if (student.academicStanding !== academicStanding) changes.academicStanding = academicStanding;
   if (student.role === 'normal_student' && isProbation) {
     changes.role = 'advising_student';
     changes.advisingReasons = ['PROBATION'];

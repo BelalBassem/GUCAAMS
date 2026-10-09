@@ -7,7 +7,7 @@ import Course from '../models/courseModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import LegacySchedule from '../models/scheduleModel.js';
 import { getMyProfile, listStudents, getStudentDetails } from '../controllers/userController.js';
-import { listAdvisingStudents, getAdvisingStudent } from '../controllers/advisingStudentController.js';
+import { listAdvisingStudents, getAdvisingStudent, getFilterOptions } from '../controllers/advisingStudentController.js';
 import { overviewAdvisingEvidence } from '../../client/src/utils/advisingEvidence.js';
 
 const id = () => String(new mongoose.Types.ObjectId());
@@ -51,7 +51,7 @@ function fixture(t) {
   const term = { _id: id(), name: 'Winter 2027' };
   const userUpdatedAt = new Date('2026-10-01T00:00:00Z');
   const student = { _id: id(), fullName: 'Assigned Normal', email: 'assigned@student.guc.edu.eg', studentId: '61-0001',
-    role: 'normal_student', isActive: true, major, currentSemester: 7, gpa: 87 / 30, updatedAt: userUpdatedAt };
+    role: 'normal_student', isActive: true, major, currentSemester: 7, gpa: 87 / 30, academicStanding: 'Good Standing', updatedAt: userUpdatedAt };
   const users = [student,
     { ...student, _id: id(), fullName: 'Unassigned Normal', email: 'unassigned@student.guc.edu.eg', studentId: '61-0002', scheduleStatus: 'Schedule Assigned' },
     { ...student, _id: id(), fullName: 'Advising Student', email: 'advising@student.guc.edu.eg', studentId: '61-0003', role: 'advising_student', scheduleStatus: 'Draft' },
@@ -83,6 +83,7 @@ test('probation overview omits current-semester courses for both student detail 
   const student = f.users[2];
   student.currentSemester = 9;
   student.gpa = 3.897;
+  student.academicStanding = 'Probation';
   student.advisingReasons = ['PROBATION'];
   student.advisingEvidence = ['DMET901', 'CSEN903', 'CSEN901'].map((code) => {
     const courseId = id();
@@ -98,6 +99,7 @@ test('probation overview omits current-semester courses for both student detail 
   await getAdvisingStudent({ params: { id: student._id } }, advisor, fail);
   for (const result of [coordinator.body, advisor.body.student]) {
     assert.equal(result.gpa, 3.897);
+    assert.equal(result.academicStanding, 'Probation');
     assert.deepEqual(result.advisingReasons, ['PROBATION']);
     assert.deepEqual(result.advisingEvidence.map((item) => item.recommendedSemester), [9, 9, 9]);
     assert.deepEqual(overviewAdvisingEvidence(result), []);
@@ -184,6 +186,7 @@ test('profiles agree with the student directory for both student roles and omit 
     else {
       assertWorkflow(res.body, index === 0 ? assigned : unassigned);
       assert.equal(res.body.gpa, user.gpa);
+      assert.equal(res.body.academicStanding, user.academicStanding);
     }
     assert.equal(populate.mock.callCount(), user.role === 'advising_student' ? 1 : 0);
   }
@@ -196,6 +199,7 @@ test('student details expose the latest generated group/tutorial assignment or a
     const res = response();
     await getStudentDetails({ params: { id: user._id } }, res);
     assert.equal(res.body.gpa, user.gpa);
+    assert.equal(res.body.academicStanding, user.academicStanding);
     assertWorkflow(res.body, index === 0 ? assigned : unassigned);
     if (index === 0) {
       assert.equal(res.body.schedule.id, f.latest._id);
@@ -225,6 +229,55 @@ test('advising views share assignment workflow while preserving their separate a
       assertWorkflow(row, hasAssignment ? assigned : unassigned);
       assert.equal(row.scheduleStatus, 'Draft');
       assert.equal(row.gpa, advising.gpa);
+      assert.equal(row.academicStanding, advising.academicStanding);
     }
   }
+});
+
+test('both directory APIs accept standing labels/codes and combine standing with search and other filters', async (t) => {
+  const f = fixture(t);
+  const probation = f.users[2];
+  probation.gpa = 3.7;
+  probation.academicStanding = 'Probation';
+  for (const academicStanding of ['Probation', 'PROBATION', ' probation ']) {
+    const all = response();
+    await listStudents({ query: { academicStanding, q: probation.studentId, studentType: 'ADVISING', majorId: f.major._id } }, all);
+    assert.equal(all.statusCode, 200);
+    assert.deepEqual(all.body.map((row) => row.id), [probation._id]);
+    const advising = response();
+    await listAdvisingStudents({ query: { academicStanding, search: probation.studentId, majorId: f.major._id }, user: { _id: id() } }, advising, fail);
+    assert.equal(advising.statusCode, 200);
+    assert.deepEqual(advising.body.students.map((row) => row.id), [probation._id]);
+  }
+  for (const academicStanding of ['Good Standing', 'GOOD_STANDING', ' good   standing ']) {
+    const all = response();
+    await listStudents({ query: { academicStanding } }, all);
+    assert.equal(all.statusCode, 200);
+    assert.equal(all.body.length, 2);
+    const advising = response();
+    await listAdvisingStudents({ query: { academicStanding }, user: { _id: id() } }, advising, fail);
+    assert.equal(advising.statusCode, 200);
+    assert.deepEqual(advising.body.students, []);
+  }
+  for (const academicStanding of ['Academic Warning', 'UNKNOWN', ['PROBATION'], { value: 'PROBATION' }]) {
+    const all = response();
+    await listStudents({ query: { academicStanding } }, all);
+    assert.equal(all.statusCode, 400);
+    const advising = response();
+    await listAdvisingStudents({ query: { academicStanding }, user: { _id: id() } }, advising, fail);
+    assert.equal(advising.statusCode, 400);
+  }
+  const cleared = response();
+  await listAdvisingStudents({ query: { academicStanding: '' }, user: { _id: id() } }, cleared, fail);
+  assert.equal(cleared.body.students.length, 1);
+});
+
+test('advisor filter options expose both academic standings even when none are on probation', async (t) => {
+  const f = fixture(t);
+  t.mock.method(Major, 'find', () => query([f.major]));
+  const res = response();
+  await getFilterOptions({}, res, fail);
+  assert.deepEqual(res.body.academicStandings, [
+    { value: 'GOOD_STANDING', label: 'Good Standing' }, { value: 'PROBATION', label: 'Probation' },
+  ]);
 });
