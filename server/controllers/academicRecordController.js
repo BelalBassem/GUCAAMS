@@ -6,6 +6,7 @@ import Major, { CURRICULUM_LAST_SEMESTER } from '../models/majorModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import PDFDocument from 'pdfkit';
+import { remainingCurriculumCourses, projectTranscript } from '../config/academicHistory.js';
 
 // Mandatory-course candidates (#61)
 const MANDATORY_PASSING_GRADES = new Set([
@@ -190,7 +191,7 @@ export async function getAcademicHistory(req, res) {
     }
 
     // 4. Fetch Academic Records and Course Catalogue
-    const records = await AcademicRecord.find({ student: student._id }).populate('course term');
+    const records = await AcademicRecord.find({ student: student._id }).populate('course term assessmentHistory.term');
     // Prerequisites are loaded as their course codes so they can be shown (#54)
     const catalogue = await Course.find({ majors: majorId }).populate('prerequisites', 'code');
 
@@ -219,10 +220,7 @@ export async function getAcademicHistory(req, res) {
 
     // Archived (deleted) courses are never remaining. A passed archived course
     // still counts toward completed hours, which use the full catalogue below.
-    const remainingCatalogue = catalogue.filter((course) =>
-      !course.isArchived
-      && !passedCourseIds.has(course._id.toString())
-      && !inProgressCourseIds.has(course._id.toString()));
+    const remainingCatalogue = remainingCurriculumCourses(catalogue, { major: majorId, currentSemester: student.currentSemester }, passedCourseIds, inProgressCourseIds);
 
     // Fetch all offerings for these remaining courses in one go
     const offerings = await CourseOffering.find({
@@ -352,61 +350,9 @@ export async function getTranscript(req, res) {
       return res.status(400).json({ error: 'Target user is not an advising student' });
     }
 
-    const records = await AcademicRecord.find({ student: new mongoose.Types.ObjectId(targetStudentId) }).populate('course term');
-
-    // Extract attended academic years
-    const academicYears = [...new Set(
-      records
-        .filter(r => r.term && r.term.name)
-        .map(r => deriveTermDetails(r.term.name)?.academicYear)
-        .filter(Boolean)
-    )].sort().reverse();
-
-    const selectedYearResults = {
-      winter: [],
-      spring: [],
-      summerRound1: [],
-      summerRound2: [],
-      springMakeup: [],
-      summerMakeup: [],
-    };
-
-    const seasonToKey = {
-      'Winter': 'winter',
-      'Spring': 'spring',
-      'Summer Round 1': 'summerRound1',
-      'Summer Round 2': 'summerRound2',
-      'Spring Makeup': 'springMakeup',
-      'Summer Makeup': 'summerMakeup',
-    };
-
-    if (academicYear) {
-      records.forEach(r => {
-        const details = r.term ? deriveTermDetails(r.term.name) : null;
-        if (!details || details.academicYear !== academicYear) return;
-
-        const seasonKey = seasonToKey[details.season];
-        if (!seasonKey) return;
-
-        const recordData = {
-          id: r._id,
-          code: r.course ? r.course.code : 'Unknown',
-          name: r.course ? r.course.name : 'Unknown',
-          creditHours: r.course ? (r.course.lectureHours + r.course.tutorialHours + r.course.labHours) : 0,
-          grade: r.grade,
-          ...(r.courseworkGrade !== undefined ? { courseworkGrade: r.courseworkGrade } : {}),
-          ...(r.assessmentHistory?.length ? { assessmentHistory: r.assessmentHistory } : {}),
-        };
-
-        selectedYearResults[seasonKey].push(recordData);
-      });
-    }
-
-    res.json({
-      studentId: targetStudentId,
-      years: academicYears.map(y => ({ id: y, label: y })),
-      selectedYearResults,
-    });
+    const records = await AcademicRecord.find({ student: new mongoose.Types.ObjectId(targetStudentId) })
+      .populate('course term assessmentHistory.term');
+    res.json({ studentId: targetStudentId, ...projectTranscript(records, academicYear) });
   } catch (error) {
     console.error('Transcript Error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -463,26 +409,18 @@ export async function downloadTranscriptPdf(req, res) {
 
   try {
     // 2. Data Retrieval (Reuse Req #55 semantics)
-    const records = await AcademicRecord.find({ student: new mongoose.Types.ObjectId(targetStudentId) }).populate('course term');
+    const records = await AcademicRecord.find({ student: new mongoose.Types.ObjectId(targetStudentId) }).populate('course term assessmentHistory.term');
     const student = await User.findById(targetStudentId);
 
     if (!student) {
       return res.status(404).json({ error: 'Student not found' });
     }
 
-    // Verify academic year
-    const academicYears = [...new Set(
-      records
-        .filter(r => r.term && r.term.name)
-        .map(r => deriveTermDetails(r.term.name)?.academicYear)
-        .filter(Boolean)
-    )].sort().reverse();
-
+    const { years, selectedYearResults } = projectTranscript(records, academicYear);
     if (!academicYear) {
       return res.status(400).json({ error: 'Academic year is required for PDF download' });
     }
-
-    if (!academicYears.includes(academicYear)) {
+    if (!years.some((year) => year.id === academicYear)) {
       return res.status(400).json({ error: `Student has no records for academic year ${academicYear}` });
     }
 
@@ -511,28 +449,6 @@ export async function downloadTranscriptPdf(req, res) {
     doc.text(`Academic Year: ${academicYear}`);
     doc.moveDown();
 
-    // Results Grouping (Reuse Req #55 buckets)
-    const selectedYearResults = {
-      winter: [], spring: [], summerRound1: [], summerRound2: [], springMakeup: [], summerMakeup: [],
-    };
-
-    const seasonToKey = {
-      'Winter': 'winter',
-      'Spring': 'spring',
-      'Summer Round 1': 'summerRound1',
-      'Summer Round 2': 'summerRound2',
-      'Spring Makeup': 'springMakeup',
-      'Summer Makeup': 'summerMakeup',
-    };
-
-    records.forEach(r => {
-      const details = r.term ? deriveTermDetails(r.term.name) : null;
-      if (details && details.academicYear === academicYear) {
-        const key = seasonToKey[details.season];
-        if (key) selectedYearResults[key].push(r);
-      }
-    });
-
     // Render tables for each season
     const seasons = [
       { key: 'winter', label: 'Winter' },
@@ -547,15 +463,7 @@ export async function downloadTranscriptPdf(req, res) {
       const results = selectedYearResults[season.key];
       if (results.length === 0) return;
 
-      const rows = results.map(r => {
-        const course = r.course;
-        return [
-          course ? course.code : 'Unknown',
-          course ? course.name : 'Unknown',
-          course ? (course.lectureHours + course.tutorialHours + course.labHours) : 0,
-          r.grade || '—',
-        ];
-      });
+      const rows = results.map((row) => [row.code, row.name, row.creditHours, row.grade || '—']);
 
       // Keep the season heading with its column headings and first course:
       // heading + half-line gap + header row (with its gap) + first row (with its gap).

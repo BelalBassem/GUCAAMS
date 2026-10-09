@@ -30,6 +30,13 @@ export function generatedTemplateSchema(tutorial = false) {
     ...(tutorial ? { tutorialNumber: { ...positiveInteger, immutable: true } } : {}),
     plannedStudentCount: { ...positiveInteger, max: tutorial ? CAPACITIES.TUTORIAL : CAPACITIES.LECTURE, immutable: true },
     publicationStatus: { type: String, enum: ['draft', 'published'], default: 'draft', required: true },
+    generationPolicy: { type: new mongoose.Schema({
+      version: { type: Number, enum: [1], required: true },
+      targetDaysOff: { type: Number, enum: [0, 1, 2], required: true },
+      searchLimited: { type: Boolean, default: false },
+      offDays: { type: [{ type: String, enum: DAY_FIELDS }], required: true,
+        validate: { validator: (days) => new Set(days).size === days.length, message: 'Off days must be unique' } },
+    }, { _id: false, strict: 'throw' }), default: undefined },
     ...Object.fromEntries(DAY_FIELDS.map((day) => [day, { type: [slot], required: true, default: undefined,
       validate: { validator: (slots) => slots.length === 5 && slots.every(Boolean), message: 'Each day must contain exactly five non-null slots' } }])),
     // Derived, indexed reference protection. Never accepted from API payloads.

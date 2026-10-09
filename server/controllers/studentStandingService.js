@@ -7,13 +7,16 @@ import Major from '../models/majorModel.js';
 import { calculateStudentStanding, standingChanges } from '../config/studentStanding.js';
 
 export async function readStandingContext(studentId, session = null) {
-  const [courses, terms, records, approvals] = await Promise.all([
-    Course.find({}).session(session).lean(),
-    AcademicTerm.find({}).session(session).lean(),
-    AcademicRecord.find({ student: studentId }).session(session).lean(),
-    PrerequisiteApproval.find({ student: studentId, revokedAt: { $exists: false } }).session(session).lean(),
-  ]);
-  return { courses, terms, records, approvals };
+  const queries = {
+    courses: () => Course.find({}).session(session).lean(),
+    terms: () => AcademicTerm.find({}).session(session).lean(),
+    records: () => AcademicRecord.find({ student: studentId }).session(session).lean(),
+    approvals: () => PrerequisiteApproval.find({ student: studentId, revokedAt: { $exists: false } }).session(session).lean(),
+  };
+  const context = {};
+  if (session) for (const [key, read] of Object.entries(queries)) context[key] = await read();
+  else await Promise.all(Object.entries(queries).map(async ([key, read]) => { context[key] = await read(); }));
+  return context;
 }
 export async function readStudentStanding(student, session = null, options = {}) {
   const plain = student.toObject ? student.toObject() : student;

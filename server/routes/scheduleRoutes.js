@@ -3,10 +3,13 @@ import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
 import {
   getMyRegisteredCourses,
   getSwapEligibleGroups,
-  getStudentSchedule
+  getStudentSchedule,
+  downloadMySchedule
 } from '../controllers/scheduleController.js';
 
 const router = Router();
+
+router.get('/download', requireAuth, requireRole('normal_student', 'advising_student'), downloadMySchedule);
 
 // Student's registered courses and slot details (#32, #33)
 router.get('/my-courses', requireAuth, (req, res, next) => {

@@ -60,7 +60,7 @@ export async function getAcademicHistory(studentId) {
     completedHours: student.completedHours,
     remainingHours: student.remainingCreditHours,
     currentSemester: student.currentSemester ?? null,
-    completed: history.completed.map((course) => ({ code: course.code, name: course.name, term: course.term, grade: course.grade ?? null })),
+    completed: history.completed.map((course) => ({ ...course, grade: course.grade ?? null })),
     current: history.inProgress.map((course) => ({ code: course.code, name: course.name, term: course.term })),
     remaining: history.remaining.map(toRemaining),
   }

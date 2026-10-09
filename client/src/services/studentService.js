@@ -28,6 +28,11 @@ const toStudent = (student) => ({
   majorId: student.majorId,
   currentSemester: student.currentSemester,
   academicStanding: toStatus(student.academicStanding),
+  gpa: student.gpa ?? null,
+  advisingReasons: student.advisingReasons ?? [],
+  advisingEvidence: student.advisingEvidence ?? [],
+  classificationHistory: student.classificationHistory ?? [],
+  standingConfigurationIssues: student.standingConfigurationIssues ?? [],
   assignedAdvisor: student.assignedAdvisor ? { ...student.assignedAdvisor, id: String(student.assignedAdvisor.id) } : null,
   workflowStatus: student.studentType === STUDENT_TYPES.ADVISING ? ADVISING_STATUS.NOT_STARTED : toStatus(student.workflowStatus),
   blockingStep: student.blockingStep,
@@ -114,6 +119,7 @@ export async function getAdvisingFilterOptions() {
   return {
     advisors: data.advisors.map((advisor) => ({ value: String(advisor.id), label: advisor.fullName })),
     majors: data.majors.map((major) => ({ value: String(major.id), label: majorCode(major.name) })),
+    advisingReasons: data.advisingReasons ?? [],
     scheduleStatuses: [{ value: statusLabel(ADVISING_STATUS.NOT_STARTED), label: statusLabel(ADVISING_STATUS.NOT_STARTED) }],
     pendingRequestTypes: data.pendingRequestTypes,
   }

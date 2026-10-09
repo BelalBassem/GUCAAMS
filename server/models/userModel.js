@@ -76,6 +76,7 @@ const userSchema = new mongoose.Schema(
       validate: { validator: isUnique, message: 'Advising reasons must be unique' },
     },
     advisingEvidence: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    academicSeedSnapshots: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
     standingConfigurationIssues: { type: [String], default: undefined },
     classificationHistory: { type: [{ _id: false, at: Date, trigger: String,
       previousRole: String, role: String, previousReasons: [String], reasons: [String] }], default: undefined },

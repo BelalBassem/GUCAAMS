@@ -1,11 +1,11 @@
 import { ROLES, STUDENT_TYPES } from '../utils/roles.js'
 import { ADVISING_STATUS, NORMAL_STATUS } from '../utils/statuses.js'
-import { SESSION_TYPES, WEEK_PATTERNS, dayKey } from '../utils/timetable.js'
-import { groupLabel } from '../utils/templates.js'
-import apiClient, { readSession } from './apiClient.js'
+import { SLOTS } from '../utils/timetable.js'
+import { toScheduleSessions as toSessions } from '../utils/scheduleAdapters.js'
+import apiClient, { ApiError, readSession } from './apiClient.js'
 import { toStatus } from './authService.js'
 import { getTerms } from './offeringService.js'
-import { getRooms, roomLocation } from './roomService.js'
+import { getRooms } from './roomService.js'
 
 // Contract status for every function in this file: agreed with Mariam (read
 // from server/controllers/scheduleController.js). Every function calls the
@@ -13,17 +13,15 @@ import { getRooms, roomLocation } from './roomService.js'
 //
 //   schedule:
 //     { available,   false while there is nothing the viewer may see; `sessions` and `courses` are then empty
-//       processed,   true once the schedule is processed; download and print (req 49) are offered only then
+//       processed,   reserved for authoritative advising processing
+//       exportable,  true for an assigned normal schedule; controls download and print
 //       status,      Schedule Assigned / No Schedule Yet for normal students; Not Started for advising students
 //       term,        { id, name ('Winter 2026') }, or null when no term is active
 //       group,       the assigned lecture group, or null when absent
-//       updatedAt,   null: the server does not send it
+//       groupNumber, tutorialNumber, slots, updatedAt: assignment identity and timetable metadata
 //       sessions: [{ id, day ('SAT'...'THU'), slot (1-5), weekPattern, code, name, type ('LECTURE' | 'TUTORIAL' | 'LAB'), room,
 //                    group, groupNumber, tutorialNumber, labNumber, instructors }], missing numbers are null
-//       courses: [{ code, name,
-//                   creditHours,    null when the server sent the timetable only
-//                   type,           null: not sent
-//                   instructors }], null: not sent
+//       courses: [{ id, code, name, creditHours, type, instructors }]
 //     }
 //
 // Generated timetables nest meetings inside slots; legacy timetables use flat slots.
@@ -32,39 +30,11 @@ const PROCESSED = 'processed'
 
 // Server:   [{ courseCode, courseName, slots: [{ meetings: [{ type, day, slot, room, weekPattern }] }] }]
 // A group saved before slots were introduced has no slot and cannot be placed.
-function toSessions(timetable = [], { rooms = [], groupNumber: assignedGroup = null, tutorialNumber: assignedTutorial = null, labNumber: assignedLab = null } = {}) {
-  return timetable.flatMap((course) =>
-    (course.slots?.flatMap((slot) => slot.meetings ?? [slot]) ?? course.meetings ?? [])
-      .filter((slot) => slot.day && slot.slot)
-      .map((slot) => {
-        const type = slot.type.toUpperCase()
-        const day = dayKey(slot.day.charAt(0).toUpperCase() + slot.day.slice(1))
-        const groupNumber = type === SESSION_TYPES.LECTURE ? slot.groupNumber ?? assignedGroup : assignedGroup
-        const tutorialNumber = slot.tutorialNumber ?? assignedTutorial ?? (type === SESSION_TYPES.TUTORIAL ? slot.groupNumber : null) ?? null
-        const labNumber = slot.labNumber ?? (type === SESSION_TYPES.LAB ? slot.tutorialNumber : null) ?? assignedLab ?? assignedTutorial ?? (type === SESSION_TYPES.LAB ? slot.groupNumber : null) ?? null
-        const group = groupLabel(type, groupNumber, type === SESSION_TYPES.LAB ? labNumber : tutorialNumber)
-        const weekPattern = slot.weekPattern ?? WEEK_PATTERNS.EVERY_WEEK
-        return {
-          id: `${day}-${slot.slot}-${course.courseCode}-${type}-${weekPattern}-${group ?? ''}`,
-          day,
-          slot: slot.slot,
-          weekPattern,
-          code: course.courseCode,
-          name: course.courseName,
-          type,
-          group,
-          groupNumber,
-          tutorialNumber,
-          labNumber,
-          roomId: slot.room?._id ?? slot.room,
-          room: roomLocation(slot.room, rooms),
-          instructors: slot.instructors ?? (slot.instructor ? [slot.instructor] : []),
-        }
-      }),
-  )
-}
-
-const toCourses = (timetable = []) => timetable.map((course) => ({ code: course.courseCode, name: course.courseName, creditHours: null, type: null, instructors: null }))
+const toCourses = (timetable = []) => [...new Map(timetable.map((course) => {
+  const id = String(course.courseId ?? course.courseCode)
+  return [id, { id, code: course.courseCode, name: course.courseName,
+    creditHours: course.creditHours ?? null, type: course.courseType?.toUpperCase() ?? null, instructors: null }]
+})).values()]
 
 // The server answers 404 when there is no active term, or no schedule the
 // viewer may see in it. Both mean "nothing to show yet".
@@ -78,19 +48,22 @@ async function getActiveTerm() {
 
 function toSchedule({ term, view, advising, courses, rooms = [], assignment }) {
   if (!view) {
-    return { available: false, processed: false, status: advising ? ADVISING_STATUS.NOT_STARTED : NORMAL_STATUS.NO_SCHEDULE_YET, term, group: null, updatedAt: null, sessions: [], courses: [] }
+    return { available: false, processed: false, exportable: false, status: advising ? ADVISING_STATUS.NOT_STARTED : NORMAL_STATUS.NO_SCHEDULE_YET, term, group: null, groupNumber: null, tutorialNumber: null, slots: SLOTS, updatedAt: null, sessions: [], courses: [] }
   }
-  const processed = view.status === PROCESSED
+  const processed = view.processed === true || view.status === PROCESSED
   const currentAssignment = assignment?.term?.id === term?.id ? assignment : null
   const groupNumber = view.student?.studyGroupNumber ?? view.student?.groupNumber ?? currentAssignment?.groupNumber ?? currentAssignment?.studyGroupNumber ?? null
   const tutorialNumber = view.student?.tutorialNumber ?? currentAssignment?.tutorialNumber ?? null
   return {
     available: true,
     processed,
+    exportable: view.exportable === true,
     status: advising ? ADVISING_STATUS.NOT_STARTED : NORMAL_STATUS.SCHEDULE_ASSIGNED,
-    term,
+    term: view.term ?? term,
     group: groupNumber == null ? null : String(groupNumber),
-    updatedAt: null,
+    groupNumber, tutorialNumber,
+    slots: view.slots ?? SLOTS,
+    updatedAt: view.updatedAt ?? null,
     sessions: toSessions(view.timetable, { rooms, groupNumber, tutorialNumber, labNumber: view.student?.labNumber }),
     courses: courses ?? toCourses(view.timetable),
   }
@@ -111,35 +84,45 @@ export async function getMySchedule() {
     orNothing(apiClient.get(`/schedule/view/${user.id}`)),
     orNothing(apiClient.get('/schedule/my-courses')),
   ])
-  const courses = registered?.courses.map((course) => ({ code: course.code, name: course.name, creditHours: course.creditHours, type: null, instructors: null }))
+  const courses = registered?.courses.map((course) => ({ id: String(course.courseId), code: course.code, name: course.name, creditHours: course.creditHours, type: course.type?.toUpperCase() ?? null, instructors: null }))
   const rooms = view ? await getRooms() : []
   return toSchedule({ term, view, advising: user.role === ROLES.ADVISING_STUDENT, courses, rooms })
-}
-
-const sameWeek = (a, b) => {
-  const signature = (session) => `${session.day}|${session.slot}|${session.code}|${session.type}|${session.room}`
-  const own = new Set(a.map(signature))
-  return a.length === b.length && b.every((session) => own.has(signature(session)))
 }
 
 // GET /schedule/swap-eligible-groups   (normal students only)
 // Published groups in the active term whose course codes exactly match the
 // signed-in student's, each with its weekly schedule (req 34). The server
-// sends the student's group number in their schedule view. Their own group
-// is excluded; older responses fall back to comparing the weekly sessions.
-// Server:   { eligibleGroups: [{ studyGroupNumber, schedule: [same as a timetable] }] }
-// Returns:  { groups: [{ group ('9'), sessions }], ownGroup ('7'), or null when it can't be told apart }
+// returns each lecture/tutorial pair separately, excluding only the assigned pair.
+// Server: { currentAssignment, eligibleGroups: [{ id, groupNumber, studyGroupNumber,
+//           tutorialNumber, schedule: [same as a timetable] }] }
+// Returns: { groups: [{ id, groupNumber, tutorialNumber, sessions }], ownGroup: { groupNumber, tutorialNumber } | null }
 export async function getEligibleSwapGroups() {
   const user = readSession()?.user
   const [eligible, view] = await Promise.all([orNothing(apiClient.get('/schedule/swap-eligible-groups')), orNothing(apiClient.get(`/schedule/view/${user.id}`))])
   const rooms = view || eligible?.eligibleGroups?.length ? await getRooms() : []
-  const all = (eligible?.eligibleGroups ?? []).map((group) => ({ group: String(group.studyGroupNumber), sessions: toSessions(group.schedule, { rooms, groupNumber: group.studyGroupNumber, tutorialNumber: group.tutorialNumber, labNumber: group.labNumber }) }))
-  const ownGroup = view?.student?.studyGroupNumber
-  if (ownGroup != null) return { groups: all.filter((group) => group.group !== String(ownGroup)), ownGroup: String(ownGroup) }
-  const mine = toSessions(view?.timetable, { rooms })
-  const own = all.filter((group) => sameWeek(group.sessions, mine))
-  if (own.length !== 1) return { groups: all, ownGroup: null }
-  return { groups: all.filter((group) => group !== own[0]), ownGroup: own[0].group }
+  const ownGroup = eligible?.currentAssignment ?? (view ? { groupNumber: view.student.groupNumber ?? view.student.studyGroupNumber, tutorialNumber: view.student.tutorialNumber } : null)
+  const groups = (eligible?.eligibleGroups ?? []).map((group) => {
+    const groupNumber = group.groupNumber ?? group.studyGroupNumber
+    return { id: String(group.id ?? `${groupNumber}:${group.tutorialNumber}`), groupNumber, tutorialNumber: group.tutorialNumber,
+      sessions: toSessions(group.schedule, { rooms, groupNumber, tutorialNumber: group.tutorialNumber }) }
+  }).filter((group) => !ownGroup || group.groupNumber !== ownGroup.groupNumber || group.tutorialNumber !== ownGroup.tutorialNumber)
+  return { groups, ownGroup }
+}
+
+// GET /schedule/download (students, own schedule). Assigned normal schedules
+// export immediately. Advising export awaits authoritative processing.
+export async function downloadMySchedulePdf() {
+  try {
+    const { data } = await apiClient.get('/schedule/download', { responseType: 'blob' })
+    return data
+  } catch (error) {
+    const body = error.cause?.response?.data
+    if (body instanceof Blob) {
+      const message = await body.text().then((text) => JSON.parse(text).error).catch(() => null)
+      if (message) throw new ApiError({ message, status: error.status, cause: error.cause })
+    }
+    throw error
+  }
 }
 
 // GET /schedule/view/:studentId   (User id)

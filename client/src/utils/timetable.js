@@ -166,7 +166,7 @@ export function daysOff(sessions = []) {
 // A short signature of what a cell holds, used to mark differences in compare mode.
 export function cellSignature(sessions = []) {
   return sessions
-    .map((s) => `${s.code}|${s.type}|${s.group}`)
+    .map((s) => `${s.courseId ?? s.code}|${s.type}|${s.group}|${s.groupNumber}|${s.tutorialNumber}|${s.labNumber}|${s.room}|${s.weekPattern}`)
     .sort()
     .join(';')
 }

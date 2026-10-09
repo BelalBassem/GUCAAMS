@@ -111,6 +111,21 @@ test('directory filters accept workflow codes, display labels and the existing n
   assert.equal(invalid.statusCode, 400);
 });
 
+test('student directory accepts semester 15 and rejects non-positive or unsafe semester filters', async (t) => {
+  const f = fixture(t);
+  f.users[0].currentSemester = 15;
+  const res = response();
+  await listStudents({ query: { currentSemester: '15', workflowStatus: 'Schedule Assigned' } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.length, 1);
+  assert.equal(res.body[0].currentSemester, 15);
+  for (const currentSemester of ['0', '-1', '1.5', '9007199254740992']) {
+    const invalid = response();
+    await listStudents({ query: { currentSemester } }, invalid);
+    assert.equal(invalid.statusCode, 400);
+  }
+});
+
 test('profiles agree with the student directory for both student roles and omit workflow for staff', async (t) => {
   const f = fixture(t);
   for (const [index, user] of f.users.entries()) {

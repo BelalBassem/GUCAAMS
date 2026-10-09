@@ -5,7 +5,7 @@ import AcademicTerm from '../models/termModel.js';
 import { calculateStudentGpa, GERMAN_GRADE_TENTHS, normalizeGermanGrade } from '../config/studentGpa.js';
 import { MAKEUP_GRADES } from '../config/studentGpa.js';
 import { withCurriculumTransaction } from '../config/offeringTransactions.js';
-import { idOf, dependencyBlocks } from '../config/studentStanding.js';
+import { idOf, dependencyBlocks, expectedTermName, recommendedSemester } from '../config/studentStanding.js';
 import { readStandingContext, recalculateLockedStudentStanding } from './studentStandingService.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 
@@ -48,10 +48,28 @@ export async function recalculateLockedStudentGpa(student, session) {
 function serializeRecord(record) {
   return {
     id: record._id, studentId: record.student, courseId: record.course,
-    termId: record.term, status: record.status, grade: record.grade,
+    termId: record.term, originTermId: record.originTerm, status: record.status, grade: record.grade,
     courseworkGrade: record.courseworkGrade, assessmentHistory: record.assessmentHistory,
     gradeCorrections: record.gradeCorrections,
   };
+}
+
+async function enrollmentOrigin(student, courseId, term, session) {
+  const rows = await AcademicRecord.find({ student: student._id, course: courseId }).select('term originTerm').session(session).lean();
+  const evidence = (student.advisingEvidence ?? []).find((item) => item.courseId === idOf(courseId) && item.originTermId);
+  const termIds = [...rows.flatMap((row) => [row.term, row.originTerm]).filter(Boolean), ...(evidence ? [evidence.originTermId] : []), term._id];
+  if (!rows.length && !evidence) {
+    const courses = await Course.find({ _id: courseId }).session(session).lean();
+    const course = courses.find((row) => idOf(row) === idOf(courseId));
+    const semester = course ? recommendedSemester(course, student.major) : null;
+    if (Number.isInteger(semester) && semester > 0 && semester <= student.currentSemester && ['CORE', 'HUMA'].includes(String(course.courseType).toUpperCase())) {
+      const name = expectedTermName(student, semester);
+      const expected = (await AcademicTerm.find({ name }).session(session).lean()).find((row) => row.name === name);
+      if (expected && new Date(expected.termStart) < new Date(term.termStart)) termIds.push(expected._id);
+    }
+  }
+  const terms = await AcademicTerm.find({ _id: { $in: termIds } }).session(session).lean();
+  return terms.sort((a, b) => new Date(a.termStart) - new Date(b.termStart))[0]?._id ?? term._id;
 }
 
 async function requireRecordReferences(courseId, termId, session) {
@@ -74,6 +92,7 @@ export async function createCompletedAcademicRecord({ studentId, courseId, termI
     }
     const record = new AcademicRecord({
       student: studentId, course: courseId, term: termId,
+      originTerm: await enrollmentOrigin(student, courseId, enrollmentTerm, session),
       status, grade, courseworkGrade,
       ...(grade ? { assessmentHistory: [{ attemptNumber: 0, term: termId, grade, recordedAt: asOf }] } : {}),
     });
@@ -138,7 +157,11 @@ async function validateEnrollment(student, staged, termId, session, asOf) {
 export async function createEnrollments({ studentId, termId, courseIds }, { asOf = new Date() } = {}) {
   return withAcademicRecordTransaction(async (session) => {
     const student = await lockStudentForAcademicRecords(studentId, session);
-    const records = courseIds.map((course) => new AcademicRecord({ student: studentId, course, term: termId, status: 'in-progress' }));
+    const term = await AcademicTerm.findById(termId).session(session);
+    if (!term) fail(404, 'Term not found');
+    const records = [];
+    for (const course of courseIds) records.push(new AcademicRecord({ student: studentId, course, term: termId,
+      originTerm: await enrollmentOrigin(student, course, term, session), status: 'in-progress' }));
     await validateEnrollment(student, records, termId, session, asOf);
     for (const record of records) await record.save({ session });
     return { records: records.map(serializeRecord), student: await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'ENROLLMENT' }) };

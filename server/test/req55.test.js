@@ -67,7 +67,7 @@ function setup(t) {
     state.reads += 1;
     return {
       populate: async (paths) => {
-        assert.equal(paths, 'course term');
+        assert.equal(paths, 'course term assessmentHistory.term');
         return state.records;
       },
     };

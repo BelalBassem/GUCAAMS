@@ -128,7 +128,7 @@ function fixture(t, options = {}) {
   t.mock.method(AcademicRecord, 'find', (filter) => query((populated) => {
     state.writes.push('history-read');
     const ids = filter.student.$in ?? [filter.student];
-    return state.records.filter((row) => ids.some((key) => idOf(key) === idOf(row.student))).map((row) => ({
+    return state.records.filter((row) => ids.some((key) => idOf(key) === idOf(row.student)) && (!filter.course || idOf(row.course) === idOf(filter.course))).map((row) => ({
       ...row, ...(populated ? { course: state.courses.find((entry) => idOf(entry) === idOf(row.course)) ?? null } : {}),
     }));
   }));
@@ -159,7 +159,8 @@ function fixture(t, options = {}) {
   t.mock.method(AcademicTerm, 'findById', (key) => query(() => state.terms.find((row) => idOf(row) === idOf(key)) ?? null));
   t.mock.method(AcademicRecord, 'deleteOne', async (filter, settings) => { checkSession(settings.session); state.records = state.records.filter((row) => idOf(row) !== idOf(filter._id)); return { deletedCount: 1 }; });
   t.mock.method(AcademicTerm, 'exists', (filter) => query(() => state.terms.some((row) => idOf(row) === idOf(filter._id))));
-  t.mock.method(AcademicTerm, 'find', () => query(() => [...state.terms]));
+  t.mock.method(AcademicTerm, 'find', (filter) => query(() => state.terms.filter((row) => (!filter?.name || (filter.name.$in ? filter.name.$in.includes(row.name) : row.name === filter.name))
+    && (!filter?._id?.$in || filter._id.$in.some((key) => idOf(row) === idOf(key))))));
   t.mock.method(AcademicTerm, 'createIndexes', async () => []);
   t.mock.method(AcademicTerm, 'insertMany', async (rows, settings) => {
     checkSession(settings.session);
@@ -175,7 +176,7 @@ test('creating a completed grade locks the student and persists the full weighte
   assert.equal(result.record.grade, 'D');
   assert.equal(result.student.gpa, 61 / 40);
   assert.equal(state.users[0].gpa, result.student.gpa);
-  assert.deepEqual(state.writes, ['student-lock', 'record', 'history-read', 'gpa']);
+  assert.deepEqual(state.writes, ['student-lock', 'history-read', 'record', 'history-read', 'gpa']);
   assert.equal(state.transactions, 1);
 });
 
@@ -187,6 +188,20 @@ test('a new GPA above 3.7 converts normal students to advising with PROBATION', 
   assert.deepEqual(result.student.advisingReasons, ['PROBATION']);
   assert.equal(state.users[0].role, 'advising_student');
   assert.deepEqual(state.users[0].advisingReasons, ['PROBATION']);
+});
+
+test('a first late enrollment retains the expected origin of a previously unregistered course', async (t) => {
+  const originId = id();
+  fixture(t, { users: [{ _id: studentId, role: 'normal_student', studentId: '67-1234', currentSemester: 3 }],
+    courses: [{ ...course(), code: 'COURSE101', courseType: 'CORE', majors: [majorId], recommendedSemesters: [{ major: majorId, semester: 1 }] }],
+    terms: [{ _id: originId, name: 'Winter 2025', termStart: new Date('2025-09-01Z'), termEnd: new Date('2026-01-15Z') },
+      { _id: termId, name: 'Winter 2026', isActive: true, termStart: new Date('2026-09-01Z'), termEnd: new Date('2027-01-15Z') },
+      { _id: id(), name: 'Summer Makeup 2026', termStart: new Date('2026-08-01Z'), termEnd: new Date('2026-08-31Z'), makeupAttemptNumber: 2, makeupForTerms: [originId] },
+      { _id: id(), name: 'Summer Makeup 2027', termStart: new Date('2027-08-01Z'), termEnd: new Date('2027-08-31Z'), makeupAttemptNumber: 2, makeupForTerms: [termId] }] });
+  const result = await createCompletedAcademicRecord({ studentId, courseId, termId, grade: 'F' }, { asOf: new Date('2026-10-09Z') });
+  assert.equal(String(result.record.originTermId), originId);
+  assert.equal(result.student.advisingEvidence[0].originTerm, 'Winter 2025');
+  assert.equal(result.student.advisingEvidence[0].overdue, true);
 });
 
 test('grade assignment completes an existing record, corrections recalculate GPA, and advising conversion is not reversed', async (t) => {

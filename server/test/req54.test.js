@@ -17,6 +17,7 @@ const MAJOR_ID = '333333333333333333333333';
 const id = (n) => String(n).padStart(24, 'a');
 const course = (n, code, lectureHours, tutorialHours, labHours, prerequisites = []) => ({
   _id: id(n), code, name: `${code} name`, lectureHours, tutorialHours, labHours, prerequisites,
+  majors: [MAJOR_ID], recommendedSemesters: [{ major: MAJOR_ID, semester: 1 }],
 });
 
 // Catalogue of the student's major, one course per history case.
@@ -92,7 +93,7 @@ function setup(t) {
     assert.deepEqual(filter, { student: STUDENT_ID });
     return {
       populate: async (paths) => {
-        assert.equal(paths, 'course term');
+        assert.equal(paths, 'course term assessmentHistory.term');
         return state.records;
       },
     };

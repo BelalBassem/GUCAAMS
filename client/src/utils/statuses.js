@@ -130,11 +130,17 @@ export function statusOptions(dictionary) {
 
 export const ADVISING_REASONS = [
   { value: 'PROBATION', label: 'Probation' },
-  { value: 'FAILED_COURSES', label: 'More than two failed courses in a season' },
+  { value: 'FAILED_COURSES', label: 'Three or more overdue unpassed courses' },
+  { value: 'SPRING_INTAKE', label: 'Spring intake' },
+  { value: 'PREREQUISITE_BLOCKED', label: 'Overdue prerequisite blocks progression' },
+  { value: 'ADVANCED_COURSES', label: 'Courses taken ahead of the curriculum' },
   { value: 'UNATTENDED_COURSES', label: 'Unattended courses' },
   { value: 'UNDECLARED_MAJOR', label: 'Undeclared CS or DMET major' },
   { value: 'TRANSFER', label: 'Transfer from another major or university' },
 ]
+
+export const NO_ADVISING_REASON = 'NO_CURRENT_REASON'
+export const advisingReasonLabel = (value) => ADVISING_REASONS.find((reason) => reason.value === value)?.label ?? value
 
 export const MAJORS = [
   { value: 'CS', label: 'CS' },

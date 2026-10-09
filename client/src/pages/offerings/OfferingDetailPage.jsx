@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import ErrorState from '../../components/ErrorState.jsx'
+import EmptyState from '../../components/EmptyState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
+import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Avatar from '../../components/ui/Avatar.jsx'
 import Badge from '../../components/ui/Badge.jsx'
@@ -12,7 +14,7 @@ import Card from '../../components/ui/Card.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useToast } from '../../hooks/useToast.js'
-import { deleteOffering, getInstructorAccounts, getOffering, setOfferingPublication, updateOffering } from '../../services/offeringService.js'
+import { deleteOffering, getInstructorAccounts, getOffering, getOfferingSchedule, setOfferingPublication, updateOffering } from '../../services/offeringService.js'
 import { cn } from '../../utils/cn.js'
 import { plural } from '../../utils/formatters.js'
 import { INSTRUCTOR_TYPE_FOR, hoursSummary, instructorsOfType, rosterGaps, taughtTypes, weeklyHours } from '../../utils/offerings.js'
@@ -38,6 +40,7 @@ export default function OfferingDetailPage() {
   const queryKey = ['offerings', 'detail', offeringId]
   const { data: offering, isPending, error, refetch } = useQuery({ queryKey, queryFn: () => getOffering(offeringId), retry: false })
   const accounts = useQuery({ queryKey: ['instructor-accounts'], queryFn: getInstructorAccounts, enabled: dialog === 'edit' })
+  const scheduleQuery = useQuery({ queryKey: ['offerings', 'schedule', offeringId], queryFn: () => getOfferingSchedule(offeringId), enabled: Boolean(offering), retry: false })
   const listPath = offering ? `/offerings?term=${offering.termId}` : '/offerings'
 
   // Every change returns the offering; the list is refreshed too.
@@ -228,6 +231,17 @@ export default function OfferingDetailPage() {
           </Card>
         </aside>
       </div>
+
+      <Card>
+        <Card.Header title="Available slots" description="Lecture, tutorial and lab options. Counts reflect assigned students; remaining seats use the full group capacity." actions={<Button size="sm" onClick={() => scheduleQuery.refetch()} loading={scheduleQuery.isFetching}>Refresh slots</Button>} />
+        <Card.Body>
+          {scheduleQuery.isPending ? <Skeleton className="h-80 w-full rounded-lg" /> : scheduleQuery.error ? (
+            <ErrorState title="Couldn't load offering slots" error={scheduleQuery.error} onRetry={scheduleQuery.refetch} />
+          ) : scheduleQuery.data.sessions.length ? (
+            <WeeklyTimetable mode="options" sessions={scheduleQuery.data.sessions} slots={scheduleQuery.data.slots} label={`${code} available slots for ${offering.termName}`} />
+          ) : <EmptyState icon="calendar" title="No generated slots yet" description="Slots appear after the coordinator generates schedules containing this offering." />}
+        </Card.Body>
+      </Card>
 
       {dialog === 'edit' ? (
         <OfferingEditDialog

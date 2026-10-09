@@ -65,12 +65,14 @@ export default function StudentsPage() {
     .sort().map((value) => ({ value, label: value }))
   // Majors come from the records, as the server names them.
   const majors = [...new Set(records.map((row) => row.major).filter(Boolean))].sort().map((value) => ({ value, label: value }))
+  const semesters = [...new Set([...SEMESTERS, ...records.map((row) => Number(row.currentSemester))
+    .filter((value) => Number.isSafeInteger(value) && value > 0)])].sort((a, b) => a - b)
   const filters = [
     { key: 'studentType', label: 'Type', options: Object.values(STUDENT_TYPES).map((value) => ({ value, label: STUDENT_TYPE_LABELS[value] })) },
     { key: 'major', label: 'Major', options: majors },
     { key: 'workflowStatus', label: 'Workflow status', options: WORKFLOW_STATUS_OPTIONS },
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned (advising students)' }, ...advisors] },
-    { key: 'currentSemester', label: 'Semester', options: SEMESTERS.map((value) => ({ value, label: `Semester ${value}` })) },
+    { key: 'currentSemester', label: 'Semester', options: semesters.map((value) => ({ value, label: `Semester ${value}` })) },
     { key: 'academicStanding', label: 'Standing', options: statusOptions(ACADEMIC_STANDING) },
     { key: 'blockingStep', label: 'Blocking step', options: [{ value: NONE, label: 'None' }, ...blockingSteps] },
     { key: 'accountStatus', label: 'Account status', options: statusOptions(ACCOUNT_STATUS) },

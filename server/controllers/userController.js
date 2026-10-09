@@ -124,8 +124,8 @@ function parseStudentFilters(query) {
         break;
       case 'currentSemester': {
         const semester = Number(value);
-        if (!/^\d+$/.test(value) || semester < 1 || semester > 10) {
-          return { error: 'currentSemester must be a whole number from 1 to 10' };
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(semester) || semester < 1) {
+          return { error: 'currentSemester must be a positive whole number' };
         }
         conditions.push({ currentSemester: semester });
         break;

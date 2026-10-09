@@ -10,8 +10,9 @@ import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { TEACHING_SLOTS } from '../config/teachingTimetable.js';
 import {
   DAY_FIELDS, CAPACITIES, NORMAL_CAPACITIES, HOUR_FIELDS, balancedSizes, emptyDays, eligibleOffering,
-  placeMeetings, validateTimetables, combineDays, idOf, sameCohort, scheduleError,
+  validateTimetables, combineDays, idOf, sameCohort, scheduleError,
 } from '../config/generatedTimetable.js';
+import { placeWithDaysOff, dayOffSummary, validateSharedDaysOff, daysOff } from '../config/generatedDaysOff.js';
 
 const plain = (document) => document.toObject ? document.toObject() : document;
 export const termState = async (termId, session) => ({
@@ -82,14 +83,17 @@ export async function generateTemplates(kind, cohort) {
       }
     }
     const existing = [...state.lectures, ...state.tutorials];
-    placeMeetings(documents, offerings, state.rooms, existing);
+    const generation = placeWithDaysOff(kind, documents, offerings, state.rooms, existing);
     validateTimetables([...existing, ...documents], state.offerings, state.rooms);
     const models = documents.map((document) => new Model({ ...document, offeringIds: offerings.map((offering) => offering._id) }));
     for (const document of models) await document.validate();
     // All scheduling/validation precedes writes, and the term lock prevents races.
     for (const document of models) await document.save({ session });
     const templates = models.map(plain).map((template) => kind === 'LECTURE' ? template : withCombinedSchedule(template, state.lectures));
-    return { templates, studentCount, groupCount, subgroupCount,
+    const summary = kind === 'LECTURE' ? dayOffSummary(documents, [])
+      : dayOffSummary(state.lectures.filter((row) => sameCohort(row, cohort)), documents);
+    if (kind === 'LECTURE' && generation.targetDaysOff < 2) summary.warnings.push(`Lecture placement reserves ${generation.targetDaysOff} teaching day(s) off for the final schedules.`);
+    return { templates, studentCount, groupCount, subgroupCount, dayOffSummary: summary, warnings: summary.warnings,
       capacities: CAPACITIES, normalCapacities: NORMAL_CAPACITIES, slots: TEACHING_SLOTS };
   }, { lockCurriculum: true });
 }
@@ -108,6 +112,19 @@ export async function editTemplate(kind, id, changes) {
     await document.validate();
     const templates = [...state.lectures, ...state.tutorials].filter((template) => idOf(template) !== idOf(document));
     validateTimetables([...templates, plain(document)], state.offerings, state.rooms);
+    const cohortLectures = [...templates, plain(document)].filter((row) => row.tutorialNumber == null && sameCohort(row, document));
+    const cohortTutorials = [...templates, plain(document)].filter((row) => row.tutorialNumber != null && sameCohort(row, document));
+    if (cohortLectures.some((row) => row.generationPolicy) || cohortTutorials.some((row) => row.generationPolicy)) {
+      validateSharedDaysOff(cohortLectures, cohortTutorials);
+      if (kind === 'LECTURE' && !cohortTutorials.length && document.generationPolicy) {
+        const free = daysOff([plain(document)]);
+        if (free.length < document.generationPolicy.targetDaysOff) throw scheduleError('Lecture meetings leave too few days off for the final schedule target', 'DAYS_OFF_CONFLICT');
+        if (document.generationPolicy.offDays.some((day) => !free.includes(day))) document.generationPolicy.offDays = free.slice(0, document.generationPolicy.targetDaysOff);
+      }
+      if (kind !== 'LECTURE' && document.generationPolicy) document.generationPolicy.offDays = daysOff([
+        cohortLectures.find((row) => row.groupNumber === document.groupNumber), plain(document),
+      ]);
+    }
     await document.save({ session });
     const template = plain(document);
     return kind === 'LECTURE' ? { template } : { template, combinedSchedule: withCombinedSchedule(template, state.lectures).combinedSchedule };
@@ -121,7 +138,9 @@ export async function listTemplates(kind, filter) {
     const lectures = (await Lecture.find(filter)).map(plain);
     templates = templates.map((template) => withCombinedSchedule(template, lectures));
   }
-  return { templates,
+  const lectures = kind === 'LECTURE' ? templates : (await Lecture.find(filter)).map(plain);
+  const tutorials = kind === 'LECTURE' ? (await Tutorial.find(filter)).map(plain) : templates;
+  return { templates, dayOffSummary: dayOffSummary(lectures, tutorials),
     capacities: CAPACITIES, normalCapacities: NORMAL_CAPACITIES, slots: TEACHING_SLOTS };
 }
 

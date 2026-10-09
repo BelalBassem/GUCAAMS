@@ -11,7 +11,7 @@ import Checkbox from '../../components/ui/Checkbox.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { getAdvisingFilterOptions, getAdvisingStudents } from '../../services/studentService.js'
 import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
-import { ADVISING_REASONS } from '../../utils/statuses.js'
+import { ADVISING_REASONS, NO_ADVISING_REASON } from '../../utils/statuses.js'
 
 const EMPTY_ROWS = []
 // The server's value for "no assigned advisor" (?advisorId=none).
@@ -20,7 +20,6 @@ const PAGE_SIZES = [10, 25, 50]
 const FILTER_KEYS = ['advisorId', 'majorId', 'advisingReason', 'scheduleStatus', 'pendingRequestType']
 const SORT_KEYS = ['fullName', 'studentId', 'updatedAt']
 const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', updatedAt: 'last update' }
-const REASON_LABELS = Object.fromEntries(ADVISING_REASONS.map(({ value, label }) => [value, label]))
 
 // Requirements 50-53: all advising students, not only this advisor's students.
 // The whole list is read once (studentService.getAdvisingStudents) and
@@ -71,6 +70,16 @@ export default function AdvisingStudentsPage() {
   if (user?.id) advisorMap.set(String(user.id), { value: user.id, label: `${user.fullName} (me)` })
   const advisors = [...advisorMap.values()].sort((a, b) => a.label.localeCompare(b.label))
   const requests = new Map(pendingRequestOptions.map((option) => [String(option.value), option]))
+  const reasons = new Map((options.data?.advisingReasons?.length ? options.data.advisingReasons : ADVISING_REASONS).map((option) => [option.value, option]))
+  for (const row of records) for (const reason of row.advisingReasons ?? []) {
+    if (!reasons.has(reason)) reasons.set(reason, { value: reason, label: reason })
+  }
+  const reasonLabels = Object.fromEntries([...reasons.values()].map(({ value, label }) => [value, label]))
+  const reasonOptions = [...reasons.values(), { value: NO_ADVISING_REASON, label: 'No current reason — advising classification retained' }].map((option) => ({
+    ...option,
+    label: `${option.label} (${records.filter((row) => option.value === NO_ADVISING_REASON ? !row.advisingReasons?.length : row.advisingReasons?.includes(option.value)).length})`,
+  }))
+  const coveredCount = records.filter((row) => !row.advisingReasons?.length || row.advisingReasons.some((reason) => reasons.has(reason))).length
   // Dynamic request categories come from integration, rather than inventing
   // private status constants in this page.
   for (const row of records) {
@@ -81,7 +90,7 @@ export default function AdvisingStudentsPage() {
   const filters = [
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned' }, ...advisors] },
     { key: 'majorId', label: 'Major', options: majorOptions },
-    { key: 'advisingReason', label: 'Advising reason', options: ADVISING_REASONS },
+    { key: 'advisingReason', label: 'Advising reason', options: reasonOptions },
     { key: 'scheduleStatus', label: 'Schedule status', options: scheduleStatusOptions },
     { key: 'pendingRequestType', label: 'Pending request', options: [...requests.values()] },
   ].map((filter) => {
@@ -97,7 +106,7 @@ export default function AdvisingStudentsPage() {
     if (values.majorId && String(row.majorId ?? '') !== values.majorId) return false
     // Match the same advising state shown in the Workflow status column.
     if (values.scheduleStatus && row.scheduleStatus !== values.scheduleStatus) return false
-    if (values.advisingReason && !(row.advisingReasons ?? []).includes(values.advisingReason)) return false
+    if (values.advisingReason && (values.advisingReason === NO_ADVISING_REASON ? Boolean(row.advisingReasons?.length) : !(row.advisingReasons ?? []).includes(values.advisingReason))) return false
     if (values.pendingRequestType && !(row.pendingRequestTypes ?? []).includes(values.pendingRequestType)) return false
     return true
   }).sort((a, b) => {
@@ -116,7 +125,7 @@ export default function AdvisingStudentsPage() {
     { key: 'major', header: 'Major' },
     { key: 'currentSemester', header: 'Sem', mono: true },
     { key: 'advisor', header: 'Assigned advisor', render: (row) => row.assignedAdvisor?.fullName ?? 'Not assigned' },
-    { key: 'advisingReasons', header: 'Advising reason', render: (row) => <span className="whitespace-normal">{(row.advisingReasons ?? []).map((value) => REASON_LABELS[value] ?? value).join(', ') || 'Not available'}</span> },
+    { key: 'advisingReasons', header: 'Advising reason', render: (row) => <span className="whitespace-normal">{(row.advisingReasons ?? []).map((value) => reasonLabels[value] ?? value).join(', ') || 'No current reason — advising classification retained'}</span> },
     { key: 'workflowStatus', header: 'Workflow status', render: (row) => <StatusBadge status={row.workflowStatus} /> },
     { key: 'blockingStep', header: 'Blocking step', render: (row) => row.blockingStep || 'None' },
     { key: 'updatedAt', header: 'Last update', sortable: true, render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
@@ -132,6 +141,7 @@ export default function AdvisingStudentsPage() {
       >
         <Checkbox checked={myStudents} disabled={!user?.id} onChange={(event) => updateParams({ advisorId: event.target.checked ? user.id : '' })}>My assigned students</Checkbox>
       </FilterBar>
+      {connected && !loading && !error ? <p className="mb-4 text-small text-ink-muted">Reason filters cover {coveredCount} of {records.length} students. Students can have multiple reasons, so reason counts overlap. Counts use the full directory.</p> : null}
       <DataTable
         columns={columns} rows={rows} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load advising students"
         caption="Advising students, assigned advisors and scheduling workflow status"

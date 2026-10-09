@@ -15,6 +15,7 @@ import { useToast } from '../../hooks/useToast.js'
 import { assignAdvisor, getAdvisors } from '../../services/advisorService.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
+import { advisingReasonLabel } from '../../utils/statuses.js'
 
 // Loay owns this action. Until his component is supplied, show a clear
 // unavailable state rather than implementing account activation here.
@@ -71,8 +72,8 @@ export default function StudentOverviewTab({ student }) {
       await assignAdvisor({ studentId: student.id, advisorId: selected.id })
       // Wait for the hub's student, so the card shows the new advisor before the
       // dialog closes; the Students list shows the advisor too.
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ['student', student.id] }), queryClient.invalidateQueries({ queryKey: ['students'] })])
-      toast.success(reassigning ? 'Advisor reassigned' : 'Advisor assigned', { description: `${selected.fullName} is now assigned to ${student.fullName}.` })
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ['student', student.id] }), queryClient.invalidateQueries({ queryKey: ['students'] }), queryClient.invalidateQueries({ queryKey: ['advising-students'] })])
+      toast.success(reassigning ? 'Advisor reassigned' : 'Advisor assigned', { description: `${selected.fullName} (${selected.email}) is now assigned to ${student.fullName}.` })
       setOpen(false)
     } catch (error) {
       setSaveError(error?.message || 'The advisor could not be assigned. Try again.')
@@ -95,12 +96,25 @@ export default function StudentOverviewTab({ student }) {
               <Detail label="Major">{student.major ?? 'Not available'}</Detail>
               <Detail label="Current semester" mono>{student.currentSemester ?? 'Not available'}</Detail>
               <Detail label="Academic standing">{student.academicStanding ? <StatusBadge status={student.academicStanding} /> : 'Not available'}</Detail>
+              <Detail label="GPA (German scale)" mono>{student.gpa == null ? 'No graded courses yet' : Number(student.gpa).toFixed(3)}</Detail>
               <Detail label="Account status">{student.accountStatus ? <StatusBadge status={student.accountStatus} /> : 'Not available'}</Detail>
             </dl>
           </Card.Body>
           {user?.role === ROLES.ADMINISTRATOR ? <Card.Footer><Suspense fallback={<Skeleton className="h-8 w-40" />}><AccountStatusAction student={student} /></Suspense></Card.Footer> : null}
         </Card>
         <div className="flex flex-col gap-5">
+          {advising ? <Card>
+            <Card.Header title="Advising reasons" />
+            <Card.Body className="flex flex-col gap-3">
+              {student.advisingReasons?.length ? <ul className="list-disc space-y-1 pl-5">{student.advisingReasons.map((reason) => <li key={reason}>{advisingReasonLabel(reason)}{reason === 'PROBATION' && student.gpa != null ? ` — GPA ${Number(student.gpa).toFixed(3)} exceeds 3.7` : reason === 'SPRING_INTAKE' ? ` — student ID ${student.studentId}` : ''}</li>)}</ul> : <p>No current reason. The previous advising classification is retained.</p>}
+              {student.advisingEvidence?.length ? <ul className="space-y-2 text-small text-ink-muted">{student.advisingEvidence.map((item, index) => <li key={`${item.courseId}-${item.source}-${index}`}>
+                {item.courseCode ?? 'Registered course'}: {item.source === 'PREREQUISITE_BLOCKED' ? 'blocked by an overdue prerequisite' : item.source === 'ADVANCED_COURSES' ? 'registered ahead of its curriculum semester' : item.source === 'UNREGISTERED' ? 'not registered' : item.source === 'UNATTENDED' ? 'not attended' : 'not passed'}
+                {item.prerequisiteCodes?.length ? ` (${item.prerequisiteCodes.join(', ')})` : ''}{item.termName ? ` · ${item.termName}` : ''}
+                {item.originTerm ? ` · Origin: ${item.originTerm}` : ''}{item.grades?.length ? ` · Grades: ${item.grades.join(', ')}` : ''}{item.deadline ? ` · Makeup deadline: ${formatDateTime(item.deadline)}${item.overdue ? ' (overdue)' : ''}` : ''}
+              </li>)}</ul> : null}
+              {student.standingConfigurationIssues?.length ? <Alert tone="warning" title="Standing needs calendar or curriculum configuration">{student.standingConfigurationIssues.join('; ')}</Alert> : null}
+            </Card.Body>
+          </Card> : null}
           <Card>
             <Card.Header title="Scheduling workflow" />
             <Card.Body className="flex flex-col gap-4">
@@ -126,14 +140,14 @@ export default function StudentOverviewTab({ student }) {
         description={`Choose an advisor for ${student.fullName}.`}
         footer={<><Button onClick={close} disabled={saving}>Cancel</Button><Button variant="primary" type="submit" form="assign-student-advisor" loading={saving} disabledReason={unavailable || (unchanged ? validation : undefined)}>{reassigning ? 'Reassign advisor' : 'Assign advisor'}</Button></>}
       >
-        <dl><Detail label="Current advisor">{currentAdvisor?.fullName ?? 'Not assigned'}</Detail></dl>
+        <dl><Detail label="Current advisor">{currentAdvisor ? `${currentAdvisor.fullName} (${currentAdvisor.email})` : 'Not assigned'}</Detail></dl>
         <Alert title="Existing records are preserved.">Assignment changes keep the student's schedule, requests, plans and advisor history.</Alert>
         {advisorsError ? <Alert tone="danger" title="Couldn't load advisors." action={onRetryAdvisors ? <Button size="sm" onClick={onRetryAdvisors}>Try again</Button> : undefined}>{advisorsError.message ?? 'Try loading the advisor list again.'}</Alert> : null}
         {saveError ? <Alert tone="danger" title="Assignment failed.">{saveError}</Alert> : null}
         {unavailable ? <p className="text-small text-ink-muted">{unavailable}.</p> : null}
         <form id="assign-student-advisor" onSubmit={submit} noValidate>
-          <Field label="Advisor" required error={touched ? validation : null} help={selected?.email}>
-            {(props) => <Select {...props} required placeholder="Choose an advisor" value={advisorId} disabled={saving || advisorsLoading || Boolean(advisorsError)} options={eligibleAdvisors.map((advisor) => ({ value: advisor.id, label: advisor.fullName }))} onBlur={() => setTouched(true)} onChange={(event) => { setAdvisorId(event.target.value); setSaveError(null) }} />}
+          <Field label="Advisor name and GUC email" required error={touched ? validation : null} help={selected ? `Confirm ${selected.fullName} (${selected.email}) before saving.` : 'Choose an advisor by name and email.'}>
+            {(props) => <Select {...props} required placeholder="Choose an advisor" value={advisorId} disabled={saving || advisorsLoading || Boolean(advisorsError)} options={eligibleAdvisors.map((advisor) => ({ value: advisor.id, label: `${advisor.fullName} — ${advisor.email}` }))} onBlur={() => setTouched(true)} onChange={(event) => { setAdvisorId(event.target.value); setSaveError(null) }} />}
           </Field>
         </form>
       </Modal>

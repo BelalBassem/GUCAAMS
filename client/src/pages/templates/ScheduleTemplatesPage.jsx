@@ -143,7 +143,7 @@ export default function ScheduleTemplatesPage() {
       queryClient.invalidateQueries({ queryKey: ['schedule-templates'] })
       setConfirming(null)
       const groups = kind === LECTURE ? plural(result.groupCount, 'lecture group') : `${plural(result.subgroupCount, 'tutorial group')} in ${plural(result.groupCount, 'lecture group')}`
-      toast.success(`Generated the ${KIND_TEXT[kind].noun} of ${cohortName}`, { description: `${groups} for ${plural(result.studentCount, 'student')}` })
+      toast.success(`Generated the ${KIND_TEXT[kind].noun} of ${cohortName}`, { description: `${groups} for ${plural(result.studentCount, 'student')}${result.warnings?.length ? `. ${result.warnings.join(' ')}` : ''}` })
     },
     onError: refreshAfter,
   })
@@ -292,6 +292,9 @@ export default function ScheduleTemplatesPage() {
         </Card>
       ) : (
         <>
+          {templates.data?.dayOffSummary?.targetDaysOff != null ? <Alert tone={templates.data.dayOffSummary.warnings?.length ? 'warning' : 'info'} title={tutorials.length ? `Final schedules: ${templates.data.dayOffSummary.achievedDaysOff ?? 'pending'} teaching days off` : `Final schedule target: ${templates.data.dayOffSummary.targetDaysOff} teaching days off`}>
+            Every tutorial in a lecture group shares its off days. All groups in this major and semester share the same number of days off. {templates.data.dayOffSummary.warnings?.join(' ')}
+          </Alert> : null}
           {published ? (
             <Alert tone="locked" icon="info" title="These schedules are published.">
               Students were assigned to them, so they can no longer be changed. To start over, unassign every student, delete the cohort's schedules and generate them again.

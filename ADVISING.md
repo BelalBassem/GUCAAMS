@@ -2,6 +2,19 @@
 
 Compiled: 8 October 2026.
 
+## Confirmed project implementation rules — 9 October 2026
+
+These user-confirmed backend rules take precedence for this project. They are not revisions to the published university policies quoted below.
+
+- Probation advising begins when unrounded course-hour-weighted GPA exceeds 3.7. F/FF/FA/FX/FC/ABS each have value 5.0; F/FF/FA/FX allow makeup, FC/ABS do not.
+- Three distinct required/registered courses unpassed after their original second-makeup cycle cause FAILED_COURSES advising. Winter 2026's cycle ends at Summer Makeup 2027. The published first-makeup trigger below is not the project's configured trigger.
+- Missing registrations, early drops, attendance failures and missed semesters contribute through their courses to that same threshold, without separate reasons. Unregistered courses have no fabricated grade or AcademicRecord.
+- One overdue unpassed prerequisite independently causes PREREQUISITE_BLOCKED when it blocks a required current-semester course without approval. Coursework A+ through D requires explicit assigned-advisor approval; instructor exemptions are recorded. Registration approvals remain required during the first year.
+- Intake prefixes repeat Winter/Spring/Summer. Prefix modulo 3 equal to 2 causes SPRING_INTAKE; Winter/Summer alone does not. The current anchor is 70 = Winter 2026.
+- Later-curriculum courses taken early cause ADVANCED_COURSES. Multiple reasons coexist. Corrections resolve calculated reasons while retaining history, and never automatically return a student to normal.
+
+See [the backend standing handoff](server/STUDENT_STANDING_HANDOFF.md) for models, APIs, commands, demonstration calendar dates and rollout. Fees, load limits, exclusion, improvement and advising schedule construction remain outside this implementation.
+
 This document collects the explicitly stated advising rules from the supplied research and the two additional cases confirmed by the user. Public GUC policies, faculty-specific practices, and user-confirmed cases retain their source and scope. It covers undergraduate advising at the German University in Cairo.
 
 The university's [Policies and Regulations page](https://www.guc.edu.eg/en/policies_regulations.aspx) links the general study and make-up regulations cited below. The make-up document states that it became effective with the Winter 2015 make-up exams; the compilation date above is not a policy revision date.

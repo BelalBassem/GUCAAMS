@@ -18,6 +18,14 @@ const academicRecordSchema = new mongoose.Schema(
       ref: 'AcademicTerm',
       required: true,
     },
+    // Carries an already overdue expected origin into a later catch-up enrollment.
+    originTerm: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicTerm' },
+    seedProvenance: { type: new mongoose.Schema({
+      source: { type: String, enum: ['advising-records'], required: true },
+      version: { type: Number, enum: [2], required: true },
+      profile: { type: String, required: true },
+      fingerprint: { type: String, required: true },
+    }, { _id: false }), default: undefined },
     status: {
       type: String,
       enum: ['completed', 'in-progress', 'unattended'],

@@ -9,6 +9,7 @@ import Course from '../models/courseModel.js';
 import Major from '../models/majorModel.js';
 import PrerequisiteApproval from '../models/prerequisiteApprovalModel.js';
 import OfferingTermLock from '../models/offeringTermLockModel.js';
+import { buildAdvisingRepairPlan } from '../config/advisingSeedRepair.js';
 const id = () => new mongoose.Types.ObjectId();
 const asOf = new Date('2026-10-09Z');
 function fixture() {
@@ -90,11 +91,16 @@ function database(t) {
   }));
   t.mock.method(User.prototype, 'save', async function () { await this.validate(); state.users.push(this.toObject()); writes += 1; return this; });
   t.mock.method(User, 'updateOne', async (filter, update) => {
-    if (rejectStanding) throw new Error('Standing update failed');
-    Object.assign(state.users.find((row) => same(row, filter._id)), update.$set); writes += 1;
+    if (rejectStanding && update.$set) throw new Error('Standing update failed');
+    const user = state.users.find((row) => same(row, filter._id));
+    if (update.$set) Object.assign(user, update.$set);
+    for (const [key, value] of Object.entries(update.$push ?? {})) (user[key] ??= []).push(value);
+    writes += 1;
   });
+  t.mock.method(AcademicRecord, 'replaceOne', async (filter, row) => { state.records[state.records.findIndex((entry) => same(entry, filter._id))] = new AcademicRecord(row).toObject(); writes += 1; });
+  t.mock.method(AcademicRecord, 'deleteOne', async (filter) => { state.records = state.records.filter((row) => !same(row, filter._id)); writes += 1; });
   t.mock.method(AcademicTerm, 'updateOne', async (filter, update) => { Object.assign(state.terms.find((row) => same(row, filter._id)), update.$set); writes += 1; });
-  return { state, writes: () => writes, fail() { rejectStanding = true; } };
+  return { state, writes: () => writes, fail() { rejectStanding = true; }, resume() { rejectStanding = false; } };
 }
 test('seed preview writes nothing, apply is atomic, and applied reruns do not write', async (t) => {
   const db = database(t);
@@ -122,4 +128,42 @@ test('seeded coursework exceptions use an existing assigned advisor and remain i
   assert.equal(String(first.newApprovals[0].approvedBy), String(actor._id));
   source.users.push(...first.newStudents); source.terms.push(...first.newTerms); source.records.push(...first.newRecords); source.approvals.push(...first.newApprovals);
   assert.equal(buildAdvisingSeedPlan(source, { asOf }).newApprovals.length, 0);
+});
+
+test('repair verifies seed ownership, supports recovery records, preserves original deadlines and reruns unchanged', () => {
+  const source = fixture(); const first = buildAdvisingSeedPlan(source, { asOf });
+  source.users.push(...first.newStudents); source.terms = first.terms; source.records.push(...first.newRecords);
+  const legacy = () => buildAdvisingSeedPlan({ ...source, records: [] }, { asOf });
+  const repaired = buildAdvisingRepairPlan(source, legacy(), { asOf, seedTermValues });
+  assert.equal(repaired.conflicts.length, 0);
+  assert.ok(repaired.recordUpdates.length > 0);
+  assert.ok(repaired.plannedRecords.some((row) => row.originTerm));
+  for (const row of repaired.plannedRecords) assert.equal(row.seedProvenance.version, 2);
+  source.records = repaired.plannedRecords; source.terms = repaired.terms;
+  const rerun = buildAdvisingRepairPlan(source, legacy(), { asOf, seedTermValues });
+  assert.equal(rerun.newRecords.length, 0); assert.equal(rerun.recordUpdates.length, 0); assert.equal(rerun.recordDeletes.length, 0);
+  source.records.find((row) => row.grade).grade = 'FX';
+  const conflict = buildAdvisingRepairPlan(source, legacy(), { asOf, seedTermValues });
+  assert.ok(conflict.conflicts.some((row) => /modified/.test(row.message)));
+});
+
+test('repair requires its reviewed preview, retains transactional snapshots, and reruns without writes', async (t) => {
+  const db = database(t); const options = { asOf, log() {} };
+  await runAdvisingRecordSeed({ ...options, apply: true });
+  const before = JSON.stringify(db.state); const writes = db.writes();
+  const preview = await runAdvisingRecordSeed({ ...options, repairSeeded: true });
+  assert.equal(db.writes(), writes);
+  assert.match(preview.reviewToken, /^[a-f0-9]{64}$/);
+  await assert.rejects(runAdvisingRecordSeed({ ...options, repairSeeded: true, apply: true }), /review token/);
+  assert.equal(JSON.stringify(db.state), before);
+  db.fail();
+  await assert.rejects(runAdvisingRecordSeed({ ...options, repairSeeded: true, apply: true, reviewedPlan: preview.reviewToken }), /Standing update failed/);
+  assert.equal(JSON.stringify(db.state), before);
+  db.resume();
+  await runAdvisingRecordSeed({ ...options, repairSeeded: true, apply: true, reviewedPlan: preview.reviewToken });
+  assert.ok(db.state.users.filter((row) => row.role === 'advising_student').every((row) => row.academicSeedSnapshots?.length === 1));
+  const after = JSON.stringify(db.state); const afterWrites = db.writes();
+  const rerun = await runAdvisingRecordSeed({ ...options, repairSeeded: true, apply: true });
+  assert.equal(rerun.recordsCreated + rerun.recordsUpdated + rerun.recordsDeleted + rerun.studentsUpdated, 0);
+  assert.equal(db.writes(), afterWrites); assert.equal(JSON.stringify(db.state), after);
 });

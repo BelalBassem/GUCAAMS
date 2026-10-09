@@ -41,7 +41,7 @@ const listQuerySchema = Joi.object({
     .messages({ 'string.pattern.base': 'advisorId must be a valid id, "me" or "none"' }),
   majorId: Joi.string().trim().allow('').hex().length(24)
     .messages({ 'string.hex': 'majorId must be a valid id', 'string.length': 'majorId must be a valid id' }),
-  advisingReason: oneOf('advisingReason', ADVISING_REASONS),
+  advisingReason: oneOf('advisingReason', [...ADVISING_REASONS, 'NO_CURRENT_REASON']),
   // The calculated workflow status (#6), as shown in the list: its label ("No Schedule Yet") or code (NO_SCHEDULE_YET)
   scheduleStatus: Joi.string().trim().allow('').max(100).pattern(/^[A-Za-z_ ]+$/)
     .messages({ 'string.pattern.base': 'scheduleStatus must be a workflow status, e.g. "No Schedule Yet"', 'string.base': 'scheduleStatus must be a single value' }),
@@ -155,7 +155,8 @@ export async function listAdvisingStudents(req, res, next) {
   else if (value.advisorId) conditions.push({ assignedAdvisor: value.advisorId });
   if (value.majorId) conditions.push({ major: value.majorId });
   // Array fields match when they contain the value
-  if (value.advisingReason) conditions.push({ advisingReasons: value.advisingReason });
+  if (value.advisingReason === 'NO_CURRENT_REASON') conditions.push({ $or: [{ advisingReasons: { $size: 0 } }, { advisingReasons: { $exists: false } }] });
+  else if (value.advisingReason) conditions.push({ advisingReasons: value.advisingReason });
   if (value.pendingRequestType) conditions.push({ pendingRequestTypes: value.pendingRequestType });
 
   try {
@@ -219,6 +220,7 @@ async function findAdvisingStudents(filter) {
       academicStanding: student.academicStanding ?? null,
       gpa: student.gpa ?? null,
       advisingEvidence: student.advisingEvidence ?? [],
+      classificationHistory: student.classificationHistory ?? [],
       standingConfigurationIssues: student.standingConfigurationIssues ?? [],
       accountStatus: student.isActive ? 'ACTIVE' : 'INACTIVE',
       // The separate advising-stage field, kept as it is; the status column and the #52 filter use workflowStatus

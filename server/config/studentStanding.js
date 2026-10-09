@@ -86,7 +86,7 @@ export function calculateStudentStanding({ student, courses, terms, records, app
   for (const course of dueCourses) {
     if (passed.has(idOf(course))) continue;
     const rows = records.filter((row) => idOf(row.course) === idOf(course));
-    const origins = rows.map((row) => termById.get(idOf(row.term))).filter(Boolean)
+    const origins = rows.flatMap((row) => [termById.get(idOf(row.originTerm)), termById.get(idOf(row.term))]).filter(Boolean)
       .sort((a, b) => new Date(a.termStart) - new Date(b.termStart));
     const originName = expectedTermName(student, recommendedSemester(course, student.major));
     const origin = origins[0] ?? termByName.get(originName);
@@ -133,7 +133,12 @@ export function calculateStudentStanding({ student, courses, terms, records, app
     }
   }
   return { gpa: totals.gpa, role: reasons.size ? 'advising_student' : student.role,
-    advisingReasons: [...reasons].sort(), advisingEvidence: evidence,
+    advisingReasons: [...reasons].sort(), advisingEvidence: evidence.map((item) => ({ ...item,
+      courseCode: courseById.get(item.courseId)?.code,
+      courseName: courseById.get(item.courseId)?.name,
+      ...(item.termId ? { termName: termById.get(item.termId)?.name } : {}),
+      ...(item.prerequisites ? { prerequisiteCodes: item.prerequisites.map((id) => courseById.get(id)?.code).filter(Boolean) } : {}),
+    })),
     standingConfigurationIssues: [...configurationIssues].sort() };
 }
 
