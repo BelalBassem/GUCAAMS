@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import mongoose from 'mongoose';
+import OfferingTermLock from '../models/offeringTermLockModel.js';
 import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
 import User from '../models/userModel.js';
@@ -45,6 +46,8 @@ function mockTransaction(t) {
     withTransaction: async (work) => work(),
     endSession: t.mock.fn(async () => {}),
   };
+  t.mock.method(OfferingTermLock, 'init', async () => {});
+  t.mock.method(OfferingTermLock, 'updateOne', async () => ({}));
   t.mock.method(AcademicTerm, 'init', async () => AcademicTerm);
   t.mock.method(mongoose, 'startSession', async () => session);
   return session;
@@ -94,6 +97,8 @@ test('all eight dates are required and each pair allows equality and cross-windo
 });
 
 test('create accepts the new contract and rejects legacy fields and archive changes', async (t) => {
+  mockTransaction(t);
+  t.mock.method(AcademicTerm.prototype, 'save', async function () { return this; });
   t.mock.method(AcademicTerm, 'create', async (body) => {
     const term = new AcademicTerm(body);
     await term.validate();
@@ -179,7 +184,7 @@ test('offering metadata and academic history keep round and makeup seasons disti
   const offerings = validTermNames.map((name) => ({ course: courseId, term: { name } }));
   t.mock.method(User, 'findById', async () => student);
   t.mock.method(AcademicRecord, 'find', () => ({ populate: async () => [] }));
-  t.mock.method(Course, 'find', async () => [course]);
+  t.mock.method(Course, 'find', () => ({ populate: async () => [course] }));
   t.mock.method(CourseOffering, 'find', () => ({ populate: async () => offerings }));
   const res = response();
   await getAcademicHistory({ params: { studentId: String(student._id) }, user: student }, res);
@@ -196,7 +201,7 @@ test('offering metadata and academic history keep round and makeup seasons disti
 
 test('duplicate-name conflicts and soft archive behavior retain their API status codes', async (t) => {
   mockTransaction(t);
-  t.mock.method(AcademicTerm, 'create', async () => { throw Object.assign(new Error('duplicate'), { code: 11000 }); });
+  t.mock.method(AcademicTerm.prototype, 'save', async () => { throw Object.assign(new Error('duplicate'), { code: 11000 }); });
   const duplicate = response();
   await createTerm({ body: values() }, duplicate, unexpected);
   assert.equal(duplicate.statusCode, 409);
@@ -237,6 +242,7 @@ test('schedule-template options project the new term dates', async (t) => {
 
 test('all inner dates accept inclusive bounds and reject dates outside the term', async (t) => {
   mockTransaction(t);
+  t.mock.method(AcademicTerm.prototype, 'save', async function () { return this; });
   t.mock.method(AcademicTerm, 'create', async (body) => {
     const term = new AcademicTerm(body);
     await term.validate();

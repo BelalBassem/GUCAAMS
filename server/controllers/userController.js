@@ -2,6 +2,9 @@ import User, { STUDENT_ROLES } from '../models/userModel.js';
 import Major from '../models/majorModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import { endAdvising } from './advisorController.js';
+import Joi from 'joi';
+import { withAcademicRecordTransaction, lockStudentForAcademicRecords } from './academicRecordWriteService.js';
+import { recalculateLockedStudentStanding } from './studentStandingService.js';
 
 // #4 - View my own profile (the user comes from the token, so no one can view another user's profile)
 export async function getMyProfile(req, res) {
@@ -24,6 +27,9 @@ export async function getMyProfile(req, res) {
     profile.currentSemester = user.currentSemester ?? null;
     profile.academicStanding = user.academicStanding ?? null;
     profile.gpa = user.gpa ?? null;
+    profile.advisingReasons = user.advisingReasons ?? [];
+    profile.advisingEvidence = user.advisingEvidence ?? [];
+    profile.standingConfigurationIssues = user.standingConfigurationIssues ?? [];
 
     // Only advising students have an assigned Advisor
     if (user.role === 'advising_student') {
@@ -174,7 +180,7 @@ export async function listStudents(req, res) {
   }
 
   const students = await User.find(filter)
-    .select('fullName email role isActive studentId major currentSemester academicStanding gpa assignedAdvisor updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding gpa advisingReasons advisingEvidence standingConfigurationIssues classificationHistory assignedAdvisor updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .sort({ fullName: 1 })
@@ -204,6 +210,9 @@ export async function listStudents(req, res) {
     currentSemester: student.currentSemester ?? null,
     academicStanding: student.academicStanding ?? null,
     gpa: student.gpa ?? null,
+    advisingReasons: student.advisingReasons ?? [],
+    advisingEvidence: student.advisingEvidence ?? [],
+    standingConfigurationIssues: student.standingConfigurationIssues ?? [],
     // Only advising students have an assigned Advisor
     assignedAdvisor:
       student.role === 'advising_student' && student.assignedAdvisor
@@ -235,7 +244,7 @@ export async function getStudentDetails(req, res) {
   }
 
   const student = await User.findOne({ _id: id, role: { $in: STUDENT_ROLES } })
-    .select('fullName email role isActive studentId major currentSemester academicStanding gpa assignedAdvisor advisorHistory createdAt updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding gpa advisingReasons advisingEvidence standingConfigurationIssues classificationHistory assignedAdvisor advisorHistory createdAt updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .populate('advisorHistory.advisor advisorHistory.assignedBy advisorHistory.endedBy', 'fullName email')
@@ -264,6 +273,9 @@ export async function getStudentDetails(req, res) {
     currentSemester: student.currentSemester ?? null,
     academicStanding: student.academicStanding ?? null,
     gpa: student.gpa ?? null,
+    advisingReasons: student.advisingReasons ?? [],
+    advisingEvidence: student.advisingEvidence ?? [],
+    standingConfigurationIssues: student.standingConfigurationIssues ?? [],
     // Only advising students have advisors
     assignedAdvisor: isAdvising ? personSummary(student.assignedAdvisor) : null,
     advisorHistory: isAdvising
@@ -294,6 +306,33 @@ export async function getStudentDetails(req, res) {
       : null,
     createdAt: student.createdAt,
   });
+}
+
+// Administrator-only cohort corrections use the same lock and standing transaction as grades.
+export async function updateStudentCohort(req, res, next) {
+  const objectId = Joi.string().hex().length(24);
+  if (objectId.required().validate(req.params.id).error) return res.status(400).json({ error: 'Invalid student ID' });
+  const parsed = Joi.object({ studentId: Joi.string().pattern(/^\d{2}-\d{4,5}$/),
+    majorId: objectId, currentSemester: Joi.number().integer().min(1) }).unknown(false).min(1).required().validate(req.body);
+  if (parsed.error) return res.status(400).json({ error: parsed.error.details[0].message });
+  try {
+    const result = await withAcademicRecordTransaction(async (session) => {
+      const student = await lockStudentForAcademicRecords(req.params.id, session);
+      const changes = { ...parsed.value };
+      if (changes.majorId) {
+        if (!await Major.exists({ _id: changes.majorId }).session(session)) throw Object.assign(new Error('Major not found'), { status: 404 });
+        changes.major = changes.majorId; delete changes.majorId;
+      }
+      await User.updateOne({ _id: student._id }, { $set: changes }, { session, runValidators: true });
+      const updated = student.toObject ? student.toObject() : student;
+      return { student: await recalculateLockedStudentStanding({ ...updated, ...changes }, session, { trigger: 'COHORT_CHANGE' }) };
+    });
+    return res.json(result);
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ error: 'Student ID is already assigned' });
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    return next(error);
+  }
 }
 
 // #10 - Activate or deactivate a user account (Administrator only).

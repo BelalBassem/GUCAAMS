@@ -62,6 +62,11 @@ const courseSchema = new mongoose.Schema(
         message: 'Prerequisites must be unique',
       },
     },
+    corequisites: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Course' }], default: [],
+      validate: { validator: (courses) => new Set(courses.map(String)).size === courses.length,
+        message: 'Corequisites must be unique' },
+    },
     isArchived: { type: Boolean, default: false },
   },
   { timestamps: true }

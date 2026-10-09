@@ -145,7 +145,7 @@ export function preflightSeedUsers(rows, existingUsers) {
   const problems = [];
   for (const row of rows) {
     const existing = byEmail.get(row.email);
-    if (existing && existing.role !== row.role) problems.push(`${row.email} already has role ${existing.role}; expected ${row.role}.`);
+    if (existing && existing.role !== row.role && !(row.role === 'normal_student' && existing.role === 'advising_student')) problems.push(`${row.email} already has role ${existing.role}; expected ${row.role}.`);
     if (row.studentId && existingUsers.some((user) => user.studentId === row.studentId && emailOf(user.email) !== row.email)) {
       problems.push(`Student ID ${row.studentId} already belongs to another account.`);
     }
@@ -173,15 +173,13 @@ export async function runUserSeed({
     const existing = byEmail.get(row.email);
     const user = existing ?? new UserModel({ ...row, password: SEED_PASSWORD });
     if (existing) {
-      user.set(row);
+      user.set({ ...row, role: existing.role === 'advising_student' && row.role === 'normal_student' ? existing.role : row.role });
       if (!await user.comparePassword(SEED_PASSWORD)) {
         user.password = SEED_PASSWORD; // Existing pre-save hook hashes this once.
         user.tokenVersion = (user.tokenVersion ?? 0) + 1;
       }
     }
-    for (const field of ['assignedAdvisor', 'advisorHistory']) {
-      if (user.get(field) !== undefined) user.set(field, undefined);
-    }
+    // Preserve advisor links/history on reruns, including converted students.
     await user.validate();
     documents.push(user);
   }

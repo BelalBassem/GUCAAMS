@@ -19,13 +19,14 @@ const courseFields = {
     .min(1),
   majors: Joi.array().items(objectId).unique().min(1),
   prerequisites: Joi.array().items(objectId).unique(),
+  corequisites: Joi.array().items(objectId).unique(),
 };
 
 const createCourseSchema = Joi.object(
   Object.fromEntries(
     Object.entries(courseFields).map(([key, schema]) => [
       key,
-      key === 'prerequisites' ? schema.default([]) : schema.required(),
+      ['prerequisites', 'corequisites'].includes(key) ? schema.default([]) : schema.required(),
     ])
   )
 );
@@ -75,7 +76,8 @@ function withCourseDetails(query) {
       select: 'name faculty',
       populate: { path: 'faculty', select: 'name' },
     })
-    .populate({ path: 'prerequisites', select: 'code name isArchived' });
+    .populate({ path: 'prerequisites', select: 'code name isArchived' })
+    .populate({ path: 'corequisites', select: 'code name isArchived' });
 }
 
 function serializeCourse(course) {
@@ -115,15 +117,17 @@ export async function createCourse(req, res, next) {
   if (error) return res.status(400).json({ error: error.details[0].message });
 
   try {
-    const invalidReference = await validateReferences({
-      majorIds: value.majors,
-      prerequisiteIds: value.prerequisites,
+    const result = await withCurriculumTransaction(async (session) => {
+      const invalidReference = await validateReferences({ majorIds: value.majors,
+        prerequisiteIds: [...new Set([...value.prerequisites, ...value.corequisites])], session });
+      if (invalidReference) return { invalidReference };
+      const course = new Course(value);
+      await course.save({ session });
+      const detailed = await withCourseDetails(Course.findById(course._id)).session(session);
+      return { course: serializeCourse(detailed) };
     });
-    if (invalidReference) return res.status(400).json({ error: invalidReference });
-
-    const course = await Course.create(value);
-    const detailedCourse = await withCourseDetails(Course.findById(course._id));
-    return res.status(201).json({ course: serializeCourse(detailedCourse) });
+    if (result.invalidReference) return res.status(400).json({ error: result.invalidReference });
+    return res.status(201).json(result);
   } catch (createError) {
     return handleError(createError, res, next);
   }
@@ -139,7 +143,8 @@ export async function updateCourse(req, res, next) {
       const course = await Course.findOne({ _id: req.params.id, isArchived: false }).session(session);
       if (!course) return { missing: true };
       const majorIds = value.majors ?? course.majors.map(String);
-      const prerequisiteIds = value.prerequisites ?? (course.prerequisites ?? []).map(String);
+      const prerequisiteIds = [...new Set([...(value.prerequisites ?? (course.prerequisites ?? []).map(String)),
+        ...(value.corequisites ?? (course.corequisites ?? []).map(String))])];
       const invalidReference = await validateReferences({ majorIds, prerequisiteIds, courseId: course._id, session });
       if (invalidReference) return { invalidReference };
       await assertScheduledCourseChangeAllowed(course, value, session);
@@ -170,6 +175,7 @@ export async function archiveCourse(req, res, next) {
         { $pull: { prerequisites: found._id } },
         { session },
       );
+      await Course.updateMany({ corequisites: found._id }, { $pull: { corequisites: found._id } }, { session });
       return found;
     });
     if (!course) return res.status(404).json({ error: 'Course not found' });

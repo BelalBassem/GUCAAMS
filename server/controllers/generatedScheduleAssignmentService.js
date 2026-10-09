@@ -7,6 +7,8 @@ import Major from '../models/majorModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { CAPACITIES, NORMAL_CAPACITIES, idOf, sameCohort, scheduleError, validateTimetables } from '../config/generatedTimetable.js';
 import { termState } from './generatedScheduleTemplateService.js';
+import { lockStudentForAcademicRecords } from './academicRecordWriteService.js';
+import { recalculateLockedStudentStanding } from './studentStandingService.js';
 
 const plain = (document) => document.toObject ? document.toObject() : document;
 const subgroupCapacity = Math.min(NORMAL_CAPACITIES.TUTORIAL, NORMAL_CAPACITIES.LAB);
@@ -73,9 +75,16 @@ export async function assignCohort(cohort) {
     const groups = groupAvailability(lectures, tutorials, current);
     // Publishing requires complete, valid grids and current offering/staff/room references.
     validateTimetables([...state.lectures, ...state.tutorials], state.offerings, state.rooms);
-    const students = (await User.find({ role: 'normal_student', isActive: true, major: cohort.major,
-      currentSemester: cohort.semesterNumber }).select('_id studentId').session(session))
-      .sort((a, b) => compare(String(a.studentId ?? ''), String(b.studentId ?? '')) || compare(idOf(a), idOf(b)));
+    const candidates = await User.find({ role: 'normal_student', isActive: true, major: cohort.major,
+      currentSemester: cohort.semesterNumber }).select('_id studentId').session(session);
+    const students = [];
+    for (const candidate of [...candidates].sort((a, b) => compare(idOf(a), idOf(b)))) {
+      const locked = await lockStudentForAcademicRecords(candidate._id, session);
+      const standing = await recalculateLockedStudentStanding(locked, session, { trigger: 'SCHEDULE_ASSIGNMENT' });
+      if (standing.standingConfigurationIssues.length) throw scheduleError('Configure academic history and makeup deadlines before assignment', 'STANDING_CONFIGURATION_REQUIRED');
+      if (standing.role === 'normal_student') students.push(locked);
+    }
+    students.sort((a, b) => compare(String(a.studentId ?? ''), String(b.studentId ?? '')) || compare(idOf(a), idOf(b)));
     const byStudent = new Map(schedules.map((entry) => [idOf(entry.student), entry]));
     const documents = [];
     let unchangedCount = 0;

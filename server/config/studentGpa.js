@@ -3,8 +3,11 @@ export const GERMAN_GRADE_TENTHS = Object.freeze({
   'A+': 7, A: 10, 'A-': 13,
   'B+': 17, B: 20, 'B-': 23,
   'C+': 27, C: 30, 'C-': 33,
-  'D+': 37, D: 40, F: 50,
+  'D+': 37, D: 40, F: 50, FF: 50, FA: 50, FX: 50, FC: 50, ABS: 50,
 });
+export const PASSING_GRADES = Object.freeze(Object.keys(GERMAN_GRADE_TENTHS).filter((grade) => GERMAN_GRADE_TENTHS[grade] < 50));
+export const FAILURE_GRADES = Object.freeze(['F', 'FF', 'FA', 'FX', 'FC', 'ABS']);
+export const MAKEUP_GRADES = Object.freeze(['F', 'FF', 'FA', 'FX']);
 
 export const normalizeGermanGrade = (grade) =>
   typeof grade === 'string' ? grade.trim().toUpperCase() : '';

@@ -17,6 +17,8 @@ const termSchema = new mongoose.Schema(
     scheduleSwapEnd: { type: Date, required: true },
     isActive: { type: Boolean, default: false },
     isArchived: { type: Boolean, default: false },
+    makeupAttemptNumber: { type: Number, enum: [1, 2] },
+    makeupForTerms: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'AcademicTerm' }], default: undefined },
   },
   { timestamps: true }
 );
@@ -28,6 +30,13 @@ termSchema.index({ isActive: 1 }, {
 });
 
 termSchema.pre('validate', function () {
+  if (Boolean(this.makeupAttemptNumber) !== Boolean(this.makeupForTerms?.length)) {
+    this.invalidate('makeupForTerms', 'Makeup attempt and originating terms must be supplied together');
+  }
+  if (this.makeupForTerms?.some((id) => String(id) === String(this._id))
+    || new Set((this.makeupForTerms ?? []).map(String)).size !== (this.makeupForTerms ?? []).length) {
+    this.invalidate('makeupForTerms', 'Makeup origins must be unique and cannot reference this term');
+  }
   const windows = [
     ['termStart', 'termEnd', 'Term'],
     ['teachingStart', 'teachingEnd', 'Teaching'],
