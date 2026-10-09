@@ -3,10 +3,12 @@ import test from 'node:test';
 import mongoose from 'mongoose';
 import User from '../models/userModel.js';
 import Major from '../models/majorModel.js';
+import Course from '../models/courseModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import LegacySchedule from '../models/scheduleModel.js';
 import { getMyProfile, listStudents, getStudentDetails } from '../controllers/userController.js';
 import { listAdvisingStudents, getAdvisingStudent } from '../controllers/advisingStudentController.js';
+import { overviewAdvisingEvidence } from '../../client/src/utils/advisingEvidence.js';
 
 const id = () => String(new mongoose.Types.ObjectId());
 const idOf = (value) => String(value?._id ?? value);
@@ -60,6 +62,8 @@ function fixture(t) {
     createdAt: new Date('2026-10-07T00:00:00Z'), updatedAt: new Date('2026-10-08T00:00:00Z') };
   // Deliberately unsorted to exercise the latest-assignment lookup.
   const schedules = [{ ...latest, _id: id(), academicTerm: id(), groupNumber: 1, updatedAt: userUpdatedAt }, latest];
+  const courses = [];
+  t.mock.method(Course, 'find', (filter) => query(courses.filter((row) => matches(row, filter))));
   t.mock.method(User, 'find', (filter) => query(users.filter((row) => matches(row, filter))));
   t.mock.method(User, 'findOne', (filter) => query(users.filter((row) => matches(row, filter)), { one: true }));
   t.mock.method(Major, 'findById', (key) => query(idOf(key) === major._id ? [major] : [], { one: true }));
@@ -71,8 +75,52 @@ function fixture(t) {
   for (const method of ['find', 'findOne']) t.mock.method(LegacySchedule, method, () => {
     throw new Error('Workflow APIs must not read legacy Schedule records');
   });
-  return { users, major, term, schedules, latest, find, findOne };
+  return { users, major, term, schedules, courses, latest, find, findOne };
 }
+
+test('probation overview omits current-semester courses for both student detail APIs', async (t) => {
+  const f = fixture(t);
+  const student = f.users[2];
+  student.currentSemester = 9;
+  student.gpa = 3.897;
+  student.advisingReasons = ['PROBATION'];
+  student.advisingEvidence = ['DMET901', 'CSEN903', 'CSEN901'].map((code) => {
+    const courseId = id();
+    f.courses.push({ _id: courseId, majors: [f.major._id], recommendedSemesters: [
+      { major: id(), semester: 1 }, { major: f.major._id, semester: 9 },
+    ] });
+    return { courseId, courseCode: code, source: 'UNPASSED', originTerm: 'Winter 2026', overdue: false, grades: [] };
+  });
+  const before = JSON.stringify(student);
+  const coordinator = response();
+  await getStudentDetails({ params: { id: student._id } }, coordinator);
+  const advisor = response();
+  await getAdvisingStudent({ params: { id: student._id } }, advisor, fail);
+  for (const result of [coordinator.body, advisor.body.student]) {
+    assert.equal(result.gpa, 3.897);
+    assert.deepEqual(result.advisingReasons, ['PROBATION']);
+    assert.deepEqual(result.advisingEvidence.map((item) => item.recommendedSemester), [9, 9, 9]);
+    assert.deepEqual(overviewAdvisingEvidence(result), []);
+  }
+  assert.equal(JSON.stringify(student), before, 'Detail reads must not change GPA, reasons, or stored evidence');
+});
+
+test('overview retains supporting older courses and excludes current courses across combined reasons', () => {
+  const past = { courseId: 'past', courseCode: 'AS102', recommendedSemester: 1, source: 'UNPASSED', overdue: true, grades: ['FF'] };
+  const current = { courseId: 'current', courseCode: 'CSEN901', recommendedSemester: 9, source: 'UNPASSED', overdue: true, grades: ['F'] };
+  const recent = { ...past, courseId: 'recent', overdue: false };
+  const blocked = { courseId: 'blocked', recommendedSemester: 9, source: 'PREREQUISITE_BLOCKED', prerequisites: ['past'] };
+  const unrelated = { ...past, courseId: 'unrelated' };
+  const advanced = { courseId: 'advanced', recommendedSemester: 10, source: 'ADVANCED_COURSES' };
+  const base = { currentSemester: 9, advisingEvidence: [past, current, recent, blocked, unrelated, advanced] };
+  assert.deepEqual(overviewAdvisingEvidence({ ...base, advisingReasons: ['PROBATION'] }), []);
+  assert.deepEqual(overviewAdvisingEvidence({ ...base, advisingReasons: ['PROBATION', 'FAILED_COURSES'] }), [past, unrelated]);
+  assert.deepEqual(overviewAdvisingEvidence({ ...base, advisingReasons: ['PREREQUISITE_BLOCKED'] }), [past]);
+  assert.deepEqual(overviewAdvisingEvidence({ ...base, advisingReasons: ['ADVANCED_COURSES'] }), [advanced]);
+  assert.deepEqual(overviewAdvisingEvidence({ ...base, advisingReasons: [] }), []);
+  assert.deepEqual(overviewAdvisingEvidence({ ...base, advisingReasons: ['TRANSFER'] }), []);
+  assert.deepEqual(overviewAdvisingEvidence(undefined), []);
+});
 
 test('student directory derives binary workflow from generated assignments, ignoring stale user status', async (t) => {
   const f = fixture(t);
@@ -109,6 +157,21 @@ test('directory filters accept workflow codes, display labels and the existing n
   const invalid = response();
   await listStudents({ query: { workflowStatus: 'made up' } }, invalid);
   assert.equal(invalid.statusCode, 400);
+});
+
+test('student directory accepts semester 15 and rejects non-positive or unsafe semester filters', async (t) => {
+  const f = fixture(t);
+  f.users[0].currentSemester = 15;
+  const res = response();
+  await listStudents({ query: { currentSemester: '15', workflowStatus: 'Schedule Assigned' } }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.length, 1);
+  assert.equal(res.body[0].currentSemester, 15);
+  for (const currentSemester of ['0', '-1', '1.5', '9007199254740992']) {
+    const invalid = response();
+    await listStudents({ query: { currentSemester } }, invalid);
+    assert.equal(invalid.statusCode, 400);
+  }
 });
 
 test('profiles agree with the student directory for both student roles and omit workflow for staff', async (t) => {

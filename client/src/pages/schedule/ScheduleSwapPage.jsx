@@ -18,6 +18,7 @@ import { weekSummary } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Schedule', to: '/schedule' }, { label: 'Schedule Swap' }]
 const ELIGIBLE = 'eligible'
+const pairLabel = (group) => `Group ${group.groupNumber} / Tutorial ${group.tutorialNumber}`
 
 const BACK = (
   <Button to="/schedule" icon="calendar">
@@ -30,7 +31,7 @@ const daysOffText = (week) => (week.daysOff.length ? `${week.daysOff.length > 1 
 // How many of the group's sessions are not at the same time, in the same
 // group, as one of mine.
 function countDifferent(sessions, mine) {
-  const signature = (s) => `${s.day}|${s.slot}|${s.code}|${s.type}|${s.group}`
+  const signature = (s) => `${s.day}|${s.slot}|${s.courseId}|${s.type}|${s.groupNumber}|${s.tutorialNumber}|${s.room}|${s.weekPattern}`
   const own = new Set(mine.map(signature))
   return sessions.filter((session) => !own.has(signature(session))).length
 }
@@ -51,7 +52,7 @@ function GroupOption({ group, mine, selected, onSelect }) {
       <span className="flex items-center justify-between gap-3">
         <span className="flex items-center gap-2">
           <span className="text-section font-semibold text-ink-strong">
-            Group <span className="font-mono">{group.group}</span>
+            {pairLabel(group)}
           </span>
           <Badge tone="success" dot={false}>
             Same courses
@@ -97,15 +98,15 @@ function Loading() {
 export default function ScheduleSwapPage() {
   const mySchedule = useMySchedule()
   const eligible = useQuery({ queryKey: ['schedule', 'me', 'swap-groups'], queryFn: getEligibleSwapGroups })
-  const [selectedGroup, setSelectedGroup] = useState(null)
+  const [selectedPairId, setSelectedPairId] = useState(null)
 
   const schedule = mySchedule.data
   const groups = eligible.data?.groups ?? []
-  const selected = groups.find((group) => group.group === selectedGroup) ?? groups[0]
+  const selected = groups.find((group) => group.id === selectedPairId) ?? groups[0]
   const term = schedule?.term?.name ?? ''
   const termText = term || 'this term'
   // The student's own group number, when the server's list lets it be told apart.
-  const ownGroup = eligible.data?.ownGroup ?? schedule?.group ?? null
+  const ownGroup = eligible.data?.ownGroup ?? (schedule?.groupNumber != null ? { groupNumber: schedule.groupNumber, tutorialNumber: schedule.tutorialNumber } : null)
   const isPending = mySchedule.isPending || eligible.isPending
   const error = mySchedule.error ?? eligible.error
   const retry = () => {
@@ -155,13 +156,13 @@ export default function ScheduleSwapPage() {
 
         <div role="radiogroup" aria-label="Group to compare with your schedule" className="grid gap-5 md:grid-cols-2">
           {groups.map((group) => (
-            <GroupOption key={group.group} group={group} mine={schedule.sessions} selected={group.group === selected.group} onSelect={() => setSelectedGroup(group.group)} />
+            <GroupOption key={group.id} group={group} mine={schedule.sessions} selected={group.id === selected.id} onSelect={() => setSelectedPairId(group.id)} />
           ))}
         </div>
 
         <section aria-live="polite" className="flex flex-col gap-3">
           <h2 className="text-section font-semibold text-ink-strong">
-            Group <span className="font-mono">{selected.group}</span> compared with your schedule
+            {pairLabel(selected)} compared with your schedule
           </h2>
           <div className="grid items-start gap-5 xl:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-2">
@@ -169,20 +170,20 @@ export default function ScheduleSwapPage() {
                 <span className="flex items-center gap-2 text-body font-semibold text-ink-strong">
                   {ownGroup ? (
                     <span>
-                      Group <span className="font-mono">{ownGroup}</span>
+                      {pairLabel(ownGroup)}
                     </span>
                   ) : null}
                   <Badge dot={false}>Your schedule</Badge>
                 </span>
                 <span className="text-small text-ink-muted">{daysOffText(myWeek)}</span>
               </div>
-              <WeeklyTimetable mode="compare" density="compact" sessions={schedule.sessions} compareWith={selected.sessions} showLegend={false} label={ownGroup ? `Your schedule, group ${ownGroup}` : 'Your schedule'} />
+              <WeeklyTimetable mode="compare" density="compact" sessions={schedule.sessions} slots={schedule.slots} compareWith={selected.sessions} showLegend={false} label={ownGroup ? `Your schedule, ${pairLabel(ownGroup)}` : 'Your schedule'} />
             </div>
             <div className="flex min-w-0 flex-col gap-2">
               <div className="flex items-center justify-between gap-3">
                 <span className="flex items-center gap-2 text-body font-semibold text-ink-strong">
                   <span>
-                    Group <span className="font-mono">{selected.group}</span>
+                    {pairLabel(selected)}
                   </span>
                   <Badge tone="review" dot={false}>
                     Eligible group
@@ -190,7 +191,7 @@ export default function ScheduleSwapPage() {
                 </span>
                 <span className="text-small text-ink-muted">{daysOffText(theirWeek)}</span>
               </div>
-              <WeeklyTimetable mode="compare" density="compact" sessions={selected.sessions} compareWith={schedule.sessions} label={`Schedule of group ${selected.group}`} />
+              <WeeklyTimetable mode="compare" density="compact" sessions={selected.sessions} slots={schedule.slots} compareWith={schedule.sessions} label={`Schedule of ${pairLabel(selected)}`} />
             </div>
           </div>
         </section>
@@ -206,7 +207,7 @@ export default function ScheduleSwapPage() {
         meta={[
           ownGroup ? (
             <>
-              You are in group <span className="font-mono">{ownGroup}</span>
+              You are in {pairLabel(ownGroup)}
             </>
           ) : null,
           term,

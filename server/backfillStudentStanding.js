@@ -33,8 +33,7 @@ export async function runStudentStandingBackfill({ apply = false, log = console.
   log(`Applied ${result.updated} standing/GPA updates.`);
   return result;
 }
-export async function standingCommand(work = runStudentStandingBackfill) {
-  const args = process.argv.slice(2);
+export async function standingCommand(work = runStudentStandingBackfill, { args = process.argv.slice(2) } = {}) {
   if (args.length > 1 || args.some((arg) => arg !== '--apply')) throw new Error('Only the optional --apply argument is supported');
   let uri;
   try { uri = dotenv.parse(await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '.env'))).MONGO_URL; }

@@ -1,7 +1,8 @@
 import { ROLES } from '../utils/roles.js'
-import { ACCOUNT_STATUS, PUBLICATION_STATUS, TERM_SEASONS } from '../utils/statuses.js'
+import { ACCOUNT_STATUS, PUBLICATION_STATUS, TEMPLATE_STATUS, TERM_SEASONS } from '../utils/statuses.js'
 import apiClient, { ApiError } from './apiClient.js'
 import { toRole } from './authService.js'
+import { toScheduleSession } from '../utils/scheduleAdapters.js'
 
 // Contract status for every function in this file: agreed with Belal, from his
 // handoff of 8 Oct 2026, read from server/controllers/courseOfferingController.js.
@@ -150,6 +151,18 @@ export async function getInstructorAccounts() {
 export async function getOffering(id) {
   const { data } = await apiClient.get(`/offerings/${id}`)
   return fromResponse(data)
+}
+
+// GET /offerings/:id/schedule (Administrator). Generated options, draft and
+// published, with rooms, instructors and live assignment counts. Read-only.
+// Server: { offeringId, term, timezone, slots, sessions: [..., maximumCapacity,
+//           assignedStudentCount, remainingCapacity, publicationStatus] }
+export async function getOfferingSchedule(id) {
+  const { data } = await apiClient.get(`/offerings/${id}/schedule`)
+  return { ...data, sessions: data.sessions.map((session) => ({
+    ...toScheduleSession(session, session),
+    publicationStatus: session.publicationStatus === 'published' ? TEMPLATE_STATUS.PUBLISHED : TEMPLATE_STATUS.DRAFT,
+  })) }
 }
 
 // POST /offerings

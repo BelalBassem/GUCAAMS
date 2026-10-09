@@ -9,6 +9,7 @@
     "seed:users": "node seedUsers.js",
     "seed:schedule-test-users": "node seedScheduleTestUsers.js",
     "seed:records": "node seedRecords.js",
+    "seed:notifications": "node seedNotifications.js",
     "seed:advising-records": "node seedAdvisingRecords.js",
     "backfill:gpa": "node backfillStudentGpa.js",
     "backfill:advising": "node backfillStudentStanding.js",

@@ -1,6 +1,7 @@
 import { cn } from '../utils/cn.js'
-import { DAYS, SLOTS, cellClashes, cellSignature, groupByCell } from '../utils/timetable.js'
+import { DAYS, SLOTS, SESSION_TYPES, cellClashes, cellSignature, groupByCell } from '../utils/timetable.js'
 import ScheduleSlotCard from './ScheduleSlotCard.jsx'
+import StatusBadge from './StatusBadge.jsx'
 import Icon from './ui/Icon.jsx'
 
 function CapacityPill({ remaining }) {
@@ -48,6 +49,8 @@ function Legend({ showClash, showDifferent }) {
  *             Render two timetables side by side, each comparing with the other.
  *   'edit'    empty cells get an "Add slot" button, sessions are clickable,
  *             remaining capacity is shown
+ *   'options' read-only offering alternatives, stacked without clash warnings;
+ *             shows publication, cohort, assigned students and remaining seats
  * compareWith: the other schedule's sessions (compare mode)
  * daysOff: day keys to mark as days off; defaults to every day with no session
  * density: 'normal' | 'compact' (compact reduces spacing while retaining all details)
@@ -79,11 +82,12 @@ export default function WeeklyTimetable({
 }) {
   const compact = density === 'compact'
   const editable = mode === 'edit'
+  const options = mode === 'options'
   const cells = groupByCell(sessions)
   const otherCells = mode === 'compare' && compareWith ? groupByCell(compareWith) : null
   const used = new Set(sessions.map((s) => s.day))
   const off = new Set(daysOffProp ?? DAYS.filter((d) => !used.has(d.key)).map((d) => d.key))
-  const hasClash = [...cells.values()].some(cellClashes)
+  const hasClash = !options && [...cells.values()].some(cellClashes)
 
   const grid = compact ? 'grid-cols-[64px_repeat(6,minmax(0,1fr))]' : 'grid-cols-[84px_repeat(6,minmax(0,1fr))]'
   const rule = print ? 'border-ink-strong' : 'border-line'
@@ -116,7 +120,7 @@ export default function WeeklyTimetable({
         {slots.map((slot) => {
           const time = `${slot.start}–${slot.end}`
           return (
-            <div key={slot.slot} role="row" className={cn('grid border-t', grid, rule)}>
+            <div key={slot.slot} role="row" className={cn('grid border-t print:break-inside-avoid', grid, rule)}>
               <div role="rowheader" className={cn('flex flex-col gap-px font-mono text-caption font-medium text-ink-muted', compact ? 'p-2' : 'px-3 py-2.5', print ? 'bg-white' : 'bg-surface-sunken')}>
                 <span className="mb-0.5 font-sans text-[10px] leading-3.5 font-semibold tracking-wider uppercase">Slot {slot.slot}</span>
                 <span className="text-ink-strong">{slot.start}</span>
@@ -125,7 +129,7 @@ export default function WeeklyTimetable({
               {DAYS.map((day) => {
                 const key = `${day.key}-${slot.slot}`
                 const list = cells.get(key) ?? []
-                const clash = cellClashes(list)
+                const clash = !options && cellClashes(list)
                 const isOff = off.has(day.key)
                 const isDrop = editable && dropTarget?.day === day.key && dropTarget?.slot === slot.slot
                 const different = otherCells ? list.length > 0 && cellSignature(list) !== cellSignature(otherCells.get(key)) : false
@@ -158,6 +162,15 @@ export default function WeeklyTimetable({
                         onClick={editable ? onSessionClick : undefined}
                       >
                         {editable && session.remaining != null ? <CapacityPill remaining={session.remaining} /> : null}
+                        {options ? (
+                          <div className="flex flex-col gap-1 border-t border-line pt-1">
+                            <span>{session.majorName ?? 'Major unavailable'} · Semester {session.semesterNumber}</span>
+                            {session.type !== SESSION_TYPES.LECTURE ? <span>Group {session.groupNumber}</span> : null}
+                            <StatusBadge status={session.publicationStatus} />
+                            <span className="font-mono">{session.assignedStudentCount} / {session.maximumCapacity} students</span>
+                            <CapacityPill remaining={session.remainingCapacity} />
+                          </div>
+                        ) : null}
                       </ScheduleSlotCard>
                     ))}
                     {isDrop ? (

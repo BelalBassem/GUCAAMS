@@ -14,6 +14,7 @@ import { recalculateLockedStudentStanding } from './controllers/studentStandingS
 import { calculateStudentStanding, expectedTermName, idOf, recommendedSemester, dependencyBlocks, standingChanges } from './config/studentStanding.js';
 import { MAKEUP_GRADES, PASSING_GRADES } from './config/studentGpa.js';
 import { standingCommand, reportStandingError } from './backfillStudentStanding.js';
+import { buildAdvisingRepairPlan } from './config/advisingSeedRepair.js';
 
 const fields = ['termStart', 'termEnd', 'teachingStart', 'teachingEnd', 'advisingStart', 'advisingEnd', 'scheduleSwapStart', 'scheduleSwapEnd'];
 const stableId = (key) => new mongoose.Types.ObjectId(createHash('sha256').update(`advising-seed:${key}`).digest('hex').slice(0, 24));
@@ -253,23 +254,76 @@ function matchingRecord(existing, expected) {
 }
 async function readSource(session = null) {
   const models = { users: User, courses: Course, terms: AcademicTerm, records: AcademicRecord, approvals: PrerequisiteApproval, majors: Major };
-  const entries = await Promise.all(Object.entries(models).map(async ([name, Model]) => [name, await Model.find({}).sort({ _id: 1 }).session(session).lean()]));
+  const entries = [];
+  if (session) for (const [name, Model] of Object.entries(models)) entries.push([name, await Model.find({}).sort({ _id: 1 }).session(session).lean()]);
+  else entries.push(...await Promise.all(Object.entries(models).map(async ([name, Model]) => [name, await Model.find({}).sort({ _id: 1 }).lean()])));
   return Object.fromEntries(entries);
 }
-export async function runAdvisingRecordSeed({ apply = false, log = console.log, asOf = new Date() } = {}) {
+export function advisingRepairPreview(source, plan, asOf) {
+  const courses = new Map(source.courses.map((row) => [idOf(row), row]));
+  const terms = new Map(plan.terms.map((row) => [idOf(row), row]));
+  const describe = (row) => ({ ...row, courseCode: courses.get(idOf(row.course))?.code,
+    courseName: courses.get(idOf(row.course))?.name, termName: terms.get(idOf(row.term))?.name,
+    originTermName: terms.get(idOf(row.originTerm ?? row.term))?.name,
+    assessments: (row.assessmentHistory ?? []).map((item) => ({ ...item, termName: terms.get(idOf(item.term))?.name })) });
+  const students = plan.standings.map(({ student, scenario, standing }) => ({
+    id: idOf(student), studentId: student.studentId, name: student.fullName, email: student.email, currentSemester: student.currentSemester,
+    scenario, before: { gpa: student.gpa ?? null, reasons: student.advisingReasons ?? [],
+      records: source.records.filter((row) => idOf(row.student) === idOf(student)).map(describe) },
+    after: { ...standing, records: plan.plannedRecords.filter((row) => idOf(row.student) === idOf(student)).map(describe) },
+  }));
+  const changes = { created: plan.newRecords.map(describe), updated: plan.recordUpdates.map(({ before, after }) => ({ before: describe(before), after: describe(after) })),
+    deleted: plan.recordDeletes.map(describe), newTerms: plan.newTerms, termUpdates: plan.termUpdates, newApprovals: plan.newApprovals };
+  return { version: 2, asOf: asOf.toISOString(), sourceHash: snapshotHash(source), planHash: snapshotHash({ students, changes, conflicts: plan.conflicts }),
+    summary: { students: students.length, recordsCreated: plan.newRecords.length, recordsUpdated: plan.recordUpdates.length, recordsDeleted: plan.recordDeletes.length },
+    conflicts: plan.conflicts, students, changes };
+}
+export async function runAdvisingRecordSeed({ apply = false, repairSeeded = false, reviewedPlan = null, log = console.log, asOf = new Date() } = {}) {
   const source = await readSource();
-  const plan = buildAdvisingSeedPlan(source, { asOf });
+  const plan = repairSeeded ? buildAdvisingRepairPlan(source, buildAdvisingSeedPlan({ ...source, records: [] }, { asOf }), { asOf, seedTermValues })
+    : buildAdvisingSeedPlan(source, { asOf });
   for (const term of [...plan.newTerms, ...plan.termUpdates]) await new AcademicTerm(term).validate();
   for (const row of plan.newRecords) await new AcademicRecord(row).validate();
+  for (const { after } of plan.recordUpdates ?? []) await new AcademicRecord(after).validate();
   for (const student of plan.newStudents) await new User(student).validate();
   for (const approval of plan.newApprovals) await new PrerequisiteApproval(approval).validate();
   const changed = plan.standings.filter(({ student, standing }) => Object.keys(standingChanges(student, standing, { asOf })).length);
   const result = { applied: apply, students: plan.students.length, studentsCreated: plan.newStudents.length,
-    termsCreated: plan.newTerms.length, termsUpdated: plan.termUpdates.length, recordsCreated: plan.newRecords.length, approvalsCreated: plan.newApprovals.length, studentsUpdated: changed.length };
+    termsCreated: plan.newTerms.length, termsUpdated: plan.termUpdates.length, recordsCreated: plan.newRecords.length,
+    recordsUpdated: plan.recordUpdates?.length ?? 0, recordsDeleted: plan.recordDeletes?.length ?? 0,
+    conflicts: plan.conflicts?.length ?? 0, approvalsCreated: plan.newApprovals.length, studentsUpdated: changed.length };
   log(`Advising students: ${result.students}; new Spring students: ${result.studentsCreated}; new terms: ${result.termsCreated}; calendar links: ${result.termsUpdated}; new records: ${result.recordsCreated}; approvals: ${result.approvalsCreated}; standing updates: ${result.studentsUpdated}.`);
   for (const { student, scenario, standing } of plan.standings) log(`${student.email} | ${student.studentId} | ${scenario} | GPA ${standing.gpa ?? 'none'} | ${standing.advisingReasons.join(', ')}`);
+  const noChanges = !plan.newStudents.length && !plan.newTerms.length && !plan.termUpdates.length && !plan.newRecords.length
+    && !plan.recordUpdates?.length && !plan.recordDeletes?.length && !plan.newApprovals.length && !changed.length;
+  let reviewToken;
+  if (repairSeeded) {
+    const preview = advisingRepairPreview(source, plan, asOf);
+    reviewToken = snapshotHash([preview.sourceHash, preview.planHash]);
+    result.reviewToken = reviewToken;
+    if (!apply) {
+      const describe = (row) => `${row.courseCode} | ${row.termName} | origin ${row.originTermName} | ${row.status} | grade ${row.grade ?? 'none'} | coursework ${row.courseworkGrade ?? 'none'} | assessments ${row.assessments.map((item) => `${item.attemptNumber}:${item.grade}@${item.termName} (${new Date(item.recordedAt).toISOString()})`).join('; ') || 'none'}`;
+      for (const student of preview.students) {
+        log(`\n${student.studentId} — ${student.name} (${student.email}) — ${student.scenario}`);
+        log(`BEFORE: GPA ${student.before.gpa ?? 'none'}; reasons ${student.before.reasons.join(', ') || 'none'}`);
+        for (const row of student.before.records) log(`  ${describe(row)}`);
+        log(`AFTER: GPA ${student.after.gpa ?? 'none'}; reasons ${student.after.advisingReasons.join(', ') || 'none'}`);
+        for (const row of student.after.records) log(`  ${describe(row)}`);
+        log(`Evidence: ${JSON.stringify(student.after.advisingEvidence)}`);
+      }
+      for (const conflict of preview.conflicts) log(`CONFLICT: ${JSON.stringify(conflict)}`);
+      log(`Calendar/approval changes: ${JSON.stringify({ newTerms: preview.changes.newTerms, termUpdates: preview.changes.termUpdates, newApprovals: preview.changes.newApprovals })}`);
+      log(`Records: ${result.recordsCreated} created, ${result.recordsUpdated} updated, ${result.recordsDeleted} removed; conflicts: ${result.conflicts}.`);
+      log(`Review token: ${reviewToken}`);
+      log('Preview only. Review the terminal output before running with --repair-seeded --apply --reviewed-plan=<token>.');
+      return result;
+    }
+    if (plan.conflicts.length) fail(`Repair has ${plan.conflicts.length} protected-record conflict(s); no writes attempted. Review a fresh preview.`);
+    if (noChanges) return result;
+    if (reviewedPlan !== reviewToken) fail('Pass the review token from a current --repair-seeded preview using --reviewed-plan=<token>; no writes attempted');
+  }
   if (!apply) { log('Preview only. Pass --apply to write the preflighted histories.'); return result; }
-  if (!plan.newStudents.length && !plan.newTerms.length && !plan.termUpdates.length && !plan.newRecords.length && !plan.newApprovals.length && !changed.length) return result;
+  if (noChanges) return result;
   await Promise.all([AcademicTerm.createIndexes(), AcademicRecord.createIndexes(), User.createIndexes(), PrerequisiteApproval.createIndexes()]);
   const signature = snapshotHash(source);
   await withAcademicRecordTransaction(async (session) => {
@@ -283,15 +337,28 @@ export async function runAdvisingRecordSeed({ apply = false, log = console.log, 
     for (const student of plan.newStudents) {
       const user = new User(student); await user.save({ session }); locked.set(idOf(student), user);
     }
+    if (repairSeeded) {
+      for (const student of plan.students) {
+        const studentRecords = source.records.filter((row) => idOf(row.student) === idOf(student));
+        await User.updateOne({ _id: student._id }, { $push: { academicSeedSnapshots: {
+          at: asOf, planHash: reviewToken, gpa: student.gpa ?? null, role: student.role,
+          advisingReasons: student.advisingReasons ?? [], advisingEvidence: student.advisingEvidence ?? [],
+          records: studentRecords, createdRecordIds: plan.newRecords.filter((row) => idOf(row.student) === idOf(student)).map((row) => row._id),
+        } } }, { session, runValidators: true });
+      }
+    }
     if (plan.newTerms.length) await AcademicTerm.insertMany(plan.newTerms, { session });
     for (const term of plan.termUpdates) await AcademicTerm.updateOne({ _id: term._id },
       { $set: { makeupAttemptNumber: term.makeupAttemptNumber, makeupForTerms: term.makeupForTerms } }, { session, runValidators: true });
     if (plan.newRecords.length) await AcademicRecord.insertMany(plan.newRecords, { session });
+    for (const { before, after } of plan.recordUpdates ?? []) await AcademicRecord.replaceOne({ _id: before._id },
+      { ...after, createdAt: before.createdAt }, { session, runValidators: true });
+    for (const row of plan.recordDeletes ?? []) await AcademicRecord.deleteOne({ _id: row._id }, { session });
     if (plan.newApprovals.length) await PrerequisiteApproval.insertMany(plan.newApprovals, { session });
     for (const { student, standing } of plan.standings) {
       // Placeholder seed labels are replaced; no advisor/request/schedule fields are touched.
       const copy = plain(locked.get(idOf(student)));
-      const actual = await recalculateLockedStudentStanding(copy, session, { asOf, trigger: 'ADVISING_SEED', resetManualReasons: true });
+      const actual = await recalculateLockedStudentStanding(copy, session, { asOf, trigger: repairSeeded ? 'ADVISING_SEED_REPAIR' : 'ADVISING_SEED', resetManualReasons: !repairSeeded });
       if (JSON.stringify(actual.advisingReasons) !== JSON.stringify(standing.advisingReasons) || actual.gpa !== standing.gpa
         || actual.standingConfigurationIssues.length) fail('Standing changed during seed; transaction aborted');
     }
@@ -299,4 +366,13 @@ export async function runAdvisingRecordSeed({ apply = false, log = console.log, 
   log('Advising histories and standing applied.');
   return result;
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) standingCommand(runAdvisingRecordSeed).catch(reportStandingError);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const reviewArguments = args.filter((arg) => arg.startsWith('--reviewed-plan='));
+  if (reviewArguments.length > 1 || reviewArguments.some((arg) => !/^--reviewed-plan=[a-f0-9]{64}$/.test(arg))) {
+    reportStandingError(new Error('Use one --reviewed-plan=<64-character token> from the repair preview'));
+  } else {
+    standingCommand((options) => runAdvisingRecordSeed({ ...options, repairSeeded: args.includes('--repair-seeded'), reviewedPlan: reviewArguments[0]?.slice('--reviewed-plan='.length) }),
+      { args: args.filter((arg) => arg !== '--repair-seeded' && !arg.startsWith('--reviewed-plan=')) }).catch(reportStandingError);
+  }
+}

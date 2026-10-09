@@ -19,7 +19,10 @@ const BASE_COLUMNS = [
 ]
 const TERM_COLUMN = { key: 'term', header: 'Term', render: (course) => course.term ?? '—' }
 const COLUMNS = {
-  completed: [...BASE_COLUMNS, TERM_COLUMN, { key: 'grade', header: 'Grade', mono: true, render: (course) => course.grade ?? '—' }],
+  completed: [...BASE_COLUMNS, TERM_COLUMN, { key: 'grade', header: 'Final grade', mono: true, render: (course) => course.grade ?? '—' },
+    { key: 'assessmentHistory', header: 'Assessment results', render: (course) => course.assessmentHistory?.length ? <ul className="space-y-1 text-small">{course.assessmentHistory.map((assessment) => <li key={assessment.attemptNumber}>
+      {['Original', 'First makeup', 'Second makeup'][assessment.attemptNumber] ?? 'Assessment'} · {assessment.term?.name ?? 'Term unavailable'}: <span className="font-mono">{assessment.grade}</span>
+    </li>)}</ul> : '—' }],
   current: [...BASE_COLUMNS, TERM_COLUMN],
   remaining: [
     ...BASE_COLUMNS,

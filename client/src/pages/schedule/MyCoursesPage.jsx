@@ -85,15 +85,15 @@ function CourseCard({ course }) {
 export default function MyCoursesPage() {
   const { user } = useAuth()
   const { data: schedule, isPending, error, refetch } = useMySchedule()
-  const [selectedCode, setSelectedCode] = useState(null)
+  const [selectedId, setSelectedId] = useState(null)
 
   const term = schedule?.term?.name ?? ''
   const termText = term || 'this term'
   const courses = (schedule?.courses ?? []).map((course) => ({
     ...course,
-    sessions: schedule.sessions.filter((session) => session.code === course.code).sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type)),
+    sessions: schedule.sessions.filter((session) => session.courseId === course.id).sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type) || a.day.localeCompare(b.day) || a.slot - b.slot),
   }))
-  const selected = courses.find((course) => course.code === selectedCode) ?? courses[0]
+  const selected = courses.find((course) => course.id === selectedId)
   const totalHours = totalCreditHours(courses)
   const typed = courses.some((course) => course.type)
   const unavailable = schedule && !schedule.available
@@ -105,7 +105,7 @@ export default function MyCoursesPage() {
     {
       key: 'sessions',
       header: 'Sessions',
-      render: (course) => <span className="text-ink-muted">{course.sessions.map((session) => SESSION_TYPE_LABELS[session.type]).join(' · ') || 'None yet'}</span>,
+      render: (course) => <span className="text-ink-muted">{[...new Set(course.sessions.map((session) => SESSION_TYPE_LABELS[session.type]))].join(' · ') || 'None yet'}</span>,
     },
     { key: 'creditHours', header: 'Credit hours', align: 'right', mono: true, render: (course) => course.creditHours ?? '—' },
     { key: 'open', header: 'Show details', srOnly: true, align: 'right', width: '44px', render: () => <Icon name="chevron-right" className="inline text-line-control" /> },
@@ -142,15 +142,15 @@ export default function MyCoursesPage() {
             caption={`Registered courses for ${termText}`}
             columns={columns}
             rows={courses}
-            rowKey={(course) => course.code}
+            rowKey={(course) => course.id}
             loading={isPending}
             skeletonRows={5}
             error={error}
             errorTitle="Couldn't load your courses"
             onRetry={refetch}
-            onRowClick={(course) => setSelectedCode(course.code)}
+            onRowClick={(course) => setSelectedId(course.id)}
             rowLabel={(course) => `Show details of ${course.code} ${course.name}`}
-            selectedKey={selected?.code}
+            selectedKey={selected?.id}
             footer={
               totalHours == null ? undefined : (
                 <>
@@ -162,7 +162,7 @@ export default function MyCoursesPage() {
               )
             }
           />
-          {isPending ? <Skeleton className="h-80 w-full rounded-lg" /> : selected ? <CourseCard course={selected} /> : null}
+          {isPending ? <Skeleton className="h-80 w-full rounded-lg" /> : selected ? <CourseCard course={selected} /> : courses.length ? <Card><EmptyState icon="book" title="Select a course" description="Click a course to view its assigned lecture, tutorial and lab details." /></Card> : null}
         </div>
       )}
     </>

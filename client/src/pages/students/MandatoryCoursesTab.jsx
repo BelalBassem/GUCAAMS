@@ -13,7 +13,7 @@ const COLUMNS = [
   { key: 'name', header: 'Course name' },
 ]
 
-const FAILED_COLUMNS = [...COLUMNS, { key: 'grade', header: 'Grade', mono: true, width: '120px' }]
+const FAILED_COLUMNS = [...COLUMNS, { key: 'grade', header: 'Latest grade', mono: true, width: '120px' }]
 
 // Mandatory Courses tab of the student detail hub (req 61): the failed and
 // unattended courses the server names as mandatory-course candidates, never
@@ -43,8 +43,8 @@ export default function MandatoryCoursesTab({ student }) {
   }
 
   const sections = [
-    { key: 'failed', title: 'Failed courses', rows: data?.failedCourses, columns: FAILED_COLUMNS, description: 'Courses the student has failed.', empty: 'No failed courses', emptyDescription: 'No failed courses were returned as mandatory-course candidates.' },
-    { key: 'unattended', title: 'Unattended courses', rows: data?.unattendedCourses, columns: COLUMNS, description: 'Required courses the student has not attended.', empty: 'No unattended courses', emptyDescription: 'No unattended courses were returned as mandatory-course candidates.' },
+    { key: 'failed', title: 'Failed courses', rows: data?.failedCourses, columns: FAILED_COLUMNS, description: 'Courses with a failing latest result, including attendance-related drops.', empty: 'No failed courses', emptyDescription: 'No failed courses were returned as mandatory-course candidates.' },
+    { key: 'unattended', title: 'Unattended courses', rows: data?.unattendedCourses, columns: COLUMNS, description: 'Required courses the student has never taken.', empty: 'No unattended courses', emptyDescription: 'No unattended courses were returned as mandatory-course candidates.' },
   ]
 
   return (
@@ -52,12 +52,14 @@ export default function MandatoryCoursesTab({ student }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-section font-semibold text-ink-strong">Mandatory courses</h2>
-          <p className="text-small text-ink-muted">Failed and unattended course candidates for {student.fullName}.</p>
+          <p className="text-small text-ink-muted">Failed or never-taken courses recommended at least two semesters before {student.fullName}'s current semester. Courses in the assigned current schedule are excluded.</p>
+          <p className="mt-1 text-small text-ink-muted">A pending registration without an assigned schedule does not remove a failed or never-taken course from this list.</p>
+          <p className="mt-1 text-small text-ink-muted">The full backlog is shown. A course can only be registered when it is available in the appropriate season.</p>
         </div>
         <Badge tone="outline" dot={false}>Read-only</Badge>
       </div>
-      <Alert tone="locked" title="Read-only in Sprint 1.">
-        Mandatory-course candidates can be reviewed here. Removal requests are not available in this sprint.
+      <Alert tone="info" title="Viewing mandatory courses.">
+        Advisors and Coordinators can view these courses. Removal requests are not available in this sprint.
       </Alert>
       {isPending || error ? (
         <DataTable columns={COLUMNS} loading={isPending} error={error} onRetry={refetch} errorTitle="Couldn't load mandatory courses" caption="Mandatory-course candidates" />

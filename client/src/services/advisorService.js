@@ -79,3 +79,11 @@ export async function assignAdvisor({ studentId, advisorId }) {
   const { data } = await apiClient.put(`/advising-students/${studentId}/advisor`, { advisorId })
   return { assignedAdvisor: data.student.assignedAdvisor, previousAdvisor: data.previousAdvisor }
 }
+
+// DELETE /advising-students/:studentId/advisor { advisorId }
+// Removes this student's confirmed advisor assignment. The expected advisor ID
+// prevents a stale confirmation from removing a different assignment.
+export async function unassignAdvisor({ studentId, advisorId }) {
+  const { data } = await apiClient.delete(`/advising-students/${studentId}/advisor`, { data: { advisorId } })
+  return { assignedAdvisor: data.student.assignedAdvisor, previousAdvisor: data.previousAdvisor, removed: data.removed }
+}

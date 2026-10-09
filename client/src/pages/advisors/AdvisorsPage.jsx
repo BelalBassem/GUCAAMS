@@ -36,17 +36,33 @@ export default function AdvisorsPage() {
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState(null)
   const [removing, setRemoving] = useState(null)
+  const [removeEmailOpen, setRemoveEmailOpen] = useState(false)
+  const [removeEmail, setRemoveEmail] = useState('')
+  const [removeEmailTouched, setRemoveEmailTouched] = useState(false)
   const normalizedEmail = email.trim().toLowerCase()
   const rows = Array.isArray(advisors) ? advisors : []
   const duplicate = rows.some((advisor) => advisor.email?.toLowerCase() === normalizedEmail)
   const emailError = !normalizedEmail ? 'Enter the staff member’s GUC email.' : !isStaffEmail(normalizedEmail) ? 'Use a staff email ending in @guc.edu.eg.' : duplicate ? 'This advisor is already listed.' : null
   const ready = Array.isArray(advisors) && !loading && !error
   const unavailable = !ready ? 'The advisor list must be loaded before adding an advisor.' : null
+  const normalizedRemoveEmail = removeEmail.trim().toLowerCase()
+  const removeCandidate = rows.find((advisor) => advisor.email?.toLowerCase() === normalizedRemoveEmail && advisor.isMember)
+  const removeEmailError = !normalizedRemoveEmail ? 'Enter the advisor’s GUC email.' : !isStaffEmail(normalizedRemoveEmail) ? 'Use a staff email ending in @guc.edu.eg.' : !removeCandidate ? 'This email is not in the advisor list.' : null
 
   const startAdd = () => {
     setEmail(''); setTouched(false); setCandidate(null); setActionError(null); setOpen(true)
   }
   const closeAdd = () => { if (!busy) setOpen(false) }
+  const startRemoveEmail = () => {
+    setRemoveEmail(''); setRemoveEmailTouched(false); setActionError(null); setRemoveEmailOpen(true)
+  }
+  const findForRemoval = (event) => {
+    event.preventDefault()
+    setRemoveEmailTouched(true)
+    if (busy || !ready || removeEmailError || user?.role !== ROLES.COORDINATOR) return
+    setRemoveEmailOpen(false)
+    setRemoving(removeCandidate)
+  }
   const submit = async (event) => {
     event.preventDefault()
     setTouched(true)
@@ -77,7 +93,7 @@ export default function AdvisorsPage() {
     try {
       const { unassignedStudents } = await removeAdvisor(removing.email)
       // Their students lose their advisor, so the student lists change too.
-      await Promise.all([queryClient.invalidateQueries({ queryKey: ['advisors'] }), queryClient.invalidateQueries({ queryKey: ['students'] })])
+      await Promise.all(['advisors', 'students', 'student', 'advising-students', 'users'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
       toast.success(`${removing.fullName} removed from the advisor list`, { description: unassignedStudents.length ? `${plural(unassignedStudents.length, 'student')} now ${unassignedStudents.length === 1 ? 'has' : 'have'} no advisor. Assign a new one from the Students page.` : undefined })
       setRemoving(null)
     } catch (failure) {
@@ -95,7 +111,7 @@ export default function AdvisorsPage() {
 
   return (
     <>
-      <PageHeader title="Advisors" breadcrumbs={[{ label: 'Setup' }, { label: 'Advisors' }]} back={{ label: 'Back to Students', to: '/students' }} meta={ready ? [plural(rows.length, 'advisor')] : []} actions={<Button variant="primary" icon="plus" onClick={startAdd}>Add advisor</Button>} />
+      <PageHeader title="Advisors" breadcrumbs={[{ label: 'Setup' }, { label: 'Advisors' }]} back={{ label: 'Back to Students', to: '/students' }} meta={ready ? [plural(rows.length, 'advisor')] : []} actions={<><Button variant="danger-quiet" onClick={startRemoveEmail} disabledReason={!ready ? 'Load the advisor list first' : undefined}>Remove advisor by email</Button><Button variant="primary" icon="plus" onClick={startAdd}>Add advisor</Button></>} />
       <DataTable columns={columns} rows={rows} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load advisors" caption="Advisors" empty={!ready ? { title: 'Advisor data is not available yet', description: 'Advisors will appear here once records are connected.' } : { title: 'No advisors added', description: 'Add a staff member as an advisor using their GUC email.', action: <Button onClick={startAdd}>Add advisor</Button> }} />
       <Modal open={open} onClose={closeAdd} busy={busy} title="Add advisor" description="Find the staff member by GUC email, then confirm their full name." footer={<><Button variant="ghost" onClick={closeAdd} disabled={busy}>Cancel</Button><Button variant="primary" type="submit" form="add-advisor" loading={busy} disabledReason={unavailable}>{candidate ? 'Confirm add advisor' : 'Find staff member'}</Button></>}>
         {unavailable ? <Alert title="Not available yet.">{unavailable}</Alert> : null}
@@ -105,6 +121,13 @@ export default function AdvisorsPage() {
           </Field>
           {candidate ? <Card><Card.Body><div className="flex items-center gap-3"><Avatar name={candidate.fullName} /><div><p className="font-medium text-ink-strong">{candidate.fullName}</p><p className="text-small text-ink-muted">{candidate.email}</p></div></div><p className="mt-3 text-small text-ink-muted">Confirm that this is the staff member you want to add as an advisor.</p></Card.Body></Card> : null}
           {actionError ? <Alert tone="danger">{actionError}</Alert> : null}
+        </form>
+      </Modal>
+      <Modal open={removeEmailOpen} onClose={() => { if (!busy) setRemoveEmailOpen(false) }} busy={busy} title="Remove advisor by email" description="Enter the advisor’s GUC email, then confirm their name before removal." footer={<><Button variant="ghost" onClick={() => setRemoveEmailOpen(false)} disabled={busy}>Cancel</Button><Button type="submit" form="find-advisor-to-remove" disabledReason={!ready ? 'Load the advisor list first' : undefined}>Find advisor</Button></>}>
+        <form id="find-advisor-to-remove" onSubmit={findForRemoval} noValidate>
+          <Field label="Advisor GUC email" required error={removeEmailTouched ? removeEmailError : null}>
+            {(props) => <Input {...props} type="email" autoComplete="email" value={removeEmail} onBlur={() => setRemoveEmailTouched(true)} onChange={(event) => setRemoveEmail(event.target.value)} />}
+          </Field>
         </form>
       </Modal>
       <ConfirmDialog open={Boolean(removing)} onCancel={() => { if (!busy) setRemoving(null) }} onConfirm={remove} loading={busy} title={`Remove ${removing?.fullName ?? 'advisor'}?`} description={`${removing?.email ?? 'This advisor'} will no longer advise students, and their current students will have no advisor until you assign a new one. Their past actions stay in the history.`} confirmLabel="Remove advisor" error={actionError} />

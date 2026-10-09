@@ -124,7 +124,10 @@ function shuffled(values, random) {
 }
 
 // Pure scheduling: no database access or student assignment. All results are saved only after this succeeds.
-export function placeMeetings(templates, offerings, rooms, existing, { random = Math.random, maxNodes = 100000, maxMilliseconds = 5000 } = {}) {
+export function placeMeetings(templates, offerings, rooms, existing, {
+  random = Math.random, maxNodes = 100000, maxMilliseconds = 5000,
+  allowedDays, compact = false, completed = () => true,
+} = {}) {
   const busy = occupancy(existing.flatMap(flattenTemplate));
   const tasks = [];
   for (const template of templates) for (const offering of offerings) for (const component of templateComponents(template)) {
@@ -140,13 +143,28 @@ export function placeMeetings(templates, offerings, rooms, existing, { random = 
     }
   }
   tasks.sort((a, b) => Number(a.alternating) - Number(b.alternating)
-    || a.instructors.length * a.rooms.length - b.instructors.length * b.rooms.length || a.tie - b.tie);
+    || a.instructors.length * a.rooms.length - b.instructors.length * b.rooms.length
+    || (compact ? a.template.groupNumber - b.template.groupNumber || (a.template.tutorialNumber ?? 0) - (b.template.tutorialNumber ?? 0) : 0)
+    || a.tie - b.tie);
   let nodes = 0;
   const deadline = Date.now() + maxMilliseconds;
   function solve(index) {
-    if (index === tasks.length) return true;
+    if (index === tasks.length) return completed(templates);
     const task = tasks[index];
-    const positions = shuffled(DAY_FIELDS.flatMap((day) => Array.from({ length: 5 }, (_, slot) => ({ day, slot: slot + 1 }))), random);
+    const days = allowedDays?.get(task.template.groupNumber) ?? DAY_FIELDS;
+    const positions = shuffled(days.flatMap((day) => Array.from({ length: 5 }, (_, slot) => ({ day, slot: slot + 1 }))), random);
+    if (compact) {
+      const own = [...flattenTemplate(task.template), ...existing.filter((entry) => entry.tutorialNumber == null
+        && sameCohort(entry, task.template) && entry.groupNumber === task.template.groupNumber).flatMap(flattenTemplate)];
+      const siblings = templates.filter((entry) => entry !== task.template && entry.groupNumber === task.template.groupNumber).flatMap(flattenTemplate);
+      const score = ({ day, slot }) => {
+        const entries = own.filter((entry) => entry.day === day);
+        const siblingDay = siblings.some((entry) => entry.day === day);
+        const distance = entries.length ? Math.min(...entries.map((entry) => Math.abs(entry.slot - slot))) : slot;
+        return (entries.length ? 100 + entries.length * 5 : siblingDay ? 90 : 0) - distance;
+      };
+      positions.sort((a, b) => score(b) - score(a));
+    }
     for (const { day, slot } of positions) for (const field of shuffled(task.alternating ? ['oddWeeks', 'evenWeeks'] : ['everyWeek'], random)) {
       const cell = task.template[day][slot - 1];
       if (cell[field] || cell.everyWeek || (field === 'everyWeek' && (cell.oddWeeks || cell.evenWeeks))) continue;

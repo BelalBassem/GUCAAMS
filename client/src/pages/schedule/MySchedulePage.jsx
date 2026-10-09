@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
@@ -11,6 +12,7 @@ import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useMySchedule } from '../../hooks/useMySchedule.js'
 import { useToast } from '../../hooks/useToast.js'
+import { downloadMySchedulePdf } from '../../services/scheduleService.js'
 import { cn } from '../../utils/cn.js'
 import { formatDate, formatDateTime, formatTimeRange, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
@@ -18,7 +20,7 @@ import { ADVISING_STATUS } from '../../utils/statuses.js'
 import { SESSION_TYPE_LABELS, nextSession, slotTimes, totalCreditHours, weekSummary } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Schedule' }, { label: 'My Schedule' }]
-const NOT_PROCESSED = 'Available once your schedule is processed'
+const NOT_PROCESSED = 'Available once your advising schedule is processed'
 
 function Fact({ label, mono = false, children }) {
   return (
@@ -92,31 +94,52 @@ function Loading() {
   )
 }
 
-// The signed-in student's weekly schedule, with download and print once it is
-// processed (reqs 31, 49).
+// The student's weekly schedule. Normal assignments export immediately;
+// advising exports await authoritative processing (reqs 31, 49).
 export default function MySchedulePage() {
   const { user } = useAuth()
   const toast = useToast()
   const { data: schedule, isPending, error, refetch } = useMySchedule()
+  const [downloading, setDownloading] = useState(false)
 
   const isAdvising = user.role === ROLES.ADVISING_STUDENT
   const term = schedule?.term?.name ?? ''
   const termText = term || 'this term'
   const shown = Boolean(schedule?.available)
   const creditHours = shown ? totalCreditHours(schedule.courses) : null
-  const lockedReason = shown && !schedule.processed ? NOT_PROCESSED : undefined
+  const exportable = shown && schedule.exportable
+  const lockedReason = shown && !exportable ? (isAdvising ? NOT_PROCESSED : 'This schedule is not available for export') : undefined
 
   // The browser names a saved PDF after the document title.
   const print = () => {
+    if (!exportable) return
     const title = document.title
     document.title = `Schedule ${user.studentId} ${term}`
-    window.print()
-    document.title = title
+    const restoreTitle = () => { document.title = title }
+    window.addEventListener('afterprint', restoreTitle, { once: true })
+    try { window.print() } catch (failure) {
+      window.removeEventListener('afterprint', restoreTitle)
+      restoreTitle()
+      toast.error('Could not print your schedule', { description: failure.message })
+    }
   }
 
-  const download = () => {
-    toast.info('Choose "Save as PDF" as the destination', { description: 'The print window is opening.' })
-    print()
+  const download = async () => {
+    if (!exportable || downloading) return
+    setDownloading(true)
+    try {
+      const blob = await downloadMySchedulePdf()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `schedule-${user.studentId}-${term.replaceAll(' ', '-')}.pdf`
+      document.body.append(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (failure) {
+      toast.error('Could not download your schedule', { description: failure.message })
+    } finally { setDownloading(false) }
   }
 
   return (
@@ -132,7 +155,7 @@ export default function MySchedulePage() {
                   term,
                   schedule.group ? (
                     <>
-                      Group <span className="font-mono">{schedule.group}</span>
+                      Group <span className="font-mono">{schedule.group}</span>{schedule.tutorialNumber != null ? <> / Tutorial <span className="font-mono">{schedule.tutorialNumber}</span></> : null}
                     </>
                   ) : null,
                   creditHours == null ? plural(schedule.courses.length, 'course') : `${plural(schedule.courses.length, 'course')}, ${plural(creditHours, 'credit hour')}`,
@@ -146,7 +169,7 @@ export default function MySchedulePage() {
                 <Button icon="print" disabledReason={lockedReason} onClick={print}>
                   Print
                 </Button>
-                <Button variant="primary" icon="download" disabledReason={lockedReason} onClick={download}>
+                <Button variant="primary" icon="download" disabledReason={lockedReason} onClick={download} loading={downloading}>
                   Download PDF
                 </Button>
               </>
@@ -191,7 +214,7 @@ export default function MySchedulePage() {
                   This is the schedule your advisor prepared. It is not final until it is processed, so download and print are not available yet.
                 </Alert>
               ) : null}
-              <WeeklyTimetable sessions={schedule.sessions} label={`My schedule for ${term}`} />
+              <WeeklyTimetable sessions={schedule.sessions} slots={schedule.slots} label={`My schedule for ${term}`} />
             </div>
             <aside className="flex flex-col gap-5">
               <NextClassCard sessions={schedule.sessions} />
@@ -214,7 +237,7 @@ export default function MySchedulePage() {
         )}
       </div>
 
-      {shown && schedule.processed ? (
+      {exportable ? (
         <div className="hidden flex-col gap-3 print:flex">
           {/* The week is wider than it is tall. */}
           <style>{'@page { size: A4 landscape; margin: 12mm; }'}</style>
@@ -225,12 +248,12 @@ export default function MySchedulePage() {
               </h1>
               <p className="text-small text-ink">
                 Weekly schedule, {term}
-                {schedule.group ? `, group ${schedule.group}` : ''}
+                {schedule.group ? `, group ${schedule.group}` : ''}{schedule.tutorialNumber != null ? `, tutorial ${schedule.tutorialNumber}` : ''}
               </p>
             </div>
             {schedule.updatedAt ? <p className="text-caption text-ink">Updated {formatDateTime(schedule.updatedAt)}</p> : null}
           </div>
-          <WeeklyTimetable sessions={schedule.sessions} print label={`My schedule for ${term}`} />
+          <WeeklyTimetable sessions={schedule.sessions} slots={schedule.slots} print label={`My schedule for ${term}`} />
           <p className="text-caption text-ink">Lecture: solid border. Tutorial: dashed border. Lab: thick border.</p>
         </div>
       ) : null}

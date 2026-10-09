@@ -1,0 +1,44 @@
+import Joi from 'joi';
+import CourseOffering from '../models/courseOfferingModel.js';
+import AcademicTerm from '../models/termModel.js';
+import StudentSchedule from '../models/studentScheduleModel.js';
+import LectureTemplate from '../models/lectureScheduleTemplateModel.js';
+import TutorialTemplate from '../models/tutorialScheduleTemplateModel.js';
+import { CAPACITIES, idOf } from '../config/generatedTimetable.js';
+import { readError, readTemplateSessions, scheduleSlots } from './generatedScheduleReadService.js';
+import { handleOfferingError } from './courseOfferingController.js';
+
+export function addSessionCapacities(sessions, assignments) {
+  const lectures = new Map(); const subgroups = new Map();
+  for (const assignment of assignments) {
+    const parent = `${idOf(assignment.major)}:${assignment.semesterNumber}:${assignment.groupNumber}`;
+    for (const [map, key] of [[lectures, parent], [subgroups, `${parent}:${assignment.tutorialNumber}`]]) {
+      if (!map.has(key)) map.set(key, new Set());
+      map.get(key).add(idOf(assignment.student));
+    }
+  }
+  return sessions.map((session) => {
+    const parent = `${session.majorId}:${session.semesterNumber}:${session.groupNumber}`;
+    const assignedStudentCount = (session.type === 'LECTURE' ? lectures.get(parent) : subgroups.get(`${parent}:${session.tutorialNumber}`))?.size ?? 0;
+    const maximumCapacity = CAPACITIES[session.type];
+    return { ...session, maximumCapacity, assignedStudentCount, remainingCapacity: Math.max(0, maximumCapacity - assignedStudentCount) };
+  });
+}
+
+export async function getCourseOfferingSchedule(req, res, next) {
+  if (Joi.string().hex().length(24).required().validate(req.params.id).error) return res.status(400).json({ error: 'Invalid offering ID' });
+  try {
+    const offering = await CourseOffering.findById(req.params.id).lean();
+    if (!offering) readError(404, 'Offering not found');
+    const [term, lectures, tutorials, assignments] = await Promise.all([
+      AcademicTerm.findById(offering.term).lean(),
+      LectureTemplate.find({ academicTerm: offering.term }).lean(),
+      TutorialTemplate.find({ academicTerm: offering.term }).lean(),
+      StudentSchedule.find({ academicTerm: offering.term }).lean(),
+    ]);
+    if (!term) readError(409, 'The offering term is missing');
+    const sessions = await readTemplateSessions([...lectures, ...tutorials], { offeringId: offering._id });
+    return res.json({ offeringId: idOf(offering), term: { id: idOf(term), name: term.name }, timezone: 'Africa/Cairo',
+      slots: scheduleSlots, sessions: addSessionCapacities(sessions, assignments) });
+  } catch (error) { return handleOfferingError(error, res, next); }
+}

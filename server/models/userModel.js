@@ -10,7 +10,7 @@ export const STUDENT_ROLES = ['normal_student', 'advising_student'];
 export const STAFF_EMAIL_DOMAIN = '@guc.edu.eg';
 export const STUDENT_EMAIL_DOMAIN = '@student.guc.edu.eg';
 
-export const ADVISOR_END_REASONS = ['reassigned', 'advisor_removed'];
+export const ADVISOR_END_REASONS = ['reassigned', 'advisor_removed', 'unassigned'];
 
 // Standing reasons are calculated by the backend; manual transfer/undeclared reasons are retained.
 export const ADVISING_REASONS = ['PROBATION', 'FAILED_COURSES', 'SPRING_INTAKE', 'PREREQUISITE_BLOCKED', 'ADVANCED_COURSES', 'UNATTENDED_COURSES', 'UNDECLARED_MAJOR', 'TRANSFER'];
@@ -22,10 +22,12 @@ const isUnique = (values) => values === undefined || new Set(values).size === va
 const advisorHistoryEntrySchema = new mongoose.Schema(
   {
     advisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    assignedAt: { type: Date, required: true },
-    assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    endedAt: { type: Date, default: null },
-    endedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // Legacy assignments can be removed without inventing their original date
+    // or assigner. New assignments still require both fields.
+    assignedAt: { type: Date, required() { return this.endReason !== 'unassigned'; } },
+    assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required() { return this.endReason !== 'unassigned'; } },
+    endedAt: { type: Date, default: null, required() { return this.endReason === 'unassigned'; } },
+    endedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required() { return this.endReason === 'unassigned'; } },
     endReason: { type: String, enum: ADVISOR_END_REASONS },
   },
   { _id: false }
@@ -76,6 +78,7 @@ const userSchema = new mongoose.Schema(
       validate: { validator: isUnique, message: 'Advising reasons must be unique' },
     },
     advisingEvidence: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    academicSeedSnapshots: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
     standingConfigurationIssues: { type: [String], default: undefined },
     classificationHistory: { type: [{ _id: false, at: Date, trigger: String,
       previousRole: String, role: String, previousReasons: [String], reasons: [String] }], default: undefined },

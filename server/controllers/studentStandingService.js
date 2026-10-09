@@ -4,16 +4,34 @@ import AcademicTerm from '../models/termModel.js';
 import User from '../models/userModel.js';
 import PrerequisiteApproval from '../models/prerequisiteApprovalModel.js';
 import Major from '../models/majorModel.js';
-import { calculateStudentStanding, standingChanges } from '../config/studentStanding.js';
+import { calculateStudentStanding, recommendedSemester, standingChanges, idOf } from '../config/studentStanding.js';
+
+// Enrich stored evidence for detail views without recalculating or writing
+// standing. The catalogue supplies the student's actual curriculum semester.
+export async function readAdvisingCourseEvidence(student) {
+  const evidence = student.advisingEvidence ?? [];
+  if (!evidence.length) return [];
+  const ids = [...new Set(evidence.map((item) => idOf(item.courseId)))].filter((id) => /^[a-f\d]{24}$/i.test(id));
+  const courses = ids.length ? await Course.find({ _id: { $in: ids } })
+    .select('_id majors recommendedSemesters').lean() : [];
+  const byId = new Map(courses.map((course) => [idOf(course), course]));
+  return evidence.map((item) => {
+    const course = byId.get(idOf(item.courseId));
+    return { ...item, recommendedSemester: course ? recommendedSemester(course, student.majorId ?? student.major) : null };
+  });
+}
 
 export async function readStandingContext(studentId, session = null) {
-  const [courses, terms, records, approvals] = await Promise.all([
-    Course.find({}).session(session).lean(),
-    AcademicTerm.find({}).session(session).lean(),
-    AcademicRecord.find({ student: studentId }).session(session).lean(),
-    PrerequisiteApproval.find({ student: studentId, revokedAt: { $exists: false } }).session(session).lean(),
-  ]);
-  return { courses, terms, records, approvals };
+  const queries = {
+    courses: () => Course.find({}).session(session).lean(),
+    terms: () => AcademicTerm.find({}).session(session).lean(),
+    records: () => AcademicRecord.find({ student: studentId }).session(session).lean(),
+    approvals: () => PrerequisiteApproval.find({ student: studentId, revokedAt: { $exists: false } }).session(session).lean(),
+  };
+  const context = {};
+  if (session) for (const [key, read] of Object.entries(queries)) context[key] = await read();
+  else await Promise.all(Object.entries(queries).map(async ([key, read]) => { context[key] = await read(); }));
+  return context;
 }
 export async function readStudentStanding(student, session = null, options = {}) {
   const plain = student.toObject ? student.toObject() : student;

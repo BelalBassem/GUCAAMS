@@ -4,7 +4,7 @@ import StudentSchedule from '../models/studentScheduleModel.js';
 import { endAdvising } from './advisorController.js';
 import Joi from 'joi';
 import { withAcademicRecordTransaction, lockStudentForAcademicRecords } from './academicRecordWriteService.js';
-import { recalculateLockedStudentStanding } from './studentStandingService.js';
+import { recalculateLockedStudentStanding, readAdvisingCourseEvidence } from './studentStandingService.js';
 
 // #4 - View my own profile (the user comes from the token, so no one can view another user's profile)
 export async function getMyProfile(req, res) {
@@ -124,8 +124,8 @@ function parseStudentFilters(query) {
         break;
       case 'currentSemester': {
         const semester = Number(value);
-        if (!/^\d+$/.test(value) || semester < 1 || semester > 10) {
-          return { error: 'currentSemester must be a whole number from 1 to 10' };
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(semester) || semester < 1) {
+          return { error: 'currentSemester must be a positive whole number' };
         }
         conditions.push({ currentSemester: semester });
         break;
@@ -261,6 +261,7 @@ export async function getStudentDetails(req, res) {
     .lean();
 
   const isAdvising = student.role === 'advising_student';
+  const advisingEvidence = await readAdvisingCourseEvidence(student);
 
   res.json({
     id: student._id,
@@ -274,7 +275,7 @@ export async function getStudentDetails(req, res) {
     academicStanding: student.academicStanding ?? null,
     gpa: student.gpa ?? null,
     advisingReasons: student.advisingReasons ?? [],
-    advisingEvidence: student.advisingEvidence ?? [],
+    advisingEvidence,
     standingConfigurationIssues: student.standingConfigurationIssues ?? [],
     // Only advising students have advisors
     assignedAdvisor: isAdvising ? personSummary(student.assignedAdvisor) : null,

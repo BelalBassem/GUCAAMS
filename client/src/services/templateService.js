@@ -117,6 +117,7 @@ function toTemplate(kind, template, combinedSchedule, capacities, lookups) {
     capacity: capacities[tutorial ? SESSION_TYPES.TUTORIAL : SESSION_TYPES.LECTURE],
     updatedAt: template.updatedAt,
     published: template.publicationStatus === 'published',
+    generationPolicy: template.generationPolicy ?? null,
     sessions: toSessions(template, template, lookups),
     lectures: tutorial ? toSessions(combinedSchedule, template, lookups).filter((session) => session.type === SESSION_TYPES.LECTURE) : [],
   }
@@ -159,6 +160,7 @@ export async function getCohortTemplates(cohort) {
     tutorials: tutorials.data.templates.map((template) => toTemplate(TEMPLATE_KINDS.TUTORIAL, template, template.combinedSchedule, tutorials.data.capacities, lookups)),
     capacities: lectures.data.capacities,
     slots: toSlots(lectures.data.slots),
+    dayOffSummary: tutorials.data.dayOffSummary ?? lectures.data.dayOffSummary ?? null,
   }
 }
 
@@ -182,7 +184,8 @@ export async function getCohortTemplates(cohort) {
 //           doesn't exist. The message says which.
 export async function generateTemplates(kind, cohort) {
   const { data } = await apiClient.post(`${PATHS[kind]}/generate`, toServerCohort(cohort))
-  return { templateCount: data.templates.length, studentCount: data.studentCount, groupCount: data.groupCount, subgroupCount: data.subgroupCount }
+  return { templateCount: data.templates.length, studentCount: data.studentCount, groupCount: data.groupCount, subgroupCount: data.subgroupCount,
+    dayOffSummary: data.dayOffSummary ?? null, warnings: data.warnings ?? [] }
 }
 
 // DELETE /lecture-schedule-templates/cohort?academicTermId=&majorId=&semesterNumber=

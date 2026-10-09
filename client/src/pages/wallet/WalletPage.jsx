@@ -1,13 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
-import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Icon from '../../components/ui/Icon.jsx'
-import Skeleton from '../../components/ui/Skeleton.jsx'
-import { getWalletBalance, getWalletTransactions } from '../../services/walletService.js'
+import { createInitialWallet } from '../../mocks/wallet.js'
 import { cn } from '../../utils/cn.js'
 import { formatDate, formatMoney, formatTime } from '../../utils/formatters.js'
 
@@ -15,7 +13,7 @@ const PAGE_SIZE = 10
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Wallet' }]
 const CREDIT = 'CREDIT'
 
-function Stat({ label, value, help, icon, loading }) {
+function Stat({ label, value, help, icon }) {
   return (
     <Card>
       <Card.Body className="flex flex-col gap-1.5">
@@ -23,26 +21,23 @@ function Stat({ label, value, help, icon, loading }) {
           <Icon name={icon} size={14} />
           {label}
         </span>
-        {loading ? <Skeleton className="h-7 w-40" /> : <span className="font-mono text-title font-semibold text-ink-strong">{value}</span>}
+        <span className="font-mono text-title font-semibold text-ink-strong">{value}</span>
         <span className="text-caption text-ink-muted">{help}</span>
       </Card.Body>
     </Card>
   )
 }
 
-// Wallet (req 89): the advising student's balance, and the history of refund
-// credits and payment debits with amount, date, related request or payment,
-// and the resulting balance. The whole history is read once
-// (walletService.getWalletTransactions) and paged here.
+// Wallet (req 89): fixed sample balance and transactions held in initial state.
+// Paging changes only the view; wallet data is never fetched or written.
 export default function WalletPage() {
+  const [wallet] = useState(createInitialWallet)
   // The page of the history lives in the URL, so a refresh keeps it.
   const [params, setParams] = useSearchParams()
-  const page = Math.max(1, Number(params.get('page')) || 1)
-
-  const balance = useQuery({ queryKey: ['wallet', 'balance'], queryFn: getWalletBalance })
-  const history = useQuery({ queryKey: ['wallet', 'transactions'], queryFn: getWalletTransactions })
-
-  const all = history.data ?? []
+  const all = wallet.transactions
+  const requestedPage = Number(params.get('page'))
+  const pageCount = Math.max(1, Math.ceil(all.length / PAGE_SIZE))
+  const page = Math.min(pageCount, Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1)
   const transactions = all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
   const lastTransaction = all[0] ?? null
 
@@ -94,25 +89,18 @@ export default function WalletPage() {
 
   return (
     <>
-      <PageHeader breadcrumbs={BREADCRUMBS} title="Wallet" meta={['Refunds are credited here; payments are debited from it']} />
+      <PageHeader breadcrumbs={BREADCRUMBS} title="Wallet" badge={<Badge tone="outline" dot={false}>Sample data</Badge>} meta={['Refunds are credited here; payments are debited from it']} />
 
-      {balance.error ? (
-        <Card>
-          <ErrorState compact title="Couldn't load your balance" error={balance.error} onRetry={balance.refetch} />
-        </Card>
-      ) : (
-        <div className="grid gap-5 md:grid-cols-3">
-          <Stat icon="wallet" label="Current balance" loading={balance.isPending} value={balance.data ? formatMoney(balance.data.balance) : null} help="Available for your next payment." />
-          <Stat
-            icon="history"
-            label="Last movement"
-            loading={history.isPending}
-            value={lastTransaction ? formatMoney(lastTransaction.type === CREDIT ? lastTransaction.amount : -lastTransaction.amount, { sign: true }) : 'None'}
-            help={lastTransaction ? `${lastTransaction.description}, ${formatDate(lastTransaction.createdAt)}` : 'No transactions yet.'}
-          />
-          <Stat icon="receipt" label="Transactions" loading={history.isPending} value={history.data ? all.length.toLocaleString('en-US') : null} help="Refund credits and payment debits since your account opened." />
-        </div>
-      )}
+      <div className="grid gap-5 md:grid-cols-3">
+        <Stat icon="wallet" label="Current balance" value={formatMoney(wallet.balance)} help="Available for your next payment." />
+        <Stat
+          icon="history"
+          label="Last movement"
+          value={lastTransaction ? formatMoney(lastTransaction.type === CREDIT ? lastTransaction.amount : -lastTransaction.amount, { sign: true }) : 'None'}
+          help={lastTransaction ? `${lastTransaction.description}, ${formatDate(lastTransaction.createdAt)}` : 'No transactions yet.'}
+        />
+        <Stat icon="receipt" label="Transactions" value={all.length.toLocaleString('en-US')} help="Refund credits and payment debits since your account opened." />
+      </div>
 
       <DataTable
         caption="Wallet transaction history, newest first"
@@ -120,11 +108,6 @@ export default function WalletPage() {
         columns={columns}
         rows={transactions}
         rowKey={(t) => t.id}
-        loading={history.isPending}
-        error={history.error}
-        errorTitle="Couldn't load your transactions"
-        onRetry={history.refetch}
-        skeletonRows={6}
         page={page}
         pageSize={PAGE_SIZE}
         total={all.length}
