@@ -1,9 +1,13 @@
-import mongoose from 'mongoose';
 import AcademicRecord from '../models/academicRecordModel.js';
 import User, { STUDENT_ROLES } from '../models/userModel.js';
 import Course from '../models/courseModel.js';
 import AcademicTerm from '../models/termModel.js';
-import { calculateStudentGpa, GERMAN_GRADE_TENTHS, normalizeGermanGrade, studentGpaChanges } from '../config/studentGpa.js';
+import { calculateStudentGpa, GERMAN_GRADE_TENTHS, normalizeGermanGrade } from '../config/studentGpa.js';
+import { MAKEUP_GRADES } from '../config/studentGpa.js';
+import { withCurriculumTransaction } from '../config/offeringTransactions.js';
+import { idOf, dependencyBlocks } from '../config/studentStanding.js';
+import { readStandingContext, recalculateLockedStudentStanding } from './studentStandingService.js';
+import { deriveTermDetails } from '../config/termDetails.js';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 function requireScaleGrade(value) {
@@ -13,14 +17,7 @@ function requireScaleGrade(value) {
 }
 
 export async function withAcademicRecordTransaction(work) {
-  const session = await mongoose.startSession();
-  try {
-    return await session.withTransaction(() => work(session), {
-      readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' },
-    });
-  } finally {
-    await session.endSession();
-  }
+  return withCurriculumTransaction(work);
 }
 
 // Acquire a real write conflict before reading history. Even an unchanged GPA
@@ -31,7 +28,7 @@ export async function lockStudentForAcademicRecords(studentId, session) {
     { _id: studentId, role: { $in: STUDENT_ROLES } },
     { $inc: { __v: 1 } },
     { session, returnDocument: 'after', timestamps: false },
-  ).select('_id role gpa advisingReasons major currentSemester');
+  ).select('_id studentId role gpa advisingReasons advisingEvidence standingConfigurationIssues classificationHistory major currentSemester assignedAdvisor');
   if (!student) fail(404, 'Student not found');
   return student;
 }
@@ -45,23 +42,15 @@ export async function readStudentGpa(studentId, session = null) {
 }
 
 export async function recalculateLockedStudentGpa(student, session) {
-  const totals = await readStudentGpa(student._id, session);
-  const changes = studentGpaChanges(student, totals);
-  if (Object.keys(changes).length) {
-    await User.updateOne({ _id: student._id }, { $set: changes }, { session, runValidators: true });
-  }
-  return {
-    id: student._id,
-    gpa: totals.gpa,
-    role: changes.role ?? student.role,
-    advisingReasons: changes.advisingReasons ?? student.advisingReasons ?? [],
-  };
+  return recalculateLockedStudentStanding(student, session);
 }
 
 function serializeRecord(record) {
   return {
     id: record._id, studentId: record.student, courseId: record.course,
     termId: record.term, status: record.status, grade: record.grade,
+    courseworkGrade: record.courseworkGrade, assessmentHistory: record.assessmentHistory,
+    gradeCorrections: record.gradeCorrections,
   };
 }
 
@@ -70,32 +59,124 @@ async function requireRecordReferences(courseId, termId, session) {
   if (!await AcademicTerm.exists({ _id: termId }).session(session)) fail(404, 'Term not found');
 }
 
-export async function createCompletedAcademicRecord({ studentId, courseId, termId, grade }) {
-  grade = requireScaleGrade(grade);
+export async function createCompletedAcademicRecord({ studentId, courseId, termId, grade, status, courseworkGrade }, { asOf = new Date() } = {}) {
+  status ??= grade ? 'completed' : 'in-progress';
+  if (!['completed', 'in-progress'].includes(status)) fail(400, 'Invalid enrollment status');
+  if (status === 'completed') grade = requireScaleGrade(grade);
+  else if (grade !== undefined) fail(400, 'In-progress registrations cannot have a final grade');
   return withAcademicRecordTransaction(async (session) => {
     const student = await lockStudentForAcademicRecords(studentId, session);
     await requireRecordReferences(courseId, termId, session);
+    const enrollmentTerm = await AcademicTerm.findById(termId).session(session);
+    if (status === 'completed' && asOf < new Date(enrollmentTerm.termStart)) fail(400, 'A future enrollment cannot have a completed result');
+    if (enrollmentTerm.makeupAttemptNumber || !['Winter', 'Spring', 'Summer Round 1', 'Summer Round 2'].includes(deriveTermDetails(enrollmentTerm.name)?.season)) {
+      fail(400, 'Makeup results must be attached to an existing enrollment, not a separate academic record');
+    }
     const record = new AcademicRecord({
       student: studentId, course: courseId, term: termId,
-      status: 'completed', grade,
+      status, grade, courseworkGrade,
+      ...(grade ? { assessmentHistory: [{ attemptNumber: 0, term: termId, grade, recordedAt: asOf }] } : {}),
     });
+    if (status === 'in-progress') await validateEnrollment(student, [record], termId, session, asOf);
     await record.save({ session });
-    const updatedStudent = await recalculateLockedStudentGpa(student, session);
+    const updatedStudent = await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'GRADE_CHANGE' });
     return { record: serializeRecord(record), student: updatedStudent };
   });
 }
 
-export async function setAcademicRecordGrade(recordId, grade) {
+export async function setAcademicRecordGrade(recordId, grade, { courseworkGrade, actorId, asOf = new Date() } = {}) {
   grade = requireScaleGrade(grade);
   return withAcademicRecordTransaction(async (session) => {
-    const record = await AcademicRecord.findById(recordId).session(session);
-    if (!record) fail(404, 'Academic record not found');
-    const student = await lockStudentForAcademicRecords(record.student, session);
+    const { student, record } = await lockedRecord(recordId, session);
     await requireRecordReferences(record.course, record.term, session);
+    materializeHistory(record, asOf);
+    const latest = record.assessmentHistory?.at(-1);
+    if (latest && latest.grade !== grade) {
+      record.gradeCorrections ??= [];
+      record.gradeCorrections.push({ attemptNumber: latest.attemptNumber, oldGrade: latest.grade,
+        newGrade: grade, correctedAt: asOf, correctedBy: actorId });
+      latest.grade = grade;
+    } else if (!latest) record.assessmentHistory = [{ attemptNumber: 0, term: record.term, grade, recordedAt: asOf }];
     record.grade = grade;
+    if (courseworkGrade !== undefined) record.courseworkGrade = courseworkGrade;
     record.status = 'completed';
     await record.save({ session });
-    const updatedStudent = await recalculateLockedStudentGpa(student, session);
+    const updatedStudent = await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'GRADE_CHANGE' });
     return { record: serializeRecord(record), student: updatedStudent };
+  });
+}
+
+async function lockedRecord(recordId, session) {
+  const pointer = await AcademicRecord.findById(recordId).session(session);
+  if (!pointer) fail(404, 'Academic record not found');
+  const student = await lockStudentForAcademicRecords(pointer.student, session);
+  // Read mutable history only after acquiring the shared student lock.
+  const record = await AcademicRecord.findById(recordId).session(session);
+  if (!record || idOf(record.student) !== idOf(student)) fail(409, 'Academic record changed; retry');
+  return { student, record };
+}
+function materializeHistory(record, asOf) {
+  if (!record.assessmentHistory?.length && record.grade) {
+    record.assessmentHistory = [{ attemptNumber: 0, term: record.term,
+      grade: requireScaleGrade(record.grade), recordedAt: record.createdAt ?? asOf }];
+  }
+}
+async function validateEnrollment(student, staged, termId, session, asOf) {
+  const context = await readStandingContext(student._id, session);
+  const term = context.terms.find((row) => idOf(row) === idOf(termId));
+  if (!term || term.isArchived || term.makeupAttemptNumber) fail(400, 'A non-archived regular enrollment term is required');
+  if (asOf > new Date(new Date(term.teachingStart).getTime() + 14 * 86400000)) fail(409, 'The two-week add deadline has passed');
+  const byId = new Map(context.terms.map((row) => [idOf(row), row]));
+  for (const row of staged) {
+    const course = context.courses.find((entry) => idOf(entry) === idOf(row.course));
+    if (!course || course.isArchived || !course.majors.some((id) => idOf(id) === idOf(student.major))) fail(400, 'Course is not available for the student major');
+    if (dependencyBlocks(course, term, [...context.records, ...staged], context.approvals, byId).length) {
+      fail(409, 'Prerequisites/corequisites require completion, concurrent registration or an approved exception');
+    }
+  }
+}
+export async function createEnrollments({ studentId, termId, courseIds }, { asOf = new Date() } = {}) {
+  return withAcademicRecordTransaction(async (session) => {
+    const student = await lockStudentForAcademicRecords(studentId, session);
+    const records = courseIds.map((course) => new AcademicRecord({ student: studentId, course, term: termId, status: 'in-progress' }));
+    await validateEnrollment(student, records, termId, session, asOf);
+    for (const record of records) await record.save({ session });
+    return { records: records.map(serializeRecord), student: await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'ENROLLMENT' }) };
+  });
+}
+export async function addMakeupResult(recordId, { attemptNumber, termId, grade }, { asOf = new Date() } = {}) {
+  grade = requireScaleGrade(grade);
+  if (![1, 2].includes(attemptNumber)) fail(400, 'Makeup attempt must be 1 or 2');
+  return withAcademicRecordTransaction(async (session) => {
+    const { student, record } = await lockedRecord(recordId, session);
+    materializeHistory(record, asOf);
+    if (record.status !== 'completed' || !MAKEUP_GRADES.includes(record.grade)) fail(409, 'This grade is not eligible for a makeup');
+    const terms = await AcademicTerm.find({}).session(session).lean();
+    const term = terms.find((row) => idOf(row) === idOf(termId));
+    const origin = terms.find((row) => idOf(row) === idOf(record.term));
+    if (!term || term.makeupAttemptNumber !== attemptNumber
+      || !term.makeupForTerms?.some((id) => idOf(id) === idOf(record.term))) fail(400, 'Makeup term does not match this enrollment and attempt');
+    const latest = record.assessmentHistory.at(-1);
+    if (latest.attemptNumber >= attemptNumber) fail(409, 'This attempt was already recorded or is out of order');
+    const previous = terms.find((row) => idOf(row) === idOf(latest.term));
+    const first = terms.find((row) => row.makeupAttemptNumber === 1 && row.makeupForTerms?.some((id) => idOf(id) === idOf(record.term)));
+    if (!origin || !previous || new Date(term.termStart) <= new Date(previous.termEnd) || asOf < new Date(term.termStart)
+      || (attemptNumber === 2 && latest.attemptNumber === 0 && (!first || asOf <= new Date(first.termEnd)))) {
+      fail(409, 'Makeup assessment dates or attempt order are invalid');
+    }
+    record.assessmentHistory.push({ attemptNumber, term: termId, grade, recordedAt: asOf });
+    record.grade = grade;
+    await record.save({ session });
+    return { record: serializeRecord(record), student: await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'MAKEUP' }) };
+  });
+}
+export async function dropAcademicRegistration(recordId, { asOf = new Date() } = {}) {
+  return withAcademicRecordTransaction(async (session) => {
+    const { student, record } = await lockedRecord(recordId, session);
+    const term = await AcademicTerm.findById(record.term).session(session);
+    if (record.status !== 'in-progress' || record.grade || record.assessmentHistory?.length) fail(409, 'Only ungraded registrations can be dropped');
+    if (!term || asOf > new Date(new Date(term.termStart).getTime() + 28 * 86400000)) fail(409, 'The four-week drop deadline has passed');
+    await AcademicRecord.deleteOne({ _id: record._id }, { session });
+    return { deletedCount: 1, student: await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'DROP' }) };
   });
 }

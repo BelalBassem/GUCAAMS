@@ -52,6 +52,13 @@ test('archive removes only the deleted course from all prerequisite arrays in on
     return course;
   });
   t.mock.method(Course, 'updateMany', async (filter, update, options) => {
+    if (filter.corequisites) {
+      assert.deepEqual(filter, { corequisites: id });
+      assert.deepEqual(update, { $pull: { corequisites: id } });
+      assert.equal(options.session, session);
+      operations.push('cleanup-corequisites');
+      return;
+    }
     assert.deepEqual(filter, { prerequisites: id });
     assert.deepEqual(update, { $pull: { prerequisites: id } });
     assert.equal(options.session, session);
@@ -62,7 +69,7 @@ test('archive removes only the deleted course from all prerequisite arrays in on
   await archiveCourse({ params: { id: String(id) } }, res, unexpected);
   assert.equal(res.statusCode, 204);
   assert.equal(course.isArchived, true);
-  assert.deepEqual(operations, ['archive', 'cleanup']);
+  assert.deepEqual(operations, ['archive', 'cleanup', 'cleanup-corequisites']);
   assert.deepEqual(catalogue.map((entry) => entry.prerequisites), [[otherId], [otherId], [], [otherId]]);
   assert.equal(session.withTransaction.mock.callCount(), 1);
   assert.equal(session.endSession.mock.callCount(), 1);

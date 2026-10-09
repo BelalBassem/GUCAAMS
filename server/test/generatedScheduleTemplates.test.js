@@ -9,6 +9,8 @@ import Course from '../models/courseModel.js';
 import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
 import Room from '../models/roomModel.js';
+import AcademicRecord from '../models/academicRecordModel.js';
+import PrerequisiteApproval from '../models/prerequisiteApprovalModel.js';
 import User, { ROLES } from '../models/userModel.js';
 import OfferingTermLock from '../models/offeringTermLockModel.js';
 import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
@@ -50,16 +52,16 @@ function matches(document, filter) {
 
 function fixture(t, studentCount = 25) {
   const cohort = { academicTerm: id(), major: id(), semesterNumber: 1 };
-  const term = { _id: cohort.academicTerm, name: 'Winter 2027', isArchived: false, isActive: true };
+  const term = { _id: cohort.academicTerm, name: 'Winter 2027', termStart: new Date('2027-09-01Z'), termEnd: new Date('2028-01-15Z'), isArchived: false, isActive: true };
   const major = { _id: cohort.major, name: 'Computer Science and Engineering' };
   const course = { _id: id(), code: 'CSEN101', name: 'Programming', courseType: 'CORE', lectureHours: 2, tutorialHours: 2, labHours: 1,
     majors: [cohort.major], recommendedSemesters: [{ major: cohort.major, semester: 1 }], prerequisites: [], isArchived: false };
   const offerings = [{ _id: id(), term: cohort.academicTerm, course, publicationStatus: 'published',
     instructors: Object.values(INSTRUCTOR_CATEGORY).map((instructorType) => ({ name: instructorType, instructorType })) }];
   const rooms = ['LECTURE', 'TUTORIAL', 'LAB'].flatMap((roomType) => [1, 2].map((number) => ({ _id: id(), roomType, roomLocation: `${roomType}${number}` })));
-  const users = Array.from({ length: studentCount }, (_, index) => ({ _id: id(), studentId: `61-${String(index + 1).padStart(4, '0')}`,
+  const users = Array.from({ length: studentCount }, (_, index) => ({ _id: id(), studentId: `73-${String(index + 1).padStart(4, '0')}`,
     fullName: `Student ${index + 1}`, email: `student${index + 1}@student.guc.edu.eg`,
-    role: 'normal_student', isActive: true, major: cohort.major, currentSemester: 1 }));
+    role: 'normal_student', gpa: null, isActive: true, major: cohort.major, currentSemester: 1 }));
   const majors = [major];
   const lectures = new Map(); const tutorials = new Map();
   const state = { failOnWrite: 0, writes: 0, failOnDelete: null, failOnPublish: null, publicationWrites: 0, assignments: [] };
@@ -123,6 +125,12 @@ function fixture(t, studentCount = 25) {
   t.mock.method(Major, 'findById', (key) => query(majors.find((entry) => idOf(entry) === idOf(key)) ?? null));
   t.mock.method(Room, 'find', () => query(rooms));
   const count = t.mock.method(User, 'countDocuments', (filter) => query(users.filter((entry) => matches(entry, filter)).length));
+  t.mock.method(User, 'findOneAndUpdate', (filter) => query(users.find((row) => idOf(row) === idOf(filter._id))));
+  t.mock.method(User, 'updateOne', async (filter, update) => { Object.assign(users.find((row) => idOf(row) === idOf(filter._id)), update.$set); return { matchedCount: 1 }; });
+  t.mock.method(AcademicTerm, 'find', () => query([term]));
+  t.mock.method(AcademicRecord, 'find', () => query([]));
+  t.mock.method(PrerequisiteApproval, 'find', () => query([]));
+  t.mock.method(Course, 'find', () => query([course]));
   t.mock.method(User, 'find', (filter) => query(users.filter((entry) => matches(entry, filter))));
   t.mock.method(CourseOffering, 'find', (filter) => query(offerings.filter((entry) => matches(entry, filter))));
   t.mock.method(CourseOffering, 'findById', (key) => query(offerings.find((entry) => entry._id === idOf(key)) ?? null));
@@ -644,7 +652,7 @@ test('assignment enforces both lecture and subgroup reserve limits without parti
     const f = fixture(t, initialCount);
     await generateTemplates('LECTURE', f.cohort);
     await generateTemplates('TUTORIAL', f.cohort);
-    f.users.push({ ...f.users[0], _id: id(), studentId: '61-9999' });
+    f.users.push({ ...f.users[0], _id: id(), studentId: '73-9999' });
     const writes = f.state.writes;
     await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'NORMAL_CAPACITY_EXCEEDED');
     assert.equal(f.state.assignments.length, 0);
@@ -660,7 +668,7 @@ test('assignment retains seats of inactive assigned users until explicitly unass
   await assignCohort(f.cohort);
   const before = JSON.stringify(f.state.assignments);
   f.users[0].isActive = false;
-  f.users.push({ ...f.users[1], _id: id(), studentId: '61-9999' });
+  f.users.push({ ...f.users[1], _id: id(), studentId: '73-9999' });
   await assert.rejects(assignCohort(f.cohort), (error) => error.code === 'NORMAL_CAPACITY_EXCEEDED');
   assert.equal(JSON.stringify(f.state.assignments), before);
   await unassignCohort(f.cohort, f.users[0]._id);

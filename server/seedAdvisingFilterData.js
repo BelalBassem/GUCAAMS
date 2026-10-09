@@ -6,7 +6,7 @@ import User, { closedAdvisorHistory } from './models/userModel.js';
 
 // Demo values for the #52 filters on the data already in the database, so every advising student has the
 // same format. No user is created and no field is added:
-// - every active advising student without advisingReasons/pendingRequestTypes gets one of the patterns below
+// - every active advising student without pendingRequestTypes gets one of the patterns below
 //   (in a fixed rotation); students that already have values keep them
 // - every advisor without students gets one unassigned real student, assigned the same way #14 does it
 //   (with an advisorHistory entry); accounts whose email contains "test" (teammates' tests) are never assigned
@@ -16,12 +16,10 @@ const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
 
 const PATTERNS = [
-  { advisingReasons: ['PROBATION'], pendingRequestTypes: ['SLOT_CHANGE'] },
-  { advisingReasons: ['FAILED_COURSES', 'UNATTENDED_COURSES'], pendingRequestTypes: ['EXTRA_HOURS', 'EXIT_EXAM'] },
-  { advisingReasons: ['UNDECLARED_MAJOR'], pendingRequestTypes: ['NONE'] },
-  { advisingReasons: ['TRANSFER', 'PROBATION'], pendingRequestTypes: ['MANDATORY_COURSE_REMOVAL', 'SLOT_CHANGE'] },
-  { advisingReasons: ['UNATTENDED_COURSES'], pendingRequestTypes: ['NONE'] },
-  { advisingReasons: ['FAILED_COURSES'], pendingRequestTypes: ['NONE'] },
+  { pendingRequestTypes: ['SLOT_CHANGE'] },
+  { pendingRequestTypes: ['EXTRA_HOURS', 'EXIT_EXAM'] },
+  { pendingRequestTypes: ['NONE'] },
+  { pendingRequestTypes: ['MANDATORY_COURSE_REMOVAL'] },
 ];
 const isTestAccount = (user) => /test/i.test(user.email);
 
@@ -31,8 +29,8 @@ export async function runAdvisingFilterSeed({ apply = false } = {}) {
   const coordinator = await User.findOne({ role: 'coordinator', isActive: { $ne: false } }).sort({ email: 1 });
   if (!students.length) throw new Error('No active advising students found');
 
-  // 1. Advising reasons and pending request types for every student that has none
-  const missing = students.filter((s) => !s.advisingReasons?.length || !s.pendingRequestTypes?.length);
+  // 1. Request filter fixtures only. Reasons come from the standing service.
+  const missing = students.filter((s) => !s.pendingRequestTypes?.length);
   const fills = missing.map((student, i) => ({ student, pattern: PATTERNS[i % PATTERNS.length] }));
 
   // 2. One unassigned real student for every advisor that has none
@@ -47,9 +45,9 @@ export async function runAdvisingFilterSeed({ apply = false } = {}) {
   if (assignments.length && !coordinator) throw new Error('Need an active coordinator to record as the one who assigned');
 
   console.log(`Database: ${mongoose.connection.db.databaseName}`);
-  console.log(`Advising students: ${students.length} | already have reasons/request types: ${students.length - missing.length} | to fill: ${fills.length}`);
+  console.log(`Advising students: ${students.length} | already have request types: ${students.length - missing.length} | to fill: ${fills.length}`);
   for (const { student, pattern } of fills) {
-    console.log(`  fill ${student.studentId} ${student.email}: reasons [${pattern.advisingReasons}], requests [${pattern.pendingRequestTypes}]`);
+    console.log(`  fill ${student.studentId} ${student.email}: requests [${pattern.pendingRequestTypes}]`);
   }
   console.log(`Advisors: ${advisors.length} | without students: ${advisors.filter((a) => assignedCount.get(String(a._id)) === 0).length} | assignments to make: ${assignments.length}`);
   for (const { student, advisor } of assignments) console.log(`  assign ${student.studentId} ${student.email} -> ${advisor.email}`);

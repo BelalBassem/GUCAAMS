@@ -9,7 +9,7 @@ import AcademicTerm from './models/termModel.js';
 import Course from './models/courseModel.js';
 import User from './models/userModel.js';
 import { GERMAN_GRADE_TENTHS } from './config/studentGpa.js';
-import { lockStudentForAcademicRecords, recalculateLockedStudentGpa } from './controllers/academicRecordWriteService.js';
+import { lockStudentForAcademicRecords, recalculateLockedStudentGpa, withAcademicRecordTransaction } from './controllers/academicRecordWriteService.js';
 
 export const RECORD_TERM_NAMES = Object.freeze([
   'Winter 2022', 'Spring 2023', 'Winter 2023',
@@ -19,7 +19,7 @@ export const RECORD_TERM_NAMES = Object.freeze([
 
 // German numeric grades in tenths, so GPA comparisons use exact integers.
 export const GRADE_TENTHS = Object.freeze(Object.fromEntries(
-  Object.entries(GERMAN_GRADE_TENTHS).filter(([grade]) => grade !== 'F'),
+  Object.entries(GERMAN_GRADE_TENTHS).filter(([, value]) => value < 50),
 ));
 const GRADE_LABELS = Object.freeze(Object.keys(GRADE_TENTHS));
 const CURRENT_TERM = RECORD_TERM_NAMES.at(-1);
@@ -246,9 +246,7 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
   if (newTerms.length || newRecords.length || result.gpasUpdated) {
     await AcademicTerm.createIndexes();
     await AcademicRecord.createIndexes();
-    const session = await mongoose.startSession();
-    try {
-      await session.withTransaction(async () => {
+    await withAcademicRecordTransaction(async (session) => {
         const lockedStudents = [];
         // Use the same ordering as GPA backfills to avoid competing multi-student locks.
         for (const student of [...students].sort((a, b) => idOf(a).localeCompare(idOf(b)))) {
@@ -269,10 +267,7 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
             throw new SeedError('Course hours changed since preflight; rerun the seed preview.');
           }
         }
-      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
-    } finally {
-      await session.endSession();
-    }
+    });
   }
   log('Academic terms, normal-student records and stored GPAs applied.');
   return result;

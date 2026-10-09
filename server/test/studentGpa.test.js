@@ -3,14 +3,19 @@ import test from 'node:test';
 import mongoose from 'mongoose';
 import AcademicRecord from '../models/academicRecordModel.js';
 import AcademicTerm from '../models/termModel.js';
+import Major from '../models/majorModel.js';
 import Course from '../models/courseModel.js';
+import OfferingTermLock from '../models/offeringTermLockModel.js';
+import PrerequisiteApproval from '../models/prerequisiteApprovalModel.js';
 import User, { ROLES } from '../models/userModel.js';
 import { calculateStudentGpa, GERMAN_GRADE_TENTHS } from '../config/studentGpa.js';
-import { createCompletedAcademicRecord, setAcademicRecordGrade } from '../controllers/academicRecordWriteService.js';
+import { createCompletedAcademicRecord, setAcademicRecordGrade, addMakeupResult, dropAcademicRegistration, createEnrollments } from '../controllers/academicRecordWriteService.js';
 import { createAcademicRecordGrade, updateAcademicRecordGrade } from '../controllers/academicRecordGradeController.js';
 import gradeRoutes from '../routes/academicRecordGradeRoutes.js';
 import { runStudentGpaBackfill } from '../backfillStudentGpa.js';
 import { runRecordSeed } from '../seedRecords.js';
+import { approvePrerequisite, revokePrerequisite } from '../controllers/prerequisiteApprovalController.js';
+import CourseOffering from '../models/courseOfferingModel.js';
 
 const studentId = '111111111111111111111111';
 const termId = '222222222222222222222222';
@@ -53,10 +58,12 @@ function fixture(t, options = {}) {
   const state = {
     users: options.users ?? [{ _id: studentId, role: 'normal_student', major: majorId, currentSemester: 9, studentId: '58-1234' }],
     courses: options.courses ?? [course(), course(secondCourseId, 1)],
-    terms: options.terms ?? [{ _id: termId }],
+    terms: options.terms ?? [{ _id: termId, name: 'Winter 2026' }],
     records: options.records ?? [],
+    approvals: options.approvals ?? [],
     transactions: 0, writes: [], failGpaWrite: false,
   };
+  state.users = state.users.map((user) => ({ major: majorId, currentSemester: 9, studentId: '58-1234', ...user }));
   const cloneRows = (rows) => rows.map((row) => ({ ...row, ...(row.advisingReasons ? { advisingReasons: [...row.advisingReasons] } : {}) }));
   let activeSession = null;
   function checkSession(session) { assert.equal(session, activeSession); assert.ok(session); }
@@ -69,12 +76,25 @@ function fixture(t, options = {}) {
       then(done, reject) { return Promise.resolve().then(() => resolve(populated)).then(done, reject); },
     };
   }
+  t.mock.method(OfferingTermLock, 'init', async () => {});
+  t.mock.method(OfferingTermLock, 'updateOne', async () => ({}));
+  t.mock.method(PrerequisiteApproval, 'find', (filter) => query(() => state.approvals.filter((row) => !row.revokedAt && idOf(row.student) === idOf(filter.student))));
+  t.mock.method(PrerequisiteApproval, 'findById', (key) => query(() => {
+    const row = state.approvals.find((entry) => idOf(entry) === idOf(key));
+    return row ? new PrerequisiteApproval(row) : null;
+  }));
+  t.mock.method(PrerequisiteApproval.prototype, 'save', async function (settings) {
+    checkSession(settings.session); const row = this.toObject();
+    const index = state.approvals.findIndex((item) => idOf(item) === idOf(row));
+    if (index < 0) state.approvals.push(row); else state.approvals[index] = row;
+    return this;
+  });
   t.mock.method(mongoose, 'startSession', async () => {
     const session = {
       async withTransaction(work, settings) {
         assert.equal(settings.readConcern.level, 'snapshot');
         assert.equal(settings.writeConcern.w, 'majority');
-        const before = { users: cloneRows(state.users), records: cloneRows(state.records), terms: [...state.terms] };
+        const before = { users: cloneRows(state.users), records: cloneRows(state.records), terms: [...state.terms], approvals: cloneRows(state.approvals) };
         state.transactions += 1;
         activeSession = session;
         try { return await work(); }
@@ -133,8 +153,11 @@ function fixture(t, options = {}) {
     for (const row of rows) await new AcademicRecord(row).save(settings);
   });
   t.mock.method(AcademicRecord, 'createIndexes', async () => []);
+  t.mock.method(Major, 'exists', () => query(() => true));
   t.mock.method(Course, 'exists', (filter) => query(() => state.courses.some((row) => idOf(row) === idOf(filter._id))));
   t.mock.method(Course, 'find', () => query(() => cloneRows(state.courses)));
+  t.mock.method(AcademicTerm, 'findById', (key) => query(() => state.terms.find((row) => idOf(row) === idOf(key)) ?? null));
+  t.mock.method(AcademicRecord, 'deleteOne', async (filter, settings) => { checkSession(settings.session); state.records = state.records.filter((row) => idOf(row) !== idOf(filter._id)); return { deletedCount: 1 }; });
   t.mock.method(AcademicTerm, 'exists', (filter) => query(() => state.terms.some((row) => idOf(row) === idOf(filter._id))));
   t.mock.method(AcademicTerm, 'find', () => query(() => [...state.terms]));
   t.mock.method(AcademicTerm, 'createIndexes', async () => []);
@@ -175,7 +198,8 @@ test('grade assignment completes an existing record, corrections recalculate GPA
   const corrected = await setAcademicRecordGrade(recordId, 'A+');
   assert.equal(corrected.student.gpa, 0.7);
   assert.equal(corrected.student.role, 'advising_student');
-  assert.deepEqual(corrected.student.advisingReasons, ['PROBATION']);
+  assert.deepEqual(corrected.student.advisingReasons, []);
+  assert.equal(state.users[0].classificationHistory.at(-1).previousReasons[0], 'PROBATION');
   assert.equal(state.records.length, 1);
 });
 
@@ -187,7 +211,7 @@ test('exactly 3.7 keeps a student normal; existing advising reasons survive grad
   state.users[0].advisingReasons = ['TRANSFER'];
   const updated = await setAcademicRecordGrade(result.record.id, 'F');
   assert.equal(updated.student.gpa, 5);
-  assert.deepEqual(updated.student.advisingReasons, ['TRANSFER']);
+  assert.deepEqual(updated.student.advisingReasons, ['PROBATION', 'TRANSFER']);
 });
 
 test('duplicates, broken references and failed GPA writes roll back the grade and user writes', async (t) => {
@@ -221,7 +245,7 @@ test('grade endpoint guards require authentication and permit only administrator
   const res = response();
   guards[1].handle({}, res, () => assert.fail('Unauthenticated grade entry must fail'));
   assert.equal(res.statusCode, 401);
-  assert.deepEqual(gradeRoutes.stack.filter((layer) => layer.route).map((layer) => layer.route.path), ['/', '/:recordId/grade']);
+  assert.deepEqual(gradeRoutes.stack.filter((layer) => layer.route).map((layer) => layer.route.path), ['/', '/enrollments', '/:recordId/makeups', '/:recordId', '/:recordId/grade']);
 });
 
 test('grade API validates requests, normalizes scale grades, and reports duplicate records as 409', async (t) => {
@@ -340,4 +364,106 @@ test('normal-student record seeding persists GPA, leaves Winter 2026 intact and 
   assert.equal(state.users[0].role, 'normal_student');
   assert.equal(state.users[0].__v, version);
   assert.equal(state.records.length, 100);
+});
+
+function assessmentTerms() {
+  return [
+    { _id: termId, name: 'Winter 2025', termStart: new Date('2025-09-01Z'), termEnd: new Date('2026-01-15Z') },
+    { _id: '666666666666666666666666', name: 'Spring Makeup 2026', termStart: new Date('2026-02-01Z'), termEnd: new Date('2026-02-15Z'), makeupAttemptNumber: 1, makeupForTerms: [termId] },
+    { _id: '777777777777777777777777', name: 'Summer Makeup 2026', termStart: new Date('2026-08-01Z'), termEnd: new Date('2026-08-31Z'), makeupAttemptNumber: 2, makeupForTerms: [termId] },
+  ];
+}
+
+test('makeups replace effective grade once, preserve assessments, and grade corrections are audited', async (t) => {
+  const state = fixture(t, { terms: assessmentTerms() });
+  const original = await createCompletedAcademicRecord({ studentId, courseId, termId, grade: 'F', courseworkGrade: 'D' });
+  const first = await addMakeupResult(original.record.id, { attemptNumber: 1, termId: state.terms[1]._id, grade: 'FA' });
+  assert.equal(first.student.gpa, 5); assert.equal(state.records.length, 1);
+  assert.equal(first.record.assessmentHistory.length, 2);
+  const second = await addMakeupResult(original.record.id, { attemptNumber: 2, termId: state.terms[2]._id, grade: 'B' });
+  assert.equal(second.student.gpa, 2); assert.equal(second.record.assessmentHistory.length, 3);
+  assert.equal(idOf(second.record.termId), termId);
+  const corrected = await setAcademicRecordGrade(original.record.id, 'A', { actorId: studentId });
+  assert.equal(corrected.record.gradeCorrections[0].oldGrade, 'B');
+  assert.equal(corrected.record.gradeCorrections[0].newGrade, 'A');
+  assert.equal(corrected.record.assessmentHistory.at(-1).grade, 'A');
+  assert.equal(corrected.student.gpa, 1);
+});
+
+test('makeup validation rejects ineligible grades, wrong origins, future terms and repeated attempts atomically', async (t) => {
+  const state = fixture(t, { terms: assessmentTerms() });
+  const body = { studentId, courseId, termId, grade: 'ABS' };
+  const original = await createCompletedAcademicRecord(body);
+  const attempt = { attemptNumber: 1, termId: state.terms[1]._id, grade: 'F' };
+  await assert.rejects(addMakeupResult(original.record.id, attempt), { status: 409 });
+  await setAcademicRecordGrade(original.record.id, 'FC');
+  await assert.rejects(addMakeupResult(original.record.id, attempt), { status: 409 });
+  await setAcademicRecordGrade(original.record.id, 'FX');
+  await assert.rejects(addMakeupResult(original.record.id, { ...attempt, termId }), { status: 400 });
+  await assert.rejects(addMakeupResult(original.record.id, attempt, { asOf: new Date('2026-01-01Z') }), { status: 409 });
+  state.failGpaWrite = true;
+  await assert.rejects(addMakeupResult(original.record.id, { ...attempt, grade: 'A' }), /Simulated/);
+  assert.equal(state.records[0].grade, 'FX');
+  state.failGpaWrite = false;
+  await addMakeupResult(original.record.id, attempt);
+  await assert.rejects(addMakeupResult(original.record.id, attempt), { status: 409 });
+  await assert.rejects(createCompletedAcademicRecord({ ...body, termId: state.terms[1]._id }), { status: 400 });
+});
+
+test('registration and early drop enforce deadlines without creating a failure grade', async (t) => {
+  const term = { _id: termId, name: 'Winter 2026', termStart: new Date('2026-09-05Z'), termEnd: new Date('2027-01-15Z'), teachingStart: new Date('2026-09-12Z') };
+  const registeredCourse = { ...course(), majors: [majorId], prerequisites: [], corequisites: [] };
+  const state = fixture(t, { terms: [term], courses: [registeredCourse] });
+  const result = await createCompletedAcademicRecord({ studentId, courseId, termId, status: 'in-progress' }, { asOf: new Date('2026-09-15Z') });
+  assert.equal(result.student.gpa, null); assert.equal(result.record.grade, undefined);
+  await assert.rejects(dropAcademicRegistration(result.record.id, { asOf: new Date('2026-10-04Z') }), { status: 409 });
+  const dropped = await dropAcademicRegistration(result.record.id, { asOf: new Date('2026-09-20Z') });
+  assert.equal(dropped.deletedCount, 1); assert.equal(state.records.length, 0); assert.equal(dropped.student.gpa, null);
+  await assert.rejects(createCompletedAcademicRecord({ studentId, courseId, termId, status: 'in-progress' }, { asOf: new Date('2026-10-01Z') }), { status: 409 });
+});
+
+test('concurrent corequisite enrollment is atomic and failed prerequisites still require approval', async (t) => {
+  const term = { _id: termId, name: 'Winter 2026', termStart: new Date('2026-09-05Z'), termEnd: new Date('2027-01-15Z'), teachingStart: new Date('2026-09-12Z') };
+  const courses = [{ ...course(), majors: [majorId], prerequisites: [], corequisites: [secondCourseId] },
+    { ...course(secondCourseId), majors: [majorId], prerequisites: [], corequisites: [courseId] }];
+  const state = fixture(t, { terms: [term], courses });
+  const options = { asOf: new Date('2026-09-15Z') };
+  await assert.rejects(createEnrollments({ studentId, termId, courseIds: [courseId] }, options), { status: 409 });
+  assert.equal(state.records.length, 0);
+  const result = await createEnrollments({ studentId, termId, courseIds: [courseId, secondCourseId] }, options);
+  assert.equal(result.records.length, 2); assert.equal(result.student.gpa, null);
+});
+
+test('assigned-advisor coursework approvals reject other actors and retain revocation history', async (t) => {
+  const advisorId = '888888888888888888888888';
+  const state = fixture(t, { users: [{ _id: studentId, role: 'advising_student', assignedAdvisor: advisorId }],
+    courses: [{ ...course(), majors: [majorId], prerequisites: [] }, { ...course(secondCourseId), majors: [majorId], prerequisites: [courseId] }],
+    terms: [{ _id: termId, name: 'Winter 2026', termStart: new Date('2026-09-01Z') }],
+    records: [{ _id: id(), student: studentId, course: courseId, term: termId, status: 'completed', grade: 'FF', courseworkGrade: 'D' }] });
+  const body = { studentId, courseId: secondCourseId, prerequisiteId: courseId, termId, basis: 'PASSING_COURSEWORK' };
+  const wrong = response();
+  await approvePrerequisite({ user: { _id: id(), role: 'advisor' }, body }, wrong, fail);
+  assert.equal(wrong.statusCode, 403); assert.equal(state.approvals.length, 0);
+  const granted = response();
+  await approvePrerequisite({ user: { _id: advisorId, role: 'advisor' }, body }, granted, fail);
+  assert.equal(granted.statusCode, 201); assert.equal(state.approvals.length, 1);
+  const denied = response();
+  await revokePrerequisite({ user: { _id: id(), role: 'advisor' }, params: { approvalId: idOf(granted.body.approval) } }, denied, fail);
+  assert.equal(denied.statusCode, 403);
+  const revoked = response();
+  await revokePrerequisite({ user: { _id: advisorId, role: 'advisor' }, params: { approvalId: idOf(granted.body.approval) } }, revoked, fail);
+  assert.equal(revoked.statusCode, 200); assert.ok(state.approvals[0].revokedAt);
+});
+
+test('instructor exemption requires the actual offering lecturer', async (t) => {
+  const actorId = '888888888888888888888888';
+  fixture(t, { courses: [{ ...course(), majors: [majorId] }, { ...course(secondCourseId), majors: [majorId], prerequisites: [courseId] }],
+    terms: [{ _id: termId, name: 'Winter 2026' }] });
+  let instructors = [{ userId: actorId, instructorType: 'TA Tutorial' }];
+  t.mock.method(CourseOffering, 'findOne', () => ({ session: async () => ({ instructors }) }));
+  const body = { studentId, courseId: secondCourseId, prerequisiteId: courseId, termId, basis: 'INSTRUCTOR_EXEMPTION' };
+  const user = { _id: actorId, role: 'staff' };
+  const denied = response(); await approvePrerequisite({ body, user }, denied, fail); assert.equal(denied.statusCode, 403);
+  instructors = [{ userId: actorId, instructorType: 'Lecturer' }];
+  const granted = response(); await approvePrerequisite({ body, user }, granted, fail); assert.equal(granted.statusCode, 201);
 });

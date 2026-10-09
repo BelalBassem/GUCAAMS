@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import termRoutes from '../routes/termRoutes.js';
 import { authenticate } from '../config/authMiddleware.js';
 import User, { ROLES } from '../models/userModel.js';
+import OfferingTermLock from '../models/offeringTermLockModel.js';
 import AcademicTerm from '../models/termModel.js';
 
 test('term reads accept every authenticated role while all writes require an administrator', async (t) => {
@@ -26,6 +27,9 @@ test('term reads accept every authenticated role while all writes require an adm
   t.mock.method(User, 'findById', () => ({ select: async () => user }));
   t.mock.method(AcademicTerm, 'find', () => ({ sort: async () => [term] }));
   t.mock.method(AcademicTerm, 'findOne', async () => term);
+  t.mock.method(OfferingTermLock, 'init', async () => {});
+  t.mock.method(OfferingTermLock, 'updateOne', async () => ({}));
+  t.mock.method(AcademicTerm.prototype, 'save', async function () { return this; });
   t.mock.method(AcademicTerm, 'create', async (value) => new AcademicTerm(value));
   t.mock.method(AcademicTerm, 'init', async () => AcademicTerm);
   t.mock.method(AcademicTerm, 'updateMany', async () => {});

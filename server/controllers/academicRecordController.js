@@ -293,6 +293,9 @@ export async function getAcademicHistory(req, res) {
         completedHours,
         remainingCreditHours: remainingHours,
         gpa: student.gpa ?? null,
+        advisingReasons: student.advisingReasons ?? [],
+        advisingEvidence: student.advisingEvidence ?? [],
+        standingConfigurationIssues: student.standingConfigurationIssues ?? [],
       },
       history: {
         completed: completedRecords.map(r => ({
@@ -300,6 +303,8 @@ export async function getAcademicHistory(req, res) {
           name: r.course ? r.course.name : 'Unknown',
           term: r.term ? r.term.name : 'Unknown',
           grade: r.grade,
+          ...(r.courseworkGrade !== undefined ? { courseworkGrade: r.courseworkGrade } : {}),
+          ...(r.assessmentHistory?.length ? { assessmentHistory: r.assessmentHistory } : {}),
           status: r.status,
         })),
         inProgress: inProgressRecords.map(r => ({
@@ -389,6 +394,8 @@ export async function getTranscript(req, res) {
           name: r.course ? r.course.name : 'Unknown',
           creditHours: r.course ? (r.course.lectureHours + r.course.tutorialHours + r.course.labHours) : 0,
           grade: r.grade,
+          ...(r.courseworkGrade !== undefined ? { courseworkGrade: r.courseworkGrade } : {}),
+          ...(r.assessmentHistory?.length ? { assessmentHistory: r.assessmentHistory } : {}),
         };
 
         selectedYearResults[seasonKey].push(recordData);

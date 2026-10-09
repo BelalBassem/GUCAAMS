@@ -12,9 +12,8 @@ export const STUDENT_EMAIL_DOMAIN = '@student.guc.edu.eg';
 
 export const ADVISOR_END_REASONS = ['reassigned', 'advisor_removed'];
 
-// Stored categories used by the #52 filters. Sprint 1 has no workflow that sets them; they hold
-// recorded values (see seedAdvisingFilterData.js) until the Sprint 2 requirements produce them.
-export const ADVISING_REASONS = ['PROBATION', 'FAILED_COURSES', 'UNATTENDED_COURSES', 'UNDECLARED_MAJOR', 'TRANSFER'];
+// Standing reasons are calculated by the backend; manual transfer/undeclared reasons are retained.
+export const ADVISING_REASONS = ['PROBATION', 'FAILED_COURSES', 'SPRING_INTAKE', 'PREREQUISITE_BLOCKED', 'ADVANCED_COURSES', 'UNATTENDED_COURSES', 'UNDECLARED_MAJOR', 'TRANSFER'];
 export const PENDING_REQUEST_TYPES = ['SLOT_CHANGE', 'MANDATORY_COURSE_REMOVAL', 'EXTRA_HOURS', 'EXIT_EXAM', 'NONE'];
 
 const isUnique = (values) => values === undefined || new Set(values).size === values.length;
@@ -76,6 +75,10 @@ const userSchema = new mongoose.Schema(
       default: undefined,
       validate: { validator: isUnique, message: 'Advising reasons must be unique' },
     },
+    advisingEvidence: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    standingConfigurationIssues: { type: [String], default: undefined },
+    classificationHistory: { type: [{ _id: false, at: Date, trigger: String,
+      previousRole: String, role: String, previousReasons: [String], reasons: [String] }], default: undefined },
     pendingRequestTypes: {
       type: [{ type: String, enum: PENDING_REQUEST_TYPES }],
       default: undefined,

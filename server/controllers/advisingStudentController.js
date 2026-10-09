@@ -12,7 +12,10 @@ const assignAdvisorSchema = Joi.object({
 // Labels use the requirements' wording (#59 for reasons; #40, #64, #83 and #108 for requests)
 const ADVISING_REASON_LABELS = {
   PROBATION: 'Probation',
-  FAILED_COURSES: 'More than two failed courses in a season',
+  FAILED_COURSES: 'Three or more overdue unpassed courses',
+  SPRING_INTAKE: 'Spring intake',
+  PREREQUISITE_BLOCKED: 'Overdue prerequisite blocks progression',
+  ADVANCED_COURSES: 'Courses taken ahead of the curriculum',
   UNATTENDED_COURSES: 'Unattended courses',
   UNDECLARED_MAJOR: 'Undeclared CS or DMET major',
   TRANSFER: 'Transfer from another major or university',
@@ -186,7 +189,7 @@ export async function getAdvisingStudent(req, res, next) {
 // Shared by the list (#50-#52) and the details (#53), so both always show the same values
 async function findAdvisingStudents(filter) {
   const students = await User.find(filter)
-    .select('fullName email role isActive studentId major currentSemester academicStanding gpa scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
+    .select('fullName email role isActive studentId major currentSemester academicStanding gpa advisingEvidence standingConfigurationIssues classificationHistory scheduleStatus assignedAdvisor advisingReasons pendingRequestTypes updatedAt')
     .populate('major', 'name')
     .populate('assignedAdvisor', 'fullName email')
     .sort({ fullName: 1 });
@@ -215,6 +218,8 @@ async function findAdvisingStudents(filter) {
       currentSemester: student.currentSemester ?? null,
       academicStanding: student.academicStanding ?? null,
       gpa: student.gpa ?? null,
+      advisingEvidence: student.advisingEvidence ?? [],
+      standingConfigurationIssues: student.standingConfigurationIssues ?? [],
       accountStatus: student.isActive ? 'ACTIVE' : 'INACTIVE',
       // The separate advising-stage field, kept as it is; the status column and the #52 filter use workflowStatus
       scheduleStatus: student.scheduleStatus ?? null,

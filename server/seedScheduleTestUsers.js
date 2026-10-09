@@ -91,7 +91,7 @@ export function preflightScheduleTestUsers(rows, existingUsers) {
   const studentIds = new Set();
   for (const row of rows) {
     const existing = existingByEmail.get(row.email);
-    if (existing && existing.role !== row.role) {
+    if (existing && existing.role !== row.role && !(row.role === 'normal_student' && existing.role === 'advising_student')) {
       throw new SeedError(`${row.email} already belongs to a different role. No users were written.`);
     }
     if (emails.has(row.email)) throw new SeedError(`Duplicate seed email ${row.email}. No users were written.`);
@@ -121,13 +121,13 @@ export async function runScheduleTestUserSeed({
     const existing = byEmail.get(row.email);
     const user = existing ?? new UserModel({ ...row, password: SCHEDULE_TEST_PASSWORD });
     if (existing) {
-      user.set(row);
+      user.set({ ...row, role: existing.role === 'advising_student' && row.role === 'normal_student' ? existing.role : row.role });
       if (!await user.comparePassword(SCHEDULE_TEST_PASSWORD)) {
         user.password = SCHEDULE_TEST_PASSWORD;
         user.tokenVersion = (user.tokenVersion ?? 0) + 1;
       }
     }
-    user.set({ assignedAdvisor: undefined, advisorHistory: undefined });
+    // Preserve advisor links/history on reruns.
     await user.validate();
     documents.push(user);
   }

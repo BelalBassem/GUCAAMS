@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { GERMAN_GRADE_TENTHS } from '../config/studentGpa.js';
 
 const academicRecordSchema = new mongoose.Schema(
   {
@@ -26,6 +27,21 @@ const academicRecordSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    courseworkGrade: { type: String, enum: ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'F'] },
+    assessmentHistory: {
+      type: [{
+        _id: false,
+        attemptNumber: { type: Number, enum: [0, 1, 2], required: true },
+        term: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicTerm', required: true },
+        grade: { type: String, enum: Object.keys(GERMAN_GRADE_TENTHS), required: true },
+        recordedAt: { type: Date, required: true },
+      }],
+      default: undefined,
+      validate: { validator: (rows) => !rows || new Set(rows.map((row) => row.attemptNumber)).size === rows.length,
+        message: 'Assessment attempt numbers must be unique' },
+    },
+    gradeCorrections: { type: [{ _id: false, attemptNumber: Number, oldGrade: String, newGrade: String,
+      correctedAt: Date, correctedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' } }], default: undefined },
   },
   { timestamps: true }
 );

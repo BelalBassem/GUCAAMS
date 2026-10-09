@@ -12,6 +12,8 @@ import majorRoutes from './routes/majorRoutes.js';
 import userRoutes from './routes/userRoutes.js';
 import academicRecordRoutes from './routes/academicRecordRoutes.js';
 import academicRecordGradeRoutes from './routes/academicRecordGradeRoutes.js';
+import prerequisiteApprovalRoutes from './routes/prerequisiteApprovalRoutes.js';
+import { startStudentStandingJob } from './config/studentStandingJob.js';
 import walletRoutes from './routes/walletRoutes.js';
 import courseOfferingRoutes from './routes/courseOfferingRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
@@ -50,6 +52,7 @@ app.use('/api/majors', majorRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/academic-history', academicRecordRoutes);
 app.use('/api/academic-records', academicRecordGradeRoutes);
+app.use('/api/prerequisite-approvals', prerequisiteApprovalRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/offerings', courseOfferingRoutes);
 app.use('/api/notifications', notificationRoutes);
@@ -83,6 +86,7 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 4000;
 async function bootstrap() {
   await connectDB();
+  startStudentStandingJob();
   app.listen(PORT, () => {
     console.log(`API listening on http://localhost:${PORT}`);
   });

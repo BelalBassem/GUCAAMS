@@ -88,7 +88,7 @@ test('student choices are deterministic and valid existing majors survive order/
 test('preflight rejects email/role and student ID conflicts and accepts matching reruns', () => {
   const rows = buildSeedUsers(majors());
   assert.doesNotThrow(() => preflightSeedUsers(rows, rows));
-  assert.throws(() => preflightSeedUsers(rows, [{ ...rows[0], role: 'advising_student' }]), /already has role/);
+  assert.throws(() => preflightSeedUsers(rows, [{ ...rows[0], role: 'staff' }]), /already has role/);
   assert.throws(() => preflightSeedUsers(rows, [{ ...rows[0], email: 'unrelated@student.guc.edu.eg' }]), /already belongs/);
   assert.throws(() => buildSeedUsers([]), /No existing majors/);
 });
@@ -146,7 +146,7 @@ function memoryDatabase(t) {
   return { stored, logs, writes, indexes, options };
 }
 
-test('real save hooks hash passwords; reruns preserve IDs, skip unchanged users and remove advisor links', async (t) => {
+test('real save hooks hash passwords; reruns preserve IDs, skip unchanged users and preserve advisor links', async (t) => {
   const f = memoryDatabase(t);
   // An unrelated existing user must survive byte-for-byte.
   const unrelated = { _id: String(id()), fullName: 'Unrelated Account', email: 'unrelated@guc.edu.eg', role: 'administrator', isActive: true, password: 'not-a-seed-account' };
@@ -198,8 +198,8 @@ test('real save hooks hash passwords; reruns preserve IDs, skip unchanged users 
   const updated = f.stored.get(advising._id);
   assert.equal(updated.isActive, true);
   assert.equal(updated.currentSemester, buildSeedUsers(await f.options.readMajors()).find((row) => row.email === updated.email).currentSemester);
-  assert.equal(updated.assignedAdvisor, undefined);
-  assert.equal(updated.advisorHistory, undefined);
+  assert.equal(String(updated.assignedAdvisor), String(advisor._id));
+  assert.equal(updated.advisorHistory.length, 1);
   assert.equal(updated.tokenVersion, 1);
   assert.equal(await User.hydrate(updated).comparePassword(SEED_PASSWORD), true);
   assert.deepEqual(f.stored.get(unrelated._id), unrelated);
@@ -215,7 +215,7 @@ test('preflight errors never reach user writes or index creation', async (t) => 
     await assert.rejects(runUserSeed({ ...f.options, readMajors: async () => invalid }), /Teaching major.*(missing|ambiguous)/);
   }
   const rows = buildSeedUsers(await f.options.readMajors());
-  const conflict = { ...rows[0], _id: String(id()), role: 'advising_student', password: 'unused' };
+  const conflict = { ...rows[0], _id: String(id()), role: 'staff', password: 'unused' };
   f.stored.set(conflict._id, conflict);
   await assert.rejects(runUserSeed(f.options), /already has role/);
   f.stored.clear();

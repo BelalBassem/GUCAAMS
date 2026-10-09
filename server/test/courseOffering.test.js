@@ -20,7 +20,6 @@ import {
 import { setOfferingPublication } from '../controllers/courseOfferingPublicationController.js';
 import offeringRoutes from '../routes/courseOfferingRoutes.js';
 import templateRoutes from '../routes/standardScheduleTemplateRoutes.js';
-import scheduleRoutes from '../routes/scheduleRoutes.js';
 
 registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
 
@@ -447,7 +446,7 @@ test('group and meeting routes are removed for every old mutation method', async
   ]) assert.equal((await request(offeringRoutes, method, path, 'administrator')).statusCode, 404);
 });
 
-test('deferred legacy template and schedule APIs retain authorization and never access scheduling records', async (t) => {
+test('deferred legacy template APIs retain authorization and never access scheduling records', async (t) => {
   const request = authenticatedRequests(t);
   const accesses = [];
   for (const model of [CourseOffering, StandardScheduleTemplate, Schedule]) {
@@ -459,8 +458,6 @@ test('deferred legacy template and schedule APIs retain authorization and never 
   const endpoints = [
     ...[['GET', '/options'], ['GET', '/'], ['GET', `/${id}`], ['POST', '/'], ['PATCH', `/${id}`], ['PATCH', `/${id}/publication`]]
       .map(([method, path]) => [templateRoutes, method, path, 'coordinator']),
-    [scheduleRoutes, 'GET', '/my-courses', 'normal_student'], [scheduleRoutes, 'GET', '/my-courses', 'advising_student'],
-    [scheduleRoutes, 'GET', '/swap-eligible-groups', 'normal_student'], [scheduleRoutes, 'GET', `/view/${id}`, 'advisor'],
   ];
   for (const [router, method, path, role] of endpoints) {
     const unavailable = await request(router, method, path, role);
