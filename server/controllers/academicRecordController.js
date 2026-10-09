@@ -2,10 +2,40 @@ import mongoose from 'mongoose';
 import AcademicRecord from '../models/academicRecordModel.js';
 import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
-import Major from '../models/majorModel.js';
+import Major, { CURRICULUM_LAST_SEMESTER } from '../models/majorModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import PDFDocument from 'pdfkit';
+
+// Mandatory-course candidates (#61)
+const MANDATORY_PASSING_GRADES = new Set([
+  'A+', 'A', 'A-',
+  'B+', 'B', 'B-',
+  'C+', 'C', 'C-',
+  'D+', 'D', 'D-',
+]);
+const normalizeGrade = (grade) => (typeof grade === 'string' ? grade.trim().toUpperCase() : '');
+const isPassingRecord = (record) =>
+  record.status === 'completed' && MANDATORY_PASSING_GRADES.has(normalizeGrade(record.grade));
+const isMandatoryElective = (course) => String(course.courseType ?? '').trim().toUpperCase() === 'ELECTIVE';
+// Distinct failing grades, in record order; a missing grade is shown as "No grade"
+const failedGradeLabel = (attempts) =>
+  [...new Set(attempts.map((attempt) => normalizeGrade(attempt.grade) || 'No grade'))].join(', ');
+
+// Electives due in semesters strictly before the current one. null when the major's
+// requirements are not configured; once configured, a semester with no entry needs 0.
+function electivesRequiredBefore(major, currentSemester) {
+  const entries = major.requiredElectivesBySemester;
+  if (!Array.isArray(entries)) return null;
+  let total = 0;
+  for (const { semester, count } of entries) {
+    // Data written around the schema validators is treated as not configured, never guessed
+    if (!Number.isInteger(semester) || semester < 1 || semester > CURRICULUM_LAST_SEMESTER
+      || !Number.isInteger(count) || count < 0) return null;
+    if (semester < currentSemester) total += count;
+  }
+  return total;
+}
 
 export async function getMandatoryCourseCandidates(req, res, next) {
   try {
@@ -26,86 +56,65 @@ export async function getMandatoryCourseCandidates(req, res, next) {
     if (!mongoose.isValidObjectId(student.major)) {
       return res.status(409).json({ error: 'Student major reference is missing or invalid' });
     }
-    if (!await Major.exists({ _id: student.major })) {
+    const major = await Major.findById(student.major).select('requiredElectivesBySemester');
+    if (!major) {
       return res.status(409).json({ error: 'Student major does not reference an existing major' });
     }
     if (!Number.isInteger(student.currentSemester) || student.currentSemester < 1) {
       return res.status(409).json({ error: 'Student current semester is missing or invalid' });
     }
 
-    const catalogue = await Course.find({
-      majors: student.major,
-      recommendedSemesters: {
-        $elemMatch: {
-          major: student.major,
-          semester: { $lte: student.currentSemester },
-        },
-      },
-    }).select('_id code name');
-
+    // Every course of the major, archived included, so that past elective passes count
+    const majorCourses = await Course.find({ majors: student.major })
+      .select('_id code name courseType isArchived recommendedSemesters');
     const records = await AcademicRecord.find({
       student: student._id,
-      course: { $in: catalogue.map((course) => course._id) },
+      course: { $in: majorCourses.map((course) => course._id) },
     }).select('course status grade');
 
-    const passingGrades = new Set([
-      'A+', 'A', 'A-',
-      'B+', 'B', 'B-',
-      'C+', 'C', 'C-',
-      'D+', 'D', 'D-',
-    ]);
-    const evidenceByCourse = new Map();
-
+    const recordsByCourse = new Map();
     for (const record of records) {
-      const courseId = record.course.toString();
-      if (!evidenceByCourse.has(courseId)) {
-        evidenceByCourse.set(courseId, {
-          passed: false,
-          failed: false,
-          unattended: false,
-          invalidCompletedGrade: false,
-        });
-      }
-
-      const evidence = evidenceByCourse.get(courseId);
-      const grade = typeof record.grade === 'string'
-        ? record.grade.trim().toUpperCase()
-        : '';
-
-      if (record.status === 'completed') {
-        if (passingGrades.has(grade)) evidence.passed = true;
-        if (grade === 'F') evidence.failed = true;
-        if (!passingGrades.has(grade) && grade !== 'F' && grade !== 'U') {
-          evidence.invalidCompletedGrade = true;
-        }
-      }
-      if (grade === 'U' || record.status === 'unattended') {
-        evidence.unattended = true;
-      }
+      const key = record.course.toString();
+      if (!recordsByCourse.has(key)) recordsByCourse.set(key, []);
+      recordsByCourse.get(key).push(record);
     }
+
+    // Distinct electives of this major passed at least once: any semester, archived included
+    const passedElectives = majorCourses.filter((course) => isMandatoryElective(course)
+      && (recordsByCourse.get(course._id.toString()) ?? []).some(isPassingRecord)).length;
+    const requiredSoFar = electivesRequiredBefore(major, student.currentSemester);
+    const remainingElectives = requiredSoFar === null ? null : Math.max(0, requiredSoFar - passedElectives);
 
     const failedCourses = [];
     const unattendedCourses = [];
-
     // Approved-removal filtering awaits the authoritative Sprint 2 data source.
-    for (const course of catalogue) {
+    for (const course of majorCourses) {                                  // each course once
       const id = course._id.toString();
-      const evidence = evidenceByCourse.get(id);
-      if (evidence?.passed) continue;
-      if (evidence?.invalidCompletedGrade) {
-        return res.status(409).json({
-          error: `Course ${course.code} (${id}) has a completed academic record with a missing or unrecognized grade`,
-        });
+      const courseRecords = recordsByCourse.get(id) ?? [];
+      const semester = course.recommendedSemesters
+        ?.find((entry) => String(entry.major) === String(student.major))?.semester;
+
+      if (course.isArchived) continue;
+      if (!(Number.isInteger(semester) && semester < student.currentSemester)) continue;   // past semesters only
+      if (courseRecords.some(isPassingRecord)) continue;                                   // passed at any time
+      if (courseRecords.some((record) => record.status === 'in-progress')) continue;       // being taken
+
+      const failedAttempts = courseRecords.filter((record) => record.status === 'completed');
+      const candidate = { id, code: course.code, name: course.name };
+
+      if (isMandatoryElective(course)) {
+        // Never-taken and unattended-only electives are never listed; failed ones only while needed
+        if (!failedAttempts.length || remainingElectives === 0) continue;
+        const suffix = remainingElectives === null
+          ? ' (Elective, elective requirement not set)'
+          : ` (Elective, needs to pass ${remainingElectives} elective(s))`;
+        failedCourses.push({ ...candidate, name: `${course.name}${suffix}`, grade: failedGradeLabel(failedAttempts) });
+        continue;
       }
 
-      const candidate = { id, code: course.code, name: course.name };
-      if (evidence?.failed) {
-        // Presentation precedence only; no attempt ordering is inferred.
-        failedCourses.push({ ...candidate, grade: 'F' });
-      } else if (!evidence || evidence.unattended) {
-        unattendedCourses.push(candidate);
-      }
-      // In-progress-only records supply neither failed nor unattended evidence.
+      // Failed beats unattended; otherwise unattended records or never taken
+      if (failedAttempts.length) failedCourses.push({ ...candidate, grade: failedGradeLabel(failedAttempts) });
+      else unattendedCourses.push(candidate);
     }
 
     return res.json({ failedCourses, unattendedCourses });
