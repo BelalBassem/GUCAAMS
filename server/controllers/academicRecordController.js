@@ -333,7 +333,20 @@ export async function getTranscript(req, res) {
     return res.status(403).json({ error: 'You do not have permission to view transcripts' });
   }
 
+  if (!mongoose.isValidObjectId(targetStudentId)) {
+    return res.status(400).json({ error: 'Invalid student ID' });
+  }
+
   try {
+    // Only an existing advising student has a transcript to view (#55)
+    const student = await User.findById(targetStudentId).select('role');
+    if (!student) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    if (student.role !== 'advising_student') {
+      return res.status(400).json({ error: 'Target user is not an advising student' });
+    }
+
     const records = await AcademicRecord.find({ student: new mongoose.Types.ObjectId(targetStudentId) }).populate('course term');
 
     // Extract attended academic years
