@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
-import User, { ROLES } from './models/userModel.js';
-import Notification from './models/notificationModel.js';
+import User, { ROLES } from '../models/userModel.js';
+import Notification from '../models/notificationModel.js';
 import { standingCommand } from './backfillStudentStanding.js';
 
 const seedId = (role) => new mongoose.Types.ObjectId(createHash('sha256').update(`sample-notification:v1:${role}`).digest('hex').slice(0, 24));

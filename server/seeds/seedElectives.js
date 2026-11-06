@@ -2,10 +2,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import Course from './models/courseModel.js';
-import Major from './models/majorModel.js';
-import { resolveTeachingMajors } from './config/teachingMajors.js';
-import { withCurriculumTransaction } from './config/offeringTransactions.js';
+import Course from '../models/courseModel.js';
+import Major from '../models/majorModel.js';
+import { resolveTeachingMajors } from '../config/teachingMajors.js';
+import { withCurriculumTransaction } from '../config/offeringTransactions.js';
 
 export const ELECTIVE_NAMES = Object.freeze(['Artificial Intelligence', 'Machine Learning', 'Natural Language Processing',
   'Data Science', 'Computer Vision', 'Data Mining', 'Cybersecurity', 'Cloud Computing', 'Distributed Systems', 'Recommender Systems']);

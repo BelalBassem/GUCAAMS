@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import User, { STUDENT_EMAIL_DOMAIN } from './models/userModel.js';
-import { normalizeAcademicName, TEACHING_MAJOR_NAMES } from './config/teachingMajors.js';
+import User, { STUDENT_EMAIL_DOMAIN } from '../models/userModel.js';
+import { normalizeAcademicName, TEACHING_MAJOR_NAMES } from '../config/teachingMajors.js';
 
 export const SCHEDULE_TEST_PASSWORD = 'Test@1234';
 export const SCHEDULE_TEST_COUNTS = Object.freeze({ normal_student: 36, advising_student: 4 });

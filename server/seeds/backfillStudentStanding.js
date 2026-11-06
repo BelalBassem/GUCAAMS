@@ -3,12 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import User, { STUDENT_ROLES } from './models/userModel.js';
-import { standingChanges } from './config/studentStanding.js';
-import { readStudentStanding, readStandingContext } from './controllers/studentStandingService.js';
-import { withAcademicRecordTransaction } from './controllers/academicRecordWriteService.js';
-import { ACADEMIC_STANDINGS } from './config/studentGpa.js';
-import Major from './models/majorModel.js';
+import User, { STUDENT_ROLES } from '../models/userModel.js';
+import { standingChanges } from '../config/studentStanding.js';
+import { readStudentStanding, readStandingContext } from '../controllers/studentStandingService.js';
+import { withAcademicRecordTransaction } from '../controllers/academicRecordWriteService.js';
+import { ACADEMIC_STANDINGS } from '../config/studentGpa.js';
+import Major from '../models/majorModel.js';
 
 const idOf = (value) => String(value?._id ?? value);
 

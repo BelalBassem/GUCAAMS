@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import { closedAdvisorHistory } from './models/userModel.js';
+import { closedAdvisorHistory } from '../models/userModel.js';
 
 // Advisors are now staff members who are currently added to the advising system (#11, #12):
 // role 'advisor' while added, 'staff' otherwise. For data written under the old model, this converts

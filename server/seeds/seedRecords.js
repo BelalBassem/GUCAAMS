@@ -4,12 +4,12 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import AcademicRecord from './models/academicRecordModel.js';
-import AcademicTerm from './models/termModel.js';
-import Course from './models/courseModel.js';
-import User from './models/userModel.js';
-import { GERMAN_GRADE_TENTHS, academicStandingForGpa } from './config/studentGpa.js';
-import { lockStudentForAcademicRecords, recalculateLockedStudentGpa, withAcademicRecordTransaction } from './controllers/academicRecordWriteService.js';
+import AcademicRecord from '../models/academicRecordModel.js';
+import AcademicTerm from '../models/termModel.js';
+import Course from '../models/courseModel.js';
+import User from '../models/userModel.js';
+import { GERMAN_GRADE_TENTHS, academicStandingForGpa } from '../config/studentGpa.js';
+import { lockStudentForAcademicRecords, recalculateLockedStudentGpa, withAcademicRecordTransaction } from '../controllers/academicRecordWriteService.js';
 
 export const RECORD_TERM_NAMES = Object.freeze([
   'Winter 2022', 'Spring 2023', 'Winter 2023',

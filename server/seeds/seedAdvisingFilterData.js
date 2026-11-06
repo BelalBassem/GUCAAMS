@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import User, { closedAdvisorHistory } from './models/userModel.js';
+import User, { closedAdvisorHistory } from '../models/userModel.js';
 
 // Demo values for the #52 filters on the data already in the database, so every advising student has the
 // same format. No user is created and no field is added:

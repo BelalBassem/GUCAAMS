@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import User, { STUDENT_ROLES, STUDENT_EMAIL_DOMAIN, STAFF_EMAIL_DOMAIN } from './models/userModel.js';
-import { TEACHING_ROLES, resolveTeachingMajors, teachingMajorCode } from './config/teachingMajors.js';
+import User, { STUDENT_ROLES, STUDENT_EMAIL_DOMAIN, STAFF_EMAIL_DOMAIN } from '../models/userModel.js';
+import { TEACHING_ROLES, resolveTeachingMajors, teachingMajorCode } from '../config/teachingMajors.js';
 
 // Run manually: cd server && npm run seed:users
 // Only User.save() and users indexes write to MongoDB. Majors are read directly

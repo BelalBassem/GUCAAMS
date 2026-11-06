@@ -1,9 +1,9 @@
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
-import User from './models/userModel.js';
-import Major from './models/majorModel.js';
-import Wallet from './models/walletModel.js';
-import WalletTransaction from './models/walletTransactionModel.js';
+import User from '../models/userModel.js';
+import Major from '../models/majorModel.js';
+import Wallet from '../models/walletModel.js';
+import WalletTransaction from '../models/walletTransactionModel.js';
 
 dotenv.config();
 

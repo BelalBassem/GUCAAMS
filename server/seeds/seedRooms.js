@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import Room from './models/roomModel.js';
+import Room from '../models/roomModel.js';
 
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(SERVER_DIR, '.env'), quiet: true });

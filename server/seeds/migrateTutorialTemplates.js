@@ -1,9 +1,9 @@
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import { pathToFileURL } from 'node:url';
-import Tutorial from './models/tutorialScheduleTemplateModel.js';
-import { withCurriculumTransaction } from './config/offeringTransactions.js';
-import { DAY_FIELDS, PATTERN_FIELDS, emptyDays, idOf } from './config/generatedTimetable.js';
+import Tutorial from '../models/tutorialScheduleTemplateModel.js';
+import { withCurriculumTransaction } from '../config/offeringTransactions.js';
+import { DAY_FIELDS, PATTERN_FIELDS, emptyDays, idOf } from '../config/generatedTimetable.js';
 
 export const TUTORIAL_INDEX = Object.freeze({ academicTerm: 1, major: 1, semesterNumber: 1, groupNumber: 1, tutorialNumber: 1 });
 const LEGACY_INDEX = { ...TUTORIAL_INDEX, componentType: 1 };

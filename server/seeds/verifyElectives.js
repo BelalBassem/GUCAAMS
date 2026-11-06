@@ -2,18 +2,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
-import Course from './models/courseModel.js';
-import Major from './models/majorModel.js';
-import User from './models/userModel.js';
-import Term from './models/termModel.js';
-import Offering from './models/courseOfferingModel.js';
-import Room from './models/roomModel.js';
-import Record from './models/academicRecordModel.js';
-import Declaration from './models/electiveDeclarationModel.js';
-import ElectiveSchedule from './models/electiveScheduleModel.js';
+import Course from '../models/courseModel.js';
+import Major from '../models/majorModel.js';
+import User from '../models/userModel.js';
+import Term from '../models/termModel.js';
+import Offering from '../models/courseOfferingModel.js';
+import Room from '../models/roomModel.js';
+import Record from '../models/academicRecordModel.js';
+import Declaration from '../models/electiveDeclarationModel.js';
+import ElectiveSchedule from '../models/electiveScheduleModel.js';
 import { planElectiveSeed } from './seedElectives.js';
-import { isElective } from './config/electiveProgress.js';
-import { idOf } from './config/generatedTimetable.js';
+import { isElective } from '../config/electiveProgress.js';
+import { idOf } from '../config/generatedTimetable.js';
 
 // Read-only: no model initialization, transactions, sentinel locks or repair writes.
 export async function verifyElectives() {
