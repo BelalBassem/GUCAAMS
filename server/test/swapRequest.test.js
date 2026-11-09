@@ -19,7 +19,10 @@ import { emptyDays } from '../config/generatedTimetable.js';
 import { createSwapRequest, updateSwapRequest } from '../controllers/swapRequestController.js';
 import swapRequestRoutes from '../routes/swapRequestRoutes.js';
 
-const oid = (number) => new mongoose.Types.ObjectId(number.toString(16).padStart(24, '0'));
+// Captured before any mock: the real query hooks check every swap request update the service makes.
+const realSwapUpdateOne = SwapRequest.updateOne.bind(SwapRequest);
+
+const oid =(number) => new mongoose.Types.ObjectId(number.toString(16).padStart(24, '0'));
 const same = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
 const pref = (groupNumber, tutorialNumber = null) => ({ groupNumber, tutorialNumber });
 
@@ -89,7 +92,10 @@ function fixture(t) {
     beforeSave: null,
     saveError: null,
     transientOnce: false,
+    journal: null, // rows written by the running transaction, restored if it fails
   };
+  // Undo only this transaction's own writes, as MongoDB does; concurrent writes made by hooks survive.
+  const record = (id) => { if (state.journal && !state.journal.has(id)) state.journal.set(id, state.requests.get(id)); };
   const findAll = (key) => (filter) => query(() => state[key].filter((row) => matches(row, filter)));
   const findFirst = (key) => (filter) => query(() => state[key].find((row) => matches(row, filter)) ?? null);
   const termReads = t.mock.method(AcademicTerm, 'findOne', findFirst('terms'));
@@ -126,7 +132,13 @@ function fixture(t) {
         await work();
         state.requests = snapshot;
       }
-      return work();
+      state.journal = new Map();
+      try {
+        return await work();
+      } catch (error) {
+        for (const [id, previous] of state.journal) { if (previous) state.requests.set(id, previous); else state.requests.delete(id); }
+        throw error;
+      } finally { state.journal = null; }
     }),
     endSession: t.mock.fn(async () => {}),
   };
@@ -147,6 +159,19 @@ function fixture(t) {
     if (!row) return null;
     return current.leanMode ? { ...row } : SwapRequest.hydrate({ ...row });
   }));
+  // The #38 expiry pass: the student's OPEN requests, and conditional OPEN -> EXPIRED updates.
+  t.mock.method(SwapRequest, 'find', (filter) => query(() => [...state.requests.values()].filter((row) => matches(row, filter)).map((row) => ({ ...row }))));
+  const swapUpdates = t.mock.method(SwapRequest, 'updateOne', async (filter, update, options) => {
+    assert.equal(options?.session, session);
+    await realSwapUpdateOne({ ...filter }, { $set: { ...update.$set } }).exec().catch((error) => {
+      if (error?.code === 'SWAP_LIFECYCLE_VIOLATION' || error?.name === 'ValidationError') throw error;
+    });
+    const row = [...state.requests.values()].find((entry) => matches(entry, filter));
+    if (!row) return { matchedCount: 0, modifiedCount: 0 };
+    record(String(row._id));
+    state.requests.set(String(row._id), { ...row, ...update.$set, __v: (row.__v ?? 0) + 1 });
+    return { matchedCount: 1, modifiedCount: 1 };
+  });
   const saves = t.mock.method(SwapRequest.prototype, 'save', async function (options) {
     assert.equal(options?.session, session);
     await state.beforeSave?.(this);
@@ -163,10 +188,11 @@ function fixture(t) {
     }
     state.clock += 1000;
     const now = new Date(state.clock);
+    record(id);
     state.requests.set(id, { ...this.toObject(), __v: this.isNew ? 0 : (this.__v ?? 0) + 1, createdAt: stored?.createdAt ?? now, updatedAt: now });
     return this;
   });
-  return { state, session, locks, saves, init, termReads };
+  return { state, session, locks, saves, init, termReads, swapUpdates };
 }
 
 function storedRequest(state, overrides = {}) {
@@ -516,10 +542,14 @@ test('closed requests and OPEN requests in other terms do not block a new submis
   storedRequest(state, { status: 'WITHDRAWN', closedAt: OPEN_AT });
   storedRequest(state, { status: 'COMPLETED', closedAt: OPEN_AT });
   storedRequest(state, { status: 'EXPIRED', closedAt: OPEN_AT, closeReason: 'ASSIGNMENT_CHANGED' });
-  storedRequest(state, { academicTerm: OTHER_TERM_ID });
+  const oldTerm = storedRequest(state, { academicTerm: OTHER_TERM_ID });
   const res = await submit({ preferences: [pref(2)] });
   assert.equal(res.statusCode, 201);
   assert.equal(state.requests.size, 5);
+  // #38: the old-term request is persisted as EXPIRED; the closed ones are untouched.
+  const expired = state.requests.get(String(oldTerm._id));
+  assert.deepEqual([expired.status, expired.closeReason, expired.closedAt.getTime()], ['EXPIRED', 'SWAP_WINDOW_CLOSED', RECEIVED.getTime()]);
+  assert.deepEqual(storedRows(state).filter((row) => row.closeReason === 'ASSIGNMENT_CHANGED').length, 1);
 });
 
 test('a concurrent duplicate caught by the unique index aborts the transaction and returns 409', async (t) => {
@@ -598,6 +628,66 @@ test('a transient transaction retry stores exactly one request', async (t) => {
   assert.equal(String(storedRows(state)[0]._id), res.body.request._id);
 });
 
+// ---------------------------------------------------------------- #38 expiry on submission
+
+const staleAssignment = { studentSchedule: ASSIGNMENT_ID, groupNumber: 1, tutorialNumber: 2 };
+
+test('a stale OPEN request is expired and committed, then a new request is created', async (t) => {
+  const { state, session } = fixture(t);
+  const stale = storedRequest(state, { originalAssignment: staleAssignment });
+  const res = await submit({ preferences: [pref(2)] });
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  const old = state.requests.get(String(stale._id));
+  assert.deepEqual([old.status, old.closeReason, old.closedAt.getTime()], ['EXPIRED', 'ASSIGNMENT_CHANGED', RECEIVED.getTime()]);
+  assert.deepEqual(storedRows(state).filter((row) => row.status === 'OPEN').map((row) => String(row._id)), [res.body.request._id]);
+  assert.equal(session.withTransaction.mock.callCount(), 2); // the expiry pass, then the submission
+});
+
+test('a valid OPEN request still blocks a new submission with 409 and is not expired', async (t) => {
+  const { state, swapUpdates } = fixture(t);
+  const valid = storedRequest(state);
+  const res = await submit({ preferences: [pref(3)] });
+  assert.deepEqual([res.statusCode, res.body.code, res.body.requestId], [409, 'ACTIVE_SWAP_REQUEST_EXISTS', String(valid._id)]);
+  assert.equal(state.requests.get(String(valid._id)), valid);
+  assert.equal(swapUpdates.mock.callCount(), 0);
+});
+
+test('an expiry committed by POST survives a later failed submission', async (t) => {
+  const { state } = fixture(t);
+  const stale = storedRequest(state, { originalAssignment: staleAssignment });
+  const ineligible = await submit({ preferences: [pref(2, 3)] });
+  assert.deepEqual([ineligible.statusCode, ineligible.body.code], [400, 'INELIGIBLE_PREFERENCE']);
+  assert.equal(state.requests.get(String(stale._id)).status, 'EXPIRED');
+  // A failure inside the submission transaction rolls back only that transaction.
+  state.saveError = new Error('simulated write failure');
+  const failed = await submit({ preferences: [pref(2)] });
+  assert.equal(failed.forwarded, state.saveError);
+  assert.equal(state.requests.get(String(stale._id)).status, 'EXPIRED');
+  assert.equal(state.requests.size, 1);
+});
+
+test('a POST after the deadline expires the OPEN request but still creates nothing', async (t) => {
+  const { state, saves } = fixture(t);
+  const open = storedRequest(state);
+  const res = await submit({ preferences: [pref(2)] }, { receivedAt: CLOSE_AT });
+  assert.deepEqual([res.statusCode, res.body.code], [403, 'SWAP_WINDOW_CLOSED']);
+  const expired = state.requests.get(String(open._id));
+  assert.deepEqual([expired.status, expired.closeReason], ['EXPIRED', 'SWAP_WINDOW_CLOSED']);
+  assert.equal(saves.mock.callCount(), 0);
+  assert.equal(state.requests.size, 1);
+});
+
+test('a request that becomes stale during a POST is expired on the retry before the new one is created', async (t) => {
+  const { state } = fixture(t);
+  const open = storedRequest(state);
+  state.onTransaction = (attempt) => { if (attempt === 1) state.assignments[0].tutorialNumber = 2; };
+  const res = await submit({ preferences: [pref(2)] });
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  assert.deepEqual(res.body.request.originalAssignment, { groupNumber: 1, tutorialNumber: 2 });
+  const old = state.requests.get(String(open._id));
+  assert.deepEqual([old.status, old.closeReason], ['EXPIRED', 'ASSIGNMENT_CHANGED']);
+});
+
 // ---------------------------------------------------------------- PATCH
 
 test('PATCH replaces the whole preference list and records the edit time only', async (t) => {
@@ -656,6 +746,9 @@ test('PATCH refuses closed, other-term and stale requests', async (t) => {
     const stored = storedRequest(state, overrides);
     const res = await edit(stored._id, { preferences: [pref(3)] });
     assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_NOT_OPEN'], JSON.stringify(overrides));
+    const after = state.requests.get(String(stored._id));
+    if (overrides.status) assert.equal(after, stored); // closed requests are never rewritten
+    else assert.deepEqual([after.status, after.closeReason], ['EXPIRED', 'SWAP_WINDOW_CLOSED']); // old term, now persisted
   }
   for (const originalAssignment of [
     { studentSchedule: ASSIGNMENT_ID, groupNumber: 1, tutorialNumber: 2 },
@@ -667,6 +760,8 @@ test('PATCH refuses closed, other-term and stale requests', async (t) => {
     const res = await edit(stored._id, { preferences: [pref(3)] });
     assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_STALE']);
     assert.equal(res.body.error, SWAP_CLOSE_REASON_MESSAGES.ASSIGNMENT_CHANGED);
+    const after = state.requests.get(String(stored._id));
+    assert.deepEqual([after.status, after.closeReason, after.closedAt.getTime()], ['EXPIRED', 'ASSIGNMENT_CHANGED', RECEIVED.getTime()]);
   }
   assert.equal(saves.mock.callCount(), 0);
 });
@@ -674,8 +769,6 @@ test('PATCH refuses closed, other-term and stale requests', async (t) => {
 test('PATCH outside the window or with ineligible preferences leaves the request unchanged', async (t) => {
   const { state, saves } = fixture(t);
   const stored = storedRequest(state);
-  const late = await edit(stored._id, { preferences: [pref(1, 2)] }, { receivedAt: CLOSE_AT });
-  assert.deepEqual([late.statusCode, late.body.code], [403, 'SWAP_WINDOW_CLOSED']);
   const ineligible = await edit(stored._id, { preferences: [pref(2, 3)] });
   assert.deepEqual([ineligible.statusCode, ineligible.body.code], [400, 'INELIGIBLE_PREFERENCE']);
   const current = await edit(stored._id, { preferences: [pref(1, 1)] });
@@ -687,6 +780,11 @@ test('PATCH outside the window or with ineligible preferences leaves the request
   assert.equal(saves.mock.callCount(), 0);
   assert.equal(state.requests.get(String(stored._id)), stored);
   assert.deepEqual(stored.preferences, [pref(2), pref(3)]);
+  // #38: a PATCH after the deadline keeps its 403 and persists the expiry.
+  const late = await edit(stored._id, { preferences: [pref(1, 2)] }, { receivedAt: CLOSE_AT });
+  assert.deepEqual([late.statusCode, late.body.code], [403, 'SWAP_WINDOW_CLOSED']);
+  const expired = state.requests.get(String(stored._id));
+  assert.deepEqual([expired.status, expired.closeReason, expired.preferences], ['EXPIRED', 'SWAP_WINDOW_CLOSED', [pref(2), pref(3)]]);
 });
 
 test('a request closed concurrently during an edit is not overwritten', async (t) => {
@@ -709,6 +807,17 @@ test('PATCH also recomputes eligibility when the assignment changes during proce
   state.onTransaction = (attempt) => { if (attempt === 1) state.assignments[0].tutorialNumber = 2; };
   const res = await edit(stored._id, { preferences: [pref(3)] });
   assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_STALE']);
+});
+
+test('PATCH with no active term keeps 404 NO_ACTIVE_TERM and persists the expiry', async (t) => {
+  const { state, locks } = fixture(t);
+  const open = storedRequest(state);
+  state.terms[0].isActive = false;
+  const res = await edit(open._id, { preferences: [pref(3)] });
+  assert.deepEqual([res.statusCode, res.body.code], [404, 'NO_ACTIVE_TERM']);
+  const expired = state.requests.get(String(open._id));
+  assert.deepEqual([expired.status, expired.closeReason], ['EXPIRED', 'SWAP_WINDOW_CLOSED']);
+  assert.ok(locks.mock.calls.every(({ arguments: [filter] }) => String(filter._id) === CURRICULUM_LOCK_ID));
 });
 
 // ---------------------------------------------------------------- Routes and authorization

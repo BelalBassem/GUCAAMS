@@ -1,6 +1,6 @@
 import Joi from 'joi';
 import { objectId } from '../config/generatedScheduleCohort.js';
-import { submitSwapRequest, editSwapRequest, listVisibleSwapRequests, completeSwapRequest } from './swapRequestService.js';
+import { submitSwapRequest, editSwapRequest, listVisibleSwapRequests, completeSwapRequest, listMySwapRequests } from './swapRequestService.js';
 
 // Technical input-size safeguard only; stored preferences are normalized and eligibility-checked.
 const MAX_PREFERENCE_INPUT = 100;
@@ -67,5 +67,15 @@ export async function completeSwapRequestHandler(req, res, next) {
   if (emptyBody.validate(req.body ?? {}).error) return res.status(400).json({ error: 'This request takes no body', code: 'INVALID_REQUEST' });
   try {
     return res.json(await completeSwapRequest(req.user._id, req.params.id, receivedAt));
+  } catch (error) { return handleSwapRequestError(error, res, next); }
+}
+
+// #38: the student's own swap requests and the swaps they completed. Genuine expiry is persisted
+// first, so every status returned is the stored one.
+export async function getMySwapRequests(req, res, next) {
+  const receivedAt = receiptTime(req);
+  if (!receivedAt) return next(new Error('Swap request receipt time is missing'));
+  try {
+    return res.json(await listMySwapRequests(req.user._id, receivedAt));
   } catch (error) { return handleSwapRequestError(error, res, next); }
 }
