@@ -1,7 +1,10 @@
 import { useState } from 'react'
 import DataTable from '../../components/DataTable.jsx'
+import DateRangeFilter from '../../components/DateRangeFilter.jsx'
+import DecisionDialog from '../../components/DecisionDialog.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
+import ExportCsvButton from '../../components/ExportCsvButton.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
@@ -21,7 +24,10 @@ import Tabs from '../../components/ui/Tabs.jsx'
 import Textarea from '../../components/ui/Textarea.jsx'
 import { useToast } from '../../hooks/useToast.js'
 import { SCHEDULE_DRAFT, SCHEDULE_T7, SCHEDULE_T9 } from '../../mocks/timetable.js'
-import { ADVISING_STATUS, MAJORS, NORMAL_STATUS, statusOptions } from '../../utils/statuses.js'
+import { inDateRange } from '../../utils/dateRange.js'
+import { formatDateTime } from '../../utils/formatters.js'
+import { ADVISING_STATUS, DECISIONS, MAJORS, NORMAL_STATUS, SETTLEMENT_STATUS, SLOT_CHANGE_STATUS, SWAP_REQUEST_STATUS, statusLabel, statusOptions } from '../../utils/statuses.js'
+import { SESSION_TYPES } from '../../utils/timetable.js'
 
 // Development only (mocks on): every shared component in one place, with the
 // props most pages need. Open /dev/components.
@@ -53,6 +59,23 @@ const COLUMNS = [
   { key: 'status', header: 'Workflow status', render: (row) => <StatusBadge status={row.status} /> },
 ]
 
+// Sprint 2 demos: a request list with dates, and a lab group being picked in the builder.
+const REQUESTS = [
+  { id: 'r1', student: 'Salma Farouk', studentId: '64-12345', course: 'CSEN 501', status: SLOT_CHANGE_STATUS.PENDING, submittedAt: '2026-10-01T14:02:00' },
+  { id: 'r2', student: 'Youssef Adel', studentId: '61-10233', course: 'MATH 301', status: SLOT_CHANGE_STATUS.APPROVED, submittedAt: '2026-10-05T09:30:00' },
+  { id: 'r3', student: '=HYPERLINK("x")', studentId: '61-08417', course: 'DMET 502', status: SLOT_CHANGE_STATUS.REJECTED, submittedAt: '2026-10-12T16:45:00' },
+]
+const REQUEST_CSV = [
+  { header: 'Student', value: (row) => row.student },
+  { header: 'Student ID', value: (row) => row.studentId },
+  { header: 'Course', value: (row) => row.course },
+  { header: 'Status', value: (row) => statusLabel(row.status) },
+  { header: 'Submitted', value: (row) => formatDateTime(row.submittedAt) },
+]
+const PREVIEW_LAB = { id: 'MON-4-CSEN 301-LAB-P14', day: 'MON', slot: 4, code: 'CSEN 301', name: 'Data Structures and Algorithms', type: SESSION_TYPES.LAB, group: 'P14', room: 'C6.204', remaining: 8 }
+const PREVIEW_CLASH = { ...PREVIEW_LAB, id: 'SUN-4-CSEN 301-LAB-P13', day: 'SUN', group: 'P13' }
+const CSEN_301 = SCHEDULE_DRAFT.filter((session) => session.code === 'CSEN 301').map((session) => session.id)
+
 function Section({ title, children }) {
   return (
     <section className="flex flex-col gap-4">
@@ -73,6 +96,24 @@ export default function ComponentGalleryPage() {
   const [confirm, setConfirm] = useState(false)
   const [checked, setChecked] = useState(true)
   const [note, setNote] = useState('Approved. T9 still has seats.')
+  const [decision, setDecision] = useState(null)
+  const [deciding, setDeciding] = useState(false)
+  const [decisionError, setDecisionError] = useState(null)
+  const [range, setRange] = useState({ from: '', to: '' })
+  const [previewClash, setPreviewClash] = useState(false)
+  const datedRequests = REQUESTS.filter((row) => inDateRange(row.submittedAt, range))
+
+  const submitDecision = ({ decision: choice, note: text }) => {
+    setDeciding(true)
+    setDecisionError(null)
+    setTimeout(() => {
+      setDeciding(false)
+      // A note containing "refuse" shows how a server refusal looks.
+      if (text.includes('refuse')) return setDecisionError('The replacement group T9 has no seats left. Pick another group.')
+      setDecision(null)
+      toast.success(choice === DECISIONS.APPROVE ? 'Slot change approved' : 'Slot change rejected', { description: 'Salma Farouk has been notified.' })
+    }, 700)
+  }
 
   const rows = STUDENTS.filter((s) => (!filters.major || s.major === filters.major) && s.name.toLowerCase().includes(search.toLowerCase())).sort((a, b) => {
     const order = String(a[sort.key]).localeCompare(String(b[sort.key]), undefined, { numeric: true })
@@ -249,6 +290,47 @@ export default function ComponentGalleryPage() {
         <WeeklyTimetable sessions={SCHEDULE_T7} print />
       </Section>
 
+      <Section title="Sprint 2: statuses, date range, export, decisions, preview">
+        <Card>
+          <Card.Header title="Request and settlement statuses" />
+          <Card.Body className="flex flex-wrap gap-2">
+            {[...Object.values(SWAP_REQUEST_STATUS), ...Object.values(SLOT_CHANGE_STATUS), ...Object.values(SETTLEMENT_STATUS)].filter((status, index, all) => all.indexOf(status) === index).map((status) => (
+              <StatusBadge key={status} status={status} />
+            ))}
+          </Card.Body>
+        </Card>
+        <FilterBar active={Boolean(range.from || range.to)} onClear={() => setRange({ from: '', to: '' })}>
+          <DateRangeFilter label="Submitted" value={range} onChange={setRange} />
+        </FilterBar>
+        <DataTable
+          caption="Slot-change requests"
+          columns={[
+            { key: 'student', header: 'Student' },
+            { key: 'studentId', header: 'ID', mono: true },
+            { key: 'course', header: 'Course', mono: true },
+            { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
+            { key: 'submittedAt', header: 'Submitted', render: (row) => formatDateTime(row.submittedAt) },
+          ]}
+          rows={datedRequests}
+          toolbar={
+            <>
+              <span><strong className="font-medium text-ink-strong">{datedRequests.length} requests</strong> match</span>
+              <span className="flex gap-2">
+                <ExportCsvButton size="sm" filename="slot-change-requests" noun="request" columns={REQUEST_CSV} rows={datedRequests} />
+                <Button size="sm" onClick={() => setDecision(DECISIONS.REJECT)}>Reject</Button>
+                <Button size="sm" variant="dark" onClick={() => setDecision(DECISIONS.APPROVE)}>Approve</Button>
+              </span>
+            </>
+          }
+          empty={{ title: 'No requests in these dates', description: 'Widen the date range or clear it.' }}
+        />
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-section font-semibold text-ink-strong">Builder preview: CSEN 301 highlighted, lab group under the pointer drawn dashed</h3>
+          <Button size="sm" onClick={() => setPreviewClash((value) => !value)}>{previewClash ? 'Preview P14 (no clash)' : 'Preview P13 (clashes)'}</Button>
+        </div>
+        <WeeklyTimetable sessions={SCHEDULE_DRAFT.filter((session) => session.code !== 'MATH 301')} mode="edit" density="compact" previewSessions={[previewClash ? PREVIEW_CLASH : PREVIEW_LAB]} highlightIds={CSEN_301} label="Draft with a preview" />
+      </Section>
+
       <Section title="Empty and error states, dialogs">
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
           <Card>
@@ -294,6 +376,25 @@ export default function ComponentGalleryPage() {
         description="It will be removed from the catalogue. This can't be undone."
         confirmLabel="Delete course"
       />
+
+      <DecisionDialog
+        open={Boolean(decision)}
+        decision={decision ?? DECISIONS.APPROVE}
+        onCancel={() => {
+          setDecision(null)
+          setDecisionError(null)
+        }}
+        onSubmit={submitDecision}
+        loading={deciding}
+        error={decisionError}
+        title="Decide on Salma Farouk's slot change"
+        description="CSEN 501 Lab · requested Thu 1 Oct 2026, 14:02"
+        approve={{ hint: 'She moves to the replacement group', action: 'Approve change to P9' }}
+        reject={{ hint: 'She keeps her current group' }}
+        noteHelp='The student sees this note. Type "refuse" to see a server refusal.'
+      >
+        {(choice) => choice === DECISIONS.APPROVE ? <Alert title="Replacement group P9.">Wed 10:00, C7.02, 4 seats left. The schedule stays Ready for Student Review.</Alert> : null}
+      </DecisionDialog>
     </div>
   )
 }
