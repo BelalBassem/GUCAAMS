@@ -14,7 +14,7 @@ function CapacityPill({ remaining }) {
   return <span className={cn('inline-flex h-4.5 items-center rounded-full px-1.5 font-mono text-[10.5px] font-semibold', tone)}>{remaining <= 0 ? 'Full' : `${remaining} left`}</span>
 }
 
-function Legend({ showClash, showDifferent }) {
+function Legend({ showClash, showDifferent, showPreview }) {
   const item = 'inline-flex items-center gap-1.5'
   const swatch = 'size-3 rounded-[3px] border'
   return (
@@ -25,6 +25,7 @@ function Legend({ showClash, showDifferent }) {
       <span className={item}><i className={cn(swatch, 'hatch border-line-strong')} />Day off</span>
       {showClash ? <span className={item}><i className={cn(swatch, 'border-crimson-600 bg-crimson-50')} />Clash</span> : null}
       {showDifferent ? <span className={item}><i className={cn(swatch, 'border-[1.5px] border-ember-600 bg-surface')} />Differs from the other schedule</span> : null}
+      {showPreview ? <span className={item}><i className={cn(swatch, 'border-[1.5px] border-dashed border-ink-muted bg-surface')} />Preview, not saved</span> : null}
     </div>
   )
 }
@@ -52,6 +53,11 @@ function Legend({ showClash, showDifferent }) {
  *   'options' read-only offering alternatives, stacked without clash warnings;
  *             shows publication, cohort, assigned students and remaining seats
  * compareWith: the other schedule's sessions (compare mode)
+ * previewSessions: sessions not saved yet (the group being picked in the
+ *   schedule builder). Drawn dashed and labelled "Preview", and counted in
+ *   clash checks and days off like any other session. Same shape as `sessions`.
+ * highlightIds: ids of sessions (or preview sessions) to ring in ember, such
+ *   as the selected course's sessions
  * daysOff: day keys to mark as days off; defaults to every day with no session
  * density: 'normal' | 'compact' (compact reduces spacing while retaining all details)
  * print: ink-only layout for printing
@@ -66,9 +72,11 @@ function Legend({ showClash, showDifferent }) {
  * labelled. Use findClashes() from utils/timetable.js to list them in a message.
  */
 export default function WeeklyTimetable({
-  sessions = [],
+  sessions: savedSessions = [],
   mode = 'read',
   compareWith,
+  previewSessions,
+  highlightIds,
   daysOff: daysOffProp,
   density = 'normal',
   print = false,
@@ -83,6 +91,9 @@ export default function WeeklyTimetable({
   const compact = density === 'compact'
   const editable = mode === 'edit'
   const options = mode === 'options'
+  const previews = previewSessions ?? []
+  const sessions = previews.length ? [...savedSessions, ...previews.map((session) => ({ ...session, preview: true }))] : savedSessions
+  const highlighted = new Set(highlightIds ?? [])
   const cells = groupByCell(sessions)
   const otherCells = mode === 'compare' && compareWith ? groupByCell(compareWith) : null
   const used = new Set(sessions.map((s) => s.day))
@@ -153,14 +164,20 @@ export default function WeeklyTimetable({
                     ) : null}
                     {list.map((session) => (
                       <ScheduleSlotCard
-                        key={session.id}
+                        key={session.preview ? `preview-${session.id}` : session.id}
                         session={session}
                         time={time}
                         compact={compact}
                         print={print}
-                        className={cn(clash && !print && 'border-[1.5px] border-crimson-600', different && !print && 'ring-[1.5px] ring-ember-600')}
-                        onClick={editable ? onSessionClick : undefined}
+                        className={cn(
+                          session.preview && 'border-[1.5px] border-dashed',
+                          clash && !print && 'border-[1.5px] border-crimson-600',
+                          different && !print && 'ring-[1.5px] ring-ember-600',
+                          highlighted.has(session.id) && !print && 'ring-2 ring-ember-600 ring-offset-1 ring-offset-surface',
+                        )}
+                        onClick={editable && !session.preview ? onSessionClick : undefined}
                       >
+                        {session.preview ? <span className="text-overline font-semibold tracking-wider text-ink-muted uppercase">Preview</span> : null}
                         {editable && session.remaining != null ? <CapacityPill remaining={session.remaining} /> : null}
                         {options ? (
                           <div className="flex flex-col gap-1 border-t border-line pt-1">
@@ -197,7 +214,7 @@ export default function WeeklyTimetable({
           )
         })}
       </div>
-      {showLegend && !print ? <Legend showClash={editable || hasClash} showDifferent={Boolean(otherCells)} /> : null}
+      {showLegend && !print ? <Legend showClash={editable || hasClash} showDifferent={Boolean(otherCells)} showPreview={previews.length > 0} /> : null}
     </div>
   )
 }

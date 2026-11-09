@@ -253,7 +253,10 @@ Use these instead of building new ones. All are owned by Omar and all exist. Eac
 | `PageHeader` | `components/PageHeader.jsx` | Every page: `breadcrumbs` or `back`, `title`, `badge`, `meta`, `actions` |
 | `DataTable` | `components/DataTable.jsx` | Every list: `columns`, `rows`, `loading`, `error`/`onRetry`, `empty`, `sort`, pagination, `onRowClick` |
 | `FilterBar` | `components/FilterBar.jsx` | `search` plus `filters`, `values`, `onChange`, `onClear`, above a `DataTable` |
-| `WeeklyTimetable` | `components/WeeklyTimetable.jsx` | Every schedule view. `mode`: `read`, `compare`, `edit`; `density`; `print`; clash and day-off marking built in |
+| `WeeklyTimetable` | `components/WeeklyTimetable.jsx` | Every schedule view. `mode`: `read`, `compare`, `edit`; `density`; `print`; clash and day-off marking built in; `previewSessions` (dashed, counted in clashes) and `highlightIds` (ember ring) for the builder |
+| `DecisionDialog` | `components/DecisionDialog.jsx` | Every Sprint 2 approve/reject: Approve/Reject choice, response note (required to reject, 10+ characters), server error, `children` for extras such as a replacement-slot picker |
+| `ExportCsvButton` | `components/ExportCsvButton.jsx` | Export the filtered rows of a list as CSV (`filename`, `columns: [{ header, value(row) }]`, `rows`); helpers in `utils/csv.js` |
+| `DateRangeFilter` | `components/DateRangeFilter.jsx` | From-to dates inside `FilterBar`'s `children` (pass `active` to FilterBar so Clear all shows); filter rows with `inDateRange` from `utils/dateRange.js` |
 | `StatusBadge` | `components/StatusBadge.jsx` | Any status: `<StatusBadge status={...} />`, driven by `utils/statuses.js` |
 | `EmptyState`, `ErrorState` | `components/` | No data; failed load with Try again |
 | `StudentTabPanel` | `components/StudentTabPanel.jsx` | Renders one tab of the student detail hub from `routes/studentTabs.js` |
@@ -284,7 +287,7 @@ Integration points for page owners:
 
 ## Sprint 2 (started 7 Nov 2026)
 
-Sprint 2 is being built now. Order: `docs/sprint2-assignments`, then Omar's `page/sprint2-foundation` (routes, hub tabs, statuses, `DecisionDialog`, `ExportCsvButton`, `DateRangeFilter`, `WeeklyTimetable` preview props) and `page/sprint2-services` (every Sprint 2 service with `proposed` contracts and fixtures). Loay and Alaa start their pages only after both are merged. Sprint 2 routes stay `enabled: false` until their page merges, so the sidebar never links to an unbuilt page.
+Sprint 2 is being built now. Order: `docs/sprint2-assignments`, then Omar's `page/sprint2-foundation` (routes, hub tabs, statuses, `DecisionDialog`, `ExportCsvButton`, `DateRangeFilter`, `WeeklyTimetable` preview props) and `page/sprint2-services` (every Sprint 2 service with `proposed` contracts and fixtures). Loay and Alaa start their pages only after both are merged. Sprint 2 routes and hub tabs stay `enabled: false` until their page merges, so the sidebar and the hub never link to an unbuilt page. Routing is Omar's: when a page merges, its owner tells Omar, and Omar removes the flag. While building, a developer may remove the flag locally to open the page but must not commit that change; a disabled hub tab can be opened at `/dev/student-tab/<tab>/<studentId>` (mocks on) without touching anything.
 
 The backend for Sprint 2 had not started on 7 Nov 2026 (`SPRINT2_BACKEND_DISTRIBUTION.md` at the repo root has the owners). Every Sprint 2 page is first built on a fixture behind `VITE_USE_MOCKS` and merged, then integrated on an `integrate/<name>` branch when its endpoint ships. Nothing counts until it is integrated.
 

@@ -44,13 +44,15 @@ function FilterSelect({ filter, value, onChange }) {
  * onChange(key, value): one filter changed
  * onClear(): reset search and every filter; the button shows only when
  *   something is set
- * children: extra controls on the right (a "My students" toggle, for example)
+ * children: extra controls on the right (a "My students" toggle, a DateRangeFilter)
+ * active: true when one of those extra controls has a value, so "Clear all"
+ *   shows for it too (for a date range: Boolean(range.from || range.to))
  *
  * Keep search text and filter values in the URL (useSearchParams), so the
  * in-app Back link restores them.
  */
-export default function FilterBar({ search, filters = [], values = {}, onChange, onClear, children, className }) {
-  const anySet = Boolean(search?.value) || filters.some((f) => values[f.key] != null && values[f.key] !== '')
+export default function FilterBar({ search, filters = [], values = {}, onChange, onClear, active = false, children, className }) {
+  const anySet = active || Boolean(search?.value) || filters.some((f) => values[f.key] != null && values[f.key] !== '')
 
   return (
     <div role="search" className={cn('flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-3 shadow-xs', className)}>

@@ -1,6 +1,8 @@
 // Every status the UI shows, and the tone StatusBadge draws it in.
 // Never type a status string inline; import the constant from here.
 
+import { SESSION_TYPES, SESSION_TYPE_LABELS } from './timetable.js'
+
 // Tones map to the badge styles in components/StatusBadge.jsx.
 export const TONES = {
   NEUTRAL: 'neutral',
@@ -75,6 +77,102 @@ export const ACADEMIC_STANDING = {
   PROBATION: 'PROBATION',
 }
 
+// ---- Sprint 2. Values shared between dictionaries (PENDING, DRAFT ...) keep
+// one label, so they have one STATUS_META entry.
+
+// The two answers to a request, as components/DecisionDialog.jsx gives them.
+export const DECISIONS = { APPROVE: 'approve', REJECT: 'reject' }
+
+// A normal student's whole-schedule swap request (35-39). Only OPEN can be withdrawn.
+export const SWAP_REQUEST_STATUS = {
+  OPEN: 'OPEN',
+  COMPLETED: 'COMPLETED',
+  WITHDRAWN: 'WITHDRAWN',
+  EXPIRED: 'EXPIRED',
+}
+
+// An advising student's slot-change request (40-48). Only PENDING can be withdrawn.
+export const SLOT_CHANGE_STATUS = {
+  PENDING: 'PENDING',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+  WITHDRAWN: 'WITHDRAWN',
+}
+
+// The Coordinator's decision on an extra-hours request (83-87, 95-96).
+// The Advisor can withdraw it only while it is PENDING.
+export const EXTRA_HOURS_DECISION = {
+  PENDING: 'PENDING',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+  WITHDRAWN: 'WITHDRAWN',
+}
+
+// How an approved extra-hours charge was settled (88-102, 127).
+export const SETTLEMENT_STATUS = {
+  AWAITING_PAYMENT_CHOICE: 'AWAITING_PAYMENT_CHOICE',
+  PAID: 'PAID',
+  DEFERRED_TO_NEXT_INSTALLMENT: 'DEFERRED_TO_NEXT_INSTALLMENT',
+  FAILED: 'FAILED',
+  CANCELLED: 'CANCELLED',
+  REFUNDED: 'REFUNDED',
+}
+
+// The student's choice for an approved charge, and how "Pay now" is paid.
+export const SETTLEMENT_OPTIONS = [
+  { value: 'PAY_NOW', label: 'Pay now' },
+  { value: 'NEXT_INSTALLMENT', label: 'Next installment' },
+]
+
+export const PAYMENT_METHODS = [
+  { value: 'WALLET', label: 'Wallet' },
+  { value: 'GATEWAY', label: 'Card (sandbox gateway)' },
+]
+
+// A graduation plan (103-115). Drafts are private to the Advisor who made them.
+export const GRADUATION_PLAN_STATUS = {
+  DRAFT: 'DRAFT',
+  SUBMITTED: 'SUBMITTED',
+  ACCEPTED: 'ACCEPTED',
+  REJECTED: 'REJECTED',
+}
+
+// An exit-exam request inside a graduation plan (108, 112, 115).
+export const EXIT_EXAM_STATUS = {
+  NOT_REQUESTED: 'NOT_REQUESTED',
+  PENDING: 'PENDING',
+  APPROVED: 'APPROVED',
+  REJECTED: 'REJECTED',
+}
+
+// Why an Advisor asks to remove a course from the mandatory list (64).
+export const REMOVAL_REASONS = [
+  { value: 'MAKEUP_ELIGIBILITY', label: 'Wrong designation (makeup eligibility)' },
+  { value: 'OVER_157_HOURS', label: 'More than 157 credit hours' },
+  { value: 'RESTRICTED_PAIR', label: 'Restricted CS, Math or Physics pair' },
+]
+export const removalReasonLabel = (value) => REMOVAL_REASONS.find((reason) => reason.value === value)?.label ?? value
+
+// What the schedule builder's validation reports (79). Each issue is BLOCKING
+// (Ready and Process stay disabled) or a WARNING.
+export const VALIDATION_ISSUE_TYPES = {
+  MISSING_MANDATORY_COURSE: 'MISSING_MANDATORY_COURSE',
+  MISSING_SLOT: 'MISSING_SLOT',
+  PREREQUISITE: 'PREREQUISITE',
+  UNPUBLISHED_OFFERING: 'UNPUBLISHED_OFFERING',
+  CLASH: 'CLASH',
+  CAPACITY: 'CAPACITY',
+  CREDIT_HOURS: 'CREDIT_HOURS',
+}
+
+export const VALIDATION_SEVERITY = {
+  BLOCKING: 'BLOCKING',
+  WARNING: 'WARNING',
+}
+
+// A course's lecture, tutorial and lab, as options for a select or a filter.
+export const COMPONENT_TYPES = Object.values(SESSION_TYPES).map((value) => ({ value, label: SESSION_TYPE_LABELS[value] }))
+
 const S = (label, tone) => ({ label, tone })
 
 export const STATUS_META = {
@@ -113,6 +211,34 @@ export const STATUS_META = {
 
   [ACADEMIC_STANDING.GOOD_STANDING]: S('Good Standing', TONES.SUCCESS),
   [ACADEMIC_STANDING.PROBATION]: S('Probation', TONES.WARNING),
+
+  // Sprint 2. PENDING, APPROVED, REJECTED, DRAFT, AWAITING_PAYMENT_CHOICE and
+  // DEFERRED_TO_NEXT_INSTALLMENT already have their entry above.
+  [SWAP_REQUEST_STATUS.OPEN]: S('Open', TONES.WARNING),
+  [SWAP_REQUEST_STATUS.COMPLETED]: S('Completed', TONES.SUCCESS),
+  [SWAP_REQUEST_STATUS.WITHDRAWN]: S('Withdrawn', TONES.NEUTRAL),
+  [SWAP_REQUEST_STATUS.EXPIRED]: S('Expired', TONES.OUTLINE),
+
+  [SETTLEMENT_STATUS.PAID]: S('Paid', TONES.SUCCESS),
+  [SETTLEMENT_STATUS.FAILED]: S('Failed', TONES.DANGER),
+  [SETTLEMENT_STATUS.CANCELLED]: S('Cancelled', TONES.NEUTRAL),
+  [SETTLEMENT_STATUS.REFUNDED]: S('Refunded', TONES.OUTLINE),
+
+  [GRADUATION_PLAN_STATUS.SUBMITTED]: S('Submitted', TONES.REVIEW),
+  [GRADUATION_PLAN_STATUS.ACCEPTED]: S('Accepted', TONES.SUCCESS),
+
+  [EXIT_EXAM_STATUS.NOT_REQUESTED]: S('Not requested', TONES.NEUTRAL),
+
+  [VALIDATION_ISSUE_TYPES.MISSING_MANDATORY_COURSE]: S('Missing mandatory course', TONES.DANGER),
+  [VALIDATION_ISSUE_TYPES.MISSING_SLOT]: S('Missing slot', TONES.WARNING),
+  [VALIDATION_ISSUE_TYPES.PREREQUISITE]: S('Prerequisite not met', TONES.DANGER),
+  [VALIDATION_ISSUE_TYPES.UNPUBLISHED_OFFERING]: S('Unpublished offering', TONES.DANGER),
+  [VALIDATION_ISSUE_TYPES.CLASH]: S('Time clash', TONES.DANGER),
+  [VALIDATION_ISSUE_TYPES.CAPACITY]: S('No seats left', TONES.DANGER),
+  [VALIDATION_ISSUE_TYPES.CREDIT_HOURS]: S('Credit hours', TONES.WARNING),
+
+  [VALIDATION_SEVERITY.BLOCKING]: S('Blocking', TONES.DANGER),
+  [VALIDATION_SEVERITY.WARNING]: S('Warning', TONES.WARNING),
 }
 
 export function statusMeta(status) {

@@ -17,10 +17,17 @@ import { ALL_ROLES, ROLES, STAFF_ROLES, STUDENT_ROLES } from '../utils/roles.js'
 //   owner     who builds the page; reqs: requirement IDs it covers
 //
 // The order of entries is the order in the sidebar.
+//
+// Sprint 2 entries sit where they will appear in the sidebar, with
+// `enabled: false`. Omar deletes the flag once the page has merged, never
+// earlier. Page owners may drop it locally to open their page, uncommitted.
 
 const { NORMAL_STUDENT, ADVISING_STUDENT, ADVISOR, COORDINATOR, ADMINISTRATOR } = ROLES
 
 export const ROUTES = [
+  // ---- Coordinator overview (Sprint 2). Becomes the Coordinator landing page when it merges.
+  { path: '/dashboard', load: () => import('../pages/dashboard/PendingWorkPage.jsx'), roles: [COORDINATOR], label: 'Pending Work', group: 'Overview', icon: 'grid', enabled: false, owner: 'Loay', reqs: '122' },
+
   // ---- Students
   { path: '/schedule', load: () => import('../pages/schedule/MySchedulePage.jsx'), roles: STUDENT_ROLES, label: 'My Schedule', group: 'Schedule', icon: 'calendar', owner: 'Omar', reqs: '31, 49' },
   { path: '/electives', load: () => import('../pages/schedule/ElectiveDeclarationPage.jsx'), roles: [NORMAL_STUDENT, ADVISING_STUDENT], navigationRoles: [NORMAL_STUDENT], minSemester: 9, label: 'Elective Declaration', group: 'Schedule', icon: 'book' },
@@ -31,6 +38,13 @@ export const ROUTES = [
   { path: '/academic-history', load: () => import('../pages/academics/AcademicHistoryPage.jsx'), roles: [ADVISING_STUDENT], label: 'Academic History', group: 'Academics', icon: 'cap', owner: 'Alaa', reqs: '54' },
   { path: '/transcript', load: () => import('../pages/academics/TranscriptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Transcript', group: 'Academics', icon: 'file-text', owner: 'Alaa', reqs: '55, 56' },
   { path: '/wallet', load: () => import('../pages/wallet/WalletPage.jsx'), roles: [ADVISING_STUDENT], label: 'Wallet', group: 'Academics', icon: 'wallet', owner: 'Loay', reqs: '89' },
+  // Sprint 2
+  { path: '/requests', load: () => import('../pages/requests/MyRequestsPage.jsx'), roles: [ADVISING_STUDENT], label: 'Requests', group: 'Advising', icon: 'inbox', enabled: false, owner: 'Loay', reqs: '40, 41, 42' },
+  { path: '/extra-hours', load: () => import('../pages/extraHours/ExtraHoursPaymentPage.jsx'), roles: [ADVISING_STUDENT], label: 'Extra-hours Payment', group: 'Advising', icon: 'card', enabled: false, owner: 'Loay', reqs: '88, 90, 91, 92, 93, 97' },
+  { path: '/extra-hours/receipts/:receiptId', load: () => import('../pages/extraHours/ReceiptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Receipt', enabled: false, owner: 'Loay', reqs: '94' },
+  { path: '/graduation-plan', load: () => import('../pages/graduation/MyGraduationPlanPage.jsx'), roles: [ADVISING_STUDENT], label: 'Graduation Plan', group: 'Advising', icon: 'flag', enabled: false, owner: 'Alaa', reqs: '114, 115' },
+  // Google sends the student back here after the consent screen.
+  { path: '/calendar/callback', load: () => import('../pages/schedule/CalendarCallbackPage.jsx'), roles: STUDENT_ROLES, label: 'Connecting your calendar', enabled: false, owner: 'Omar', reqs: '116' },
 
   // ---- Staff: students
   { path: '/advising-students', load: () => import('../pages/students/AdvisingStudentsPage.jsx'), roles: [ADVISOR], label: 'Advising Students', group: 'Students', icon: 'user-check', owner: 'Alaa', reqs: '50, 51, 52, 53' },
@@ -44,6 +58,16 @@ export const ROUTES = [
   // :kind is 'lectures' or 'tutorials' (TEMPLATE_KINDS in utils/templates.js).
   { path: '/schedule-templates/:kind/:templateId', load: () => import('../pages/templates/ScheduleTemplateEditorPage.jsx'), roles: [COORDINATOR], label: 'Schedule', owner: 'Omar', reqs: '28, 29' },
 
+  // ---- Staff: request queues (Sprint 2). Each list opens its detail page.
+  { path: '/slot-change-requests', load: () => import('../pages/requests/SlotChangeRequestsPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change Requests', group: 'Requests', icon: 'inbox', enabled: false, owner: 'Alaa', reqs: '43, 44, 45, 46' },
+  { path: '/slot-change-requests/:requestId', load: () => import('../pages/requests/SlotChangeReviewPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change request', enabled: false, owner: 'Omar', reqs: '47, 48' },
+  { path: '/graduation-plans', load: () => import('../pages/graduation/GraduationPlansPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation Plans', group: 'Requests', icon: 'flag', enabled: false, owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
+  { path: '/graduation-plans/:planId', load: () => import('../pages/graduation/GraduationPlanDetailPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation plan', enabled: false, owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
+  { path: '/mandatory-removal-requests', load: () => import('../pages/requests/RemovalRequestsPage.jsx'), roles: [COORDINATOR], label: 'Removal Requests', group: 'Requests', icon: 'clipboard', enabled: false, owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
+  { path: '/mandatory-removal-requests/:requestId', load: () => import('../pages/requests/RemovalRequestDetailPage.jsx'), roles: [COORDINATOR], label: 'Removal request', enabled: false, owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
+  { path: '/extra-hours-requests', load: () => import('../pages/extraHours/ExtraHoursRequestsPage.jsx'), roles: [COORDINATOR], label: 'Extra-hours Requests', group: 'Requests', icon: 'clock', enabled: false, owner: 'Loay', reqs: '84, 85, 86, 87' },
+  { path: '/extra-hours-requests/:requestId', load: () => import('../pages/extraHours/ExtraHoursRequestDetailPage.jsx'), roles: [COORDINATOR], label: 'Extra-hours request', enabled: false, owner: 'Loay', reqs: '84, 85, 86, 87' },
+
   // ---- Administrator: academics
   { path: '/terms', load: () => import('../pages/terms/TermsPage.jsx'), roles: [ADMINISTRATOR], label: 'Academic Terms', group: 'Academics', icon: 'calendar', owner: 'Loay', reqs: '16, 17' },
   { path: '/catalogue', load: () => import('../pages/catalogue/CataloguePage.jsx'), roles: [ADMINISTRATOR], label: 'Course Catalogue', group: 'Academics', icon: 'book', owner: 'Loay', reqs: '18, 19, 20, 21' },
@@ -54,17 +78,14 @@ export const ROUTES = [
   { path: '/offerings/new', load: () => import('../pages/offerings/OfferingFormPage.jsx'), roles: [ADMINISTRATOR], label: 'Add offering', owner: 'Omar', reqs: '22' },
   { path: '/offerings/:offeringId', load: () => import('../pages/offerings/OfferingDetailPage.jsx'), roles: [ADMINISTRATOR], label: 'Offering', owner: 'Omar', reqs: '23, 25, 26' },
 
+  // ---- Coordinator and Administrator: records (Sprint 2)
+  { path: '/financial-records', load: () => import('../pages/finance/FinancialRecordsPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial Records', group: 'Records', icon: 'receipt', enabled: false, owner: 'Loay', reqs: '98, 99, 100, 101, 102, 127' },
+  { path: '/financial-records/:recordId', load: () => import('../pages/finance/FinancialRecordDetailPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial record', enabled: false, owner: 'Loay', reqs: '98, 99, 100, 101, 102' },
+  { path: '/activity-history', load: () => import('../pages/activity/ActivityHistoryPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Activity History', group: 'Records', icon: 'history', enabled: false, owner: 'Alaa', reqs: '123, 124, 125, 126' },
+
   // ---- Everyone (reached from the top bar, not the sidebar)
   { path: '/profile', load: () => import('../pages/account/ProfilePage.jsx'), roles: ALL_ROLES, label: 'Profile', owner: 'Loay', reqs: '4, 15' },
-  { path: '/notifications', load: () => import('../pages/account/NotificationsPage.jsx'), roles: ALL_ROLES, label: 'Notifications', owner: 'Loay', reqs: '5' },
-
-  // ---- Sprint 2: listed so the structure is ready; add `load` and set enabled when built.
-  { path: '/dashboard', roles: [COORDINATOR], label: 'Pending Work', group: 'Overview', icon: 'grid', enabled: false, reqs: '122' },
-  { path: '/requests', roles: [ADVISING_STUDENT], label: 'Requests', group: 'Advising', icon: 'inbox', enabled: false, reqs: '40-42' },
-  { path: '/extra-hours', roles: [ADVISING_STUDENT], label: 'Extra-hours Payment', group: 'Advising', icon: 'card', enabled: false, reqs: '88, 90-95' },
-  { path: '/graduation-plan', roles: [ADVISING_STUDENT], label: 'Graduation Plan', group: 'Advising', icon: 'flag', enabled: false, reqs: '114, 115' },
-  { path: '/slot-change-requests', roles: [ADVISOR, COORDINATOR], label: 'Request Queue', group: 'Requests', icon: 'inbox', enabled: false, reqs: '43-48' },
-  { path: '/activity-history', roles: STAFF_ROLES, label: 'Activity History', group: 'Requests', icon: 'history', enabled: false, reqs: '123-126' },
+  { path: '/notifications', load: () => import('../pages/account/NotificationsPage.jsx'), roles: ALL_ROLES, label: 'Notifications', owner: 'Loay', reqs: '5, 117, 119, 120, 121' },
 ]
 
 export const PUBLIC_ROUTES = [
