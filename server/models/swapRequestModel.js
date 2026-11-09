@@ -9,7 +9,7 @@ export const SWAP_CLOSE_REASON_MESSAGES = Object.freeze({
   SWAP_WINDOW_CLOSED: 'The swap request deadline has passed.',
 });
 const CLOSED_STATUSES = SWAP_REQUEST_STATUSES.filter((status) => status !== 'OPEN');
-const LIFECYCLE_PATHS = ['status', 'preferences', 'lastEditedAt', 'closedAt', 'closeReason'];
+const LIFECYCLE_PATHS = ['status', 'preferences', 'lastEditedAt', 'closedAt', 'closeReason', 'completion'];
 
 const positiveInteger = { type: Number, required: true, min: 1, validate: Number.isInteger };
 
@@ -24,6 +24,19 @@ const assignmentSchema = new mongoose.Schema({
   studentSchedule: { type: mongoose.Schema.Types.ObjectId, ref: 'StudentSchedule', required: true },
   groupNumber: positiveInteger,
   tutorialNumber: positiveInteger,
+}, { _id: false, strict: 'throw' });
+
+const groupTutorialSchema = new mongoose.Schema({
+  groupNumber: positiveInteger,
+  tutorialNumber: positiveInteger,
+}, { _id: false, strict: 'throw' });
+
+// Written only by the OPEN -> COMPLETED transition (#37) and read by #38. requesterNewAssignment is
+// the completer's previous group/tutorial; the completer's new one is originalAssignment and the
+// completion time is closedAt, so neither is repeated. completedBy is never shown to the requester.
+const completionSchema = new mongoose.Schema({
+  completedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  requesterNewAssignment: { type: groupTutorialSchema, required: true },
 }, { _id: false, strict: 'throw' });
 
 // Removes exact duplicates, lets "any tutorial" override specific tutorials of the
@@ -63,6 +76,7 @@ const swapRequestSchema = new mongoose.Schema({
   lastEditedAt: { type: Date, default: null },
   closedAt: { type: Date, default: null },
   closeReason: { type: String, enum: [...SWAP_CLOSE_REASONS, null], default: null },
+  completion: { type: completionSchema, default: null },
 }, { strict: 'throw', timestamps: true, optimisticConcurrency: true });
 
 // One OPEN request per student per term; closed requests stay as history.
@@ -86,8 +100,11 @@ swapRequestSchema.pre('validate', function () {
   if (this.isNew && this.status !== 'OPEN') this.invalidate('status', 'A new swap request must be open');
   // Closed requests are final: no reopening, status changes or preference edits.
   const stored = this.$locals.storedStatus;
-  if (stored && stored !== 'OPEN' && (this.isModified('status') || this.isModified('preferences'))) {
+  if (stored && stored !== 'OPEN' && (this.isModified('status') || this.isModified('preferences') || this.isModified('completion'))) {
     this.invalidate('status', 'A closed swap request cannot be changed');
+  }
+  if (this.status !== 'COMPLETED' && this.completion) {
+    this.invalidate('completion', 'Only completed swap requests have a completion record');
   }
   if (this.status === 'OPEN' && (this.closedAt || this.closeReason)) {
     this.invalidate('status', 'An open swap request cannot have closing details');
@@ -131,6 +148,10 @@ swapRequestSchema.pre(['updateOne', 'updateMany', 'findOneAndUpdate'], function 
   const reasonValue = reason?.value ?? null;
   if (status.value === 'EXPIRED' ? !SWAP_CLOSE_REASONS.includes(reasonValue) : reasonValue !== null) {
     throw lifecycleError('Only expired swap requests have a close reason, and it must be valid');
+  }
+  const completion = paths.get('completion');
+  if (completion && (status.value !== 'COMPLETED' || completion.operator !== '$set' || !completion.value)) {
+    throw lifecycleError('Only completed swap requests have a completion record, and it must be set explicitly');
   }
   // The version bump makes a concurrent document save fail with VersionError.
   this.setUpdate({ ...update, $inc: { ...(update.$inc ?? {}), __v: 1 } });

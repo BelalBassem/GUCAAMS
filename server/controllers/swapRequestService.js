@@ -8,6 +8,8 @@ import SwapRequest, { normalizePreferences, samePreferences, SWAP_CLOSE_REASON_M
 import User from '../models/userModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { idOf } from '../config/generatedTimetable.js';
+import { selectionsFitSchedule } from '../config/electiveTimetable.js';
+import { lockStudentsForAcademicRecords } from './academicRecordWriteService.js';
 import {
   readAssignedSchedule, readTemplateSessions, eligibleSchedulePairs, timetableFromSessions, scheduleSlots,
 } from './generatedScheduleReadService.js';
@@ -79,7 +81,7 @@ async function loadSwapContext(studentId, receivedAt) {
   // Same inputs as #34 (getSwapEligibleGroups); pairs are { groupNumber, tutorialNumber, schedule, ... }.
   const sessions = await readTemplateSessions([...lectures, ...tutorials, ...electives], { selections: declaration?.selections ?? [] });
   return {
-    term, cohort, fingerprint, own, assignment, lectures, tutorials, electives,
+    term, cohort, fingerprint, own, assignment, lectures, tutorials, electives, declaration,
     courseCodes: [...new Set(own.sessions.map((entry) => entry.courseCode))].sort(),
     pairs: eligibleSchedulePairs(assignment, own.sessions, lectures, tutorials, sessions, electives),
   };
@@ -259,21 +261,12 @@ async function loadVisibilityContext(studentId, receivedAt) {
   throw swapError(409, 'SCHEDULE_CHANGED', 'Your schedule changed while loading; please try again');
 }
 
-export async function listVisibleSwapRequests(studentId, receivedAt) {
-  if (!(receivedAt instanceof Date) || Number.isNaN(receivedAt.getTime())) throw new Error('A trusted server receipt time is required');
-  // Window, active term, the viewer's assignment and processed schedule are checked here, as in #35.
-  const context = await loadVisibilityContext(studentId, receivedAt);
+// The #36 rules for one viewer and a set of candidate requests; shared by the listing and by
+// completion (#37). Returns the visible ones, oldest first, with the requester's complete sessions.
+async function evaluateVisibleRequests(studentId, context, candidates) {
   const { term, cohort, assignment } = context;
-  const result = (requests) => ({
-    term: { _id: idOf(term), name: term.name },
-    currentAssignment: { groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber },
-    requests, slots: scheduleSlots,
-  });
-  const candidates = await SwapRequest.find({ ...cohort, status: 'OPEN', student: { $ne: studentId },
-    'preferences.groupNumber': assignment.groupNumber })
-    .select('_id student originalAssignment preferences submittedAt').lean();
   const owners = [...new Set(candidates.map((request) => idOf(request.student)))];
-  if (!owners.length) return result([]);
+  if (!owners.length) return [];
   const liveRows = await StudentSchedule.find({ student: { $in: owners }, academicTerm: term._id })
     .select('_id student major semesterNumber groupNumber tutorialNumber').lean();
   const activeRows = await User.find({ _id: { $in: owners }, role: 'normal_student', isActive: true }).select('_id').lean();
@@ -282,7 +275,7 @@ export async function listVisibleSwapRequests(studentId, receivedAt) {
     liveAssignments: new Map(liveRows.map((row) => [idOf(row.student), row])),
     activeStudentIds: new Set(activeRows.map(idOf)),
   });
-  if (!current.length) return result([]);
+  if (!current.length) return [];
   const declarationRows = await ElectiveDeclaration.find({ student: { $in: current.map((row) => row.student) }, academicTerm: term._id })
     .select('student selections').lean();
   const selectionsByOwner = new Map(declarationRows.map((row) => [idOf(row.student), row.selections ?? []]));
@@ -297,9 +290,118 @@ export async function listVisibleSwapRequests(studentId, receivedAt) {
     const selections = selectionsByOwner.get(idOf(request.student)) ?? [];
     const key = JSON.stringify(selections.map((row) => [row.blockNumber, idOf(row.courseOffering)]).sort());
     if (!sessionsBySelections.has(key)) sessionsBySelections.set(key, await readTemplateSessions(templates, { selections }));
-    const sessions = pairSessions(request.originalAssignment, selections, context, sessionsBySelections.get(key));
+    const allSessions = sessionsBySelections.get(key);
+    const sessions = pairSessions(request.originalAssignment, selections, context, allSessions);
     if (!sessions || !sameCodeSet(new Set(sessions.map((entry) => entry.courseCode)), viewerCodes)) continue;
-    visible.push(serializeVisibleRequest(request, sessions));
+    visible.push({ request, sessions, selections, allSessions });
   }
-  return result(visible);
+  return visible;
+}
+
+export async function listVisibleSwapRequests(studentId, receivedAt) {
+  if (!(receivedAt instanceof Date) || Number.isNaN(receivedAt.getTime())) throw new Error('A trusted server receipt time is required');
+  // Window, active term, the viewer's assignment and processed schedule are checked here, as in #35.
+  const context = await loadVisibilityContext(studentId, receivedAt);
+  const { term, cohort, assignment } = context;
+  const result = (requests) => ({
+    term: { _id: idOf(term), name: term.name },
+    currentAssignment: { groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber },
+    requests, slots: scheduleSlots,
+  });
+  const candidates = await SwapRequest.find({ ...cohort, status: 'OPEN', student: { $ne: studentId },
+    'preferences.groupNumber': assignment.groupNumber })
+    .select('_id student originalAssignment preferences submittedAt').lean();
+  const visible = await evaluateVisibleRequests(studentId, context, candidates);
+  return result(visible.map(({ request, sessions }) => serializeVisibleRequest(request, sessions)));
+}
+
+// #37: the completer moves into the requester's group/tutorial and the requester into theirs.
+// The request ID alone authorizes nothing: the #36 rules and both directions are re-checked,
+// then proven current under the term, curriculum and student locks before one atomic write.
+const requestChanged = () => swapError(409, 'SWAP_REQUEST_CHANGED', 'This swap request changed; reload and try again');
+const samePair = (first, second) => first.groupNumber === second.groupNumber && first.tutorialNumber === second.tutorialNumber;
+
+// Reads and checks everything outside the transaction (the shared read functions take no session).
+async function prepareSwap(studentId, requestId, receivedAt) {
+  const context = await loadSwapContext(studentId, receivedAt);
+  const { cohort, assignment } = context;
+  // Requests outside the completer's term and cohort, and their own, are reported as missing.
+  const request = await SwapRequest.findOne({ _id: requestId, ...cohort })
+    .select('_id student status originalAssignment preferences submittedAt __v').lean();
+  if (!request || idOf(request.student) === idOf(studentId)) throw notFoundError();
+  if (request.status !== 'OPEN') throw swapError(409, 'SWAP_REQUEST_NOT_OPEN', 'This swap request is no longer open');
+  // Read before the requester's eligibility data, so any later change is detected inside the transaction.
+  const requesterFingerprint = await readFingerprint(request.student, cohort);
+  const [match] = await evaluateVisibleRequests(studentId, context, [request]);
+  if (!match) throw notFoundError();
+  const target = request.originalAssignment;
+  // Completer -> requester's pair: #34 eligibility and the completer's declared electives.
+  const destination = context.pairs.find((pair) => samePair(pair, target));
+  const electiveAt = (pair) => context.electives.find((row) => samePair(row, pair));
+  if (!destination || !selectionsFitSchedule(context.declaration?.selections ?? [], electiveAt(target))) throw notFoundError();
+  // Requester -> completer's pair: the same course codes under the requester's own electives.
+  const requesterAtCompleter = pairSessions(assignment, match.selections, context, match.allSessions);
+  if (!requesterAtCompleter || !sameCodeSet(new Set(requesterAtCompleter.map((entry) => entry.courseCode)),
+    new Set(match.sessions.map((entry) => entry.courseCode)))) throw notFoundError();
+  return { context, request, requesterFingerprint, destination };
+}
+
+async function executeSwap(session, studentId, receivedAt, { context, request, requesterFingerprint, destination }) {
+  const { cohort, assignment } = context;
+  const term = await AcademicTerm.findById(context.term._id).session(session).lean();
+  if (!term?.isActive || term.isArchived) throw new EligibilityChanged();
+  assertSwapWindow(term, receivedAt);
+  // The shared student lock serializes with elective-declaration, grade and standing writers.
+  let locked;
+  try {
+    locked = await lockStudentsForAcademicRecords([studentId, request.student], session);
+  } catch (error) {
+    if (error?.status === 409) throw new EligibilityChanged();
+    throw error;
+  }
+  if (locked.some((student) => student.role !== 'normal_student' || !student.isActive)) throw new EligibilityChanged();
+  if (await readFingerprint(studentId, cohort, session) !== context.fingerprint) throw new EligibilityChanged();
+  if (await readFingerprint(request.student, cohort, session) !== requesterFingerprint) throw new EligibilityChanged();
+  const stored = await SwapRequest.findOne({ _id: request._id }).select('status __v').session(session).lean();
+  if (stored?.status !== 'OPEN') throw swapError(409, 'SWAP_REQUEST_NOT_OPEN', 'This swap request is no longer open');
+  if ((stored.__v ?? 0) !== (request.__v ?? 0)) throw new EligibilityChanged();
+
+  const from = { groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber };
+  const to = { groupNumber: request.originalAssignment.groupNumber, tutorialNumber: request.originalAssignment.tutorialNumber };
+  // Every write is conditional on the state just verified; any mismatch aborts the whole transaction.
+  const completed = await SwapRequest.updateOne({ _id: request._id, status: 'OPEN', __v: request.__v ?? 0 },
+    { $set: { status: 'COMPLETED', closedAt: receivedAt, completion: { completedBy: studentId, requesterNewAssignment: from } } },
+    { session });
+  if (completed.matchedCount !== 1) throw requestChanged();
+  const move = async (scheduleId, owner, current, next) => (await StudentSchedule.updateOne(
+    { _id: scheduleId, student: owner, academicTerm: term._id, ...current }, { $set: next }, { session })).matchedCount === 1;
+  if (!await move(request.originalAssignment.studentSchedule, request.student, to, from)) throw requestChanged();
+  if (!await move(assignment._id, studentId, from, to)) throw requestChanged();
+  // The completer's own OPEN request no longer describes their schedule.
+  const ownRequest = await SwapRequest.findOne({ student: studentId, academicTerm: term._id, status: 'OPEN' })
+    .select('_id __v').session(session).lean();
+  if (ownRequest) {
+    const expired = await SwapRequest.updateOne({ _id: ownRequest._id, status: 'OPEN', __v: ownRequest.__v ?? 0 },
+      { $set: { status: 'EXPIRED', closedAt: receivedAt, closeReason: 'ASSIGNMENT_CHANGED' } }, { session });
+    if (expired.matchedCount !== 1) throw requestChanged();
+  }
+  // Anonymous: never the requester, their StudentSchedule or the completion record.
+  return { requestId: idOf(request), status: 'COMPLETED', previousAssignment: from, newAssignment: to,
+    schedule: destination.schedule, slots: scheduleSlots, expiredRequestId: ownRequest ? idOf(ownRequest) : null };
+}
+
+export async function completeSwapRequest(studentId, requestId, receivedAt) {
+  if (!(receivedAt instanceof Date) || Number.isNaN(receivedAt.getTime())) throw new Error('A trusted server receipt time is required');
+  await SwapRequest.init(); // Index builds cannot run inside a transaction.
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    try {
+      const prepared = await prepareSwap(studentId, requestId, receivedAt);
+      return await withOfferingTermTransaction(prepared.context.term._id,
+        (session) => executeSwap(session, studentId, receivedAt, prepared), { lockCurriculum: true });
+    } catch (error) {
+      if (error instanceof EligibilityChanged) continue;
+      throw error;
+    }
+  }
+  throw swapError(409, 'SCHEDULE_CHANGED', 'Your schedule or eligibility changed while swapping; please review and try again');
 }
