@@ -1,6 +1,6 @@
 import Joi from 'joi';
 import { objectId } from '../config/generatedScheduleCohort.js';
-import { submitSwapRequest, editSwapRequest } from './swapRequestService.js';
+import { submitSwapRequest, editSwapRequest, listVisibleSwapRequests } from './swapRequestService.js';
 
 // Technical input-size safeguard only; stored preferences are normalized and eligibility-checked.
 const MAX_PREFERENCE_INPUT = 100;
@@ -45,5 +45,14 @@ export async function updateSwapRequest(req, res, next) {
   try {
     // A no-op edit also returns 200, with unchanged: true.
     return res.json(await editSwapRequest(req.user._id, req.params.id, value.preferences, receivedAt));
+  } catch (error) { return handleSwapRequestError(error, res, next); }
+}
+
+// #36: anonymous OPEN requests the student is eligible to see.
+export async function getVisibleSwapRequests(req, res, next) {
+  const receivedAt = receiptTime(req);
+  if (!receivedAt) return next(new Error('Swap request receipt time is missing'));
+  try {
+    return res.json(await listVisibleSwapRequests(req.user._id, receivedAt));
   } catch (error) { return handleSwapRequestError(error, res, next); }
 }

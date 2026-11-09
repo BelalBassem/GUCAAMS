@@ -5,6 +5,7 @@ import TutorialTemplate from '../models/tutorialScheduleTemplateModel.js';
 import ElectiveSchedule from '../models/electiveScheduleModel.js';
 import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import SwapRequest, { normalizePreferences, samePreferences, SWAP_CLOSE_REASON_MESSAGES } from '../models/swapRequestModel.js';
+import User from '../models/userModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { idOf } from '../config/generatedTimetable.js';
 import {
@@ -78,7 +79,7 @@ async function loadSwapContext(studentId, receivedAt) {
   // Same inputs as #34 (getSwapEligibleGroups); pairs are { groupNumber, tutorialNumber, schedule, ... }.
   const sessions = await readTemplateSessions([...lectures, ...tutorials, ...electives], { selections: declaration?.selections ?? [] });
   return {
-    term, cohort, fingerprint, own, assignment,
+    term, cohort, fingerprint, own, assignment, lectures, tutorials, electives,
     courseCodes: [...new Set(own.sessions.map((entry) => entry.courseCode))].sort(),
     pairs: eligibleSchedulePairs(assignment, own.sessions, lectures, tutorials, sessions, electives),
   };
@@ -198,4 +199,107 @@ export async function editSwapRequest(studentId, requestId, rawPreferences, rece
     await request.save({ session });
     return { request: serializeRequest(request, context, resolved), unchanged: false };
   });
+}
+
+// #36: anonymous visibility of other students' OPEN requests. Read-only; completion (#37)
+// must validate permissions and eligibility again under its own transaction.
+
+// A null tutorialNumber accepts any tutorial in the group.
+export const acceptsAssignment = (preferences, { groupNumber, tutorialNumber }) => preferences.some((entry) =>
+  entry.groupNumber === groupNumber && (entry.tutorialNumber == null || entry.tutorialNumber === tutorialNumber));
+
+const sameCodeSet = (first, second) => first.size === second.size && [...first].every((code) => second.has(code));
+
+// The requester's complete processed timetable: published lecture and tutorial templates plus
+// the published elective schedule of the pair, limited to the requester's declared alternatives.
+// Returns null when the schedule is not processed or the declaration is unsupported (as readAssignedSchedule).
+function pairSessions({ groupNumber, tutorialNumber }, selections, { lectures, tutorials, electives }, sessions) {
+  const lecture = lectures.find((row) => row.groupNumber === groupNumber);
+  const tutorial = tutorials.find((row) => row.groupNumber === groupNumber && row.tutorialNumber === tutorialNumber);
+  if (!lecture || !tutorial) return null;
+  const elective = electives.find((row) => row.groupNumber === groupNumber && row.tutorialNumber === tutorialNumber);
+  if (selections.length && (!elective || selections.some((choice) => !elective.blocks.some((block) => block.blockNumber === choice.blockNumber
+    && block.options.some((option) => idOf(option.courseOffering) === idOf(choice.courseOffering)))))) return null;
+  const sources = new Set([idOf(lecture), idOf(tutorial), ...(elective ? [idOf(elective)] : [])]);
+  return sessions.filter((entry) => sources.has(entry.sourceTemplateId));
+}
+
+// Rules on the request and its owner's live StudentSchedule, before any session reads.
+export function filterCurrentRequests(requests, { viewerId, cohort, assignment, liveAssignments, activeStudentIds }) {
+  return requests.filter((request) => {
+    const owner = idOf(request.student);
+    if (owner === idOf(viewerId) || !activeStudentIds.has(owner)) return false;
+    if (!acceptsAssignment(request.preferences, assignment)) return false;
+    const live = liveAssignments.get(owner);
+    const original = request.originalAssignment;
+    return Boolean(live) && idOf(live) === idOf(original.studentSchedule)
+      && idOf(live.major) === idOf(cohort.major) && live.semesterNumber === cohort.semesterNumber
+      && live.groupNumber === original.groupNumber && live.tutorialNumber === original.tutorialNumber;
+  });
+}
+
+// Whitelist: never the student, their StudentSchedule, declaration or timestamps.
+export function serializeVisibleRequest(request, sessions) {
+  const { groupNumber, tutorialNumber } = request.originalAssignment;
+  return {
+    requestId: idOf(request),
+    requesterGroup: { groupNumber, tutorialNumber },
+    requesterSchedule: timetableFromSessions(sessions),
+    desiredGroups: normalizePreferences(request.preferences)
+      .map((entry) => ({ groupNumber: entry.groupNumber, tutorialNumber: entry.tutorialNumber ?? null })),
+  };
+}
+
+async function loadVisibilityContext(studentId, receivedAt) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    try { return await loadSwapContext(studentId, receivedAt); } catch (error) {
+      if (!(error instanceof EligibilityChanged)) throw error;
+    }
+  }
+  throw swapError(409, 'SCHEDULE_CHANGED', 'Your schedule changed while loading; please try again');
+}
+
+export async function listVisibleSwapRequests(studentId, receivedAt) {
+  if (!(receivedAt instanceof Date) || Number.isNaN(receivedAt.getTime())) throw new Error('A trusted server receipt time is required');
+  // Window, active term, the viewer's assignment and processed schedule are checked here, as in #35.
+  const context = await loadVisibilityContext(studentId, receivedAt);
+  const { term, cohort, assignment } = context;
+  const result = (requests) => ({
+    term: { _id: idOf(term), name: term.name },
+    currentAssignment: { groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber },
+    requests, slots: scheduleSlots,
+  });
+  const candidates = await SwapRequest.find({ ...cohort, status: 'OPEN', student: { $ne: studentId },
+    'preferences.groupNumber': assignment.groupNumber })
+    .select('_id student originalAssignment preferences submittedAt').lean();
+  const owners = [...new Set(candidates.map((request) => idOf(request.student)))];
+  if (!owners.length) return result([]);
+  const liveRows = await StudentSchedule.find({ student: { $in: owners }, academicTerm: term._id })
+    .select('_id student major semesterNumber groupNumber tutorialNumber').lean();
+  const activeRows = await User.find({ _id: { $in: owners }, role: 'normal_student', isActive: true }).select('_id').lean();
+  const current = filterCurrentRequests(candidates, {
+    viewerId: studentId, cohort, assignment,
+    liveAssignments: new Map(liveRows.map((row) => [idOf(row.student), row])),
+    activeStudentIds: new Set(activeRows.map(idOf)),
+  });
+  if (!current.length) return result([]);
+  const declarationRows = await ElectiveDeclaration.find({ student: { $in: current.map((row) => row.student) }, academicTerm: term._id })
+    .select('student selections').lean();
+  const selectionsByOwner = new Map(declarationRows.map((row) => [idOf(row.student), row.selections ?? []]));
+  const viewerCodes = new Set(context.courseCodes);
+  const templates = [...context.lectures, ...context.tutorials, ...context.electives];
+  const sessionsBySelections = new Map();
+  const visible = [];
+  // Oldest first; timestamps are used for ordering only and are not returned.
+  current.sort((a, b) => new Date(a.submittedAt) - new Date(b.submittedAt) || idOf(a).localeCompare(idOf(b)));
+  for (const request of current) {
+    // Each requester's own elective declaration decides their course set; identical selections share one read.
+    const selections = selectionsByOwner.get(idOf(request.student)) ?? [];
+    const key = JSON.stringify(selections.map((row) => [row.blockNumber, idOf(row.courseOffering)]).sort());
+    if (!sessionsBySelections.has(key)) sessionsBySelections.set(key, await readTemplateSessions(templates, { selections }));
+    const sessions = pairSessions(request.originalAssignment, selections, context, sessionsBySelections.get(key));
+    if (!sessions || !sameCodeSet(new Set(sessions.map((entry) => entry.courseCode)), viewerCodes)) continue;
+    visible.push(serializeVisibleRequest(request, sessions));
+  }
+  return result(visible);
 }
