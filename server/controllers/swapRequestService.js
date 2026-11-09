@@ -6,7 +6,7 @@ import ElectiveSchedule from '../models/electiveScheduleModel.js';
 import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import SwapRequest, { normalizePreferences, samePreferences, SWAP_CLOSE_REASON_MESSAGES } from '../models/swapRequestModel.js';
 import User from '../models/userModel.js';
-import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { withOfferingTermTransaction, CURRICULUM_LOCK_ID } from '../config/offeringTransactions.js';
 import { idOf } from '../config/generatedTimetable.js';
 import { selectionsFitSchedule } from '../config/electiveTimetable.js';
 import { lockStudentsForAcademicRecords } from './academicRecordWriteService.js';
@@ -33,6 +33,65 @@ export function assertSwapWindow(term, receivedAt) {
   }
   if (receivedAt < start) throw swapError(403, 'SWAP_WINDOW_NOT_OPEN', 'The schedule swap window has not opened yet');
   if (receivedAt >= end) throw swapError(403, 'SWAP_WINDOW_CLOSED', SWAP_CLOSE_REASON_MESSAGES.SWAP_WINDOW_CLOSED);
+}
+
+// #38: why an OPEN request is no longer valid, or null. Only these two cases expire a request;
+// eligibility changes (electives, destinations) are re-checked live by #36/#37 instead.
+export function staleReason(request, { activeTerm, liveAssignment, asOf }) {
+  if (!activeTerm || idOf(request.academicTerm) !== idOf(activeTerm)) return 'SWAP_WINDOW_CLOSED';
+  const end = new Date(activeTerm.scheduleSwapEnd);
+  if (!Number.isNaN(end.getTime()) && asOf >= end) return 'SWAP_WINDOW_CLOSED';
+  const original = request.originalAssignment;
+  if (!liveAssignment || idOf(liveAssignment) !== idOf(original.studentSchedule)
+    || idOf(liveAssignment.major) !== idOf(request.major) || liveAssignment.semesterNumber !== request.semesterNumber
+    || liveAssignment.groupNumber !== original.groupNumber || liveAssignment.tutorialNumber !== original.tutorialNumber) {
+    return 'ASSIGNMENT_CHANGED';
+  }
+  return null;
+}
+
+// Reads are sequential because operations sharing one transaction session must not run in parallel.
+async function findStaleOpenRequests(studentId, asOf, session = null) {
+  const open = await SwapRequest.find({ student: studentId, status: 'OPEN' })
+    .select('_id academicTerm major semesterNumber originalAssignment __v').session(session).lean();
+  if (!open.length) return { activeTerm: null, stale: [] };
+  const activeTerm = await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).session(session).lean();
+  const liveAssignment = activeTerm ? await StudentSchedule.findOne({ student: studentId, academicTerm: activeTerm._id })
+    .select('_id major semesterNumber groupNumber tutorialNumber').session(session).lean() : null;
+  const stale = open.map((request) => ({ request, reason: staleReason(request, { activeTerm, liveAssignment, asOf }) }))
+    .filter((entry) => entry.reason);
+  return { activeTerm, stale };
+}
+
+// Persists EXPIRED for the student's own genuinely stale OPEN requests in its own committed
+// transaction, run before (never inside) the caller's transaction, so a later failure of the
+// calling POST, PATCH or GET cannot roll it back. Writes nothing when nothing is stale.
+export async function expireStaleOpenRequests(studentId, asOf) {
+  const preview = await findStaleOpenRequests(studentId, asOf);
+  if (!preview.stale.length) return [];
+  await SwapRequest.init(); // Index builds cannot run inside a transaction.
+  // The curriculum lock also serializes with term activation; the term lock with assignment writers.
+  return withOfferingTermTransaction(preview.activeTerm?._id ?? CURRICULUM_LOCK_ID, async (session) => {
+    const { stale } = await findStaleOpenRequests(studentId, asOf, session);
+    const expired = [];
+    for (const { request, reason } of stale) {
+      // Conditional on OPEN and the version just read.
+      const result = await SwapRequest.updateOne({ _id: request._id, status: 'OPEN', __v: request.__v ?? 0 },
+        { $set: { status: 'EXPIRED', closedAt: asOf, closeReason: reason } }, { session });
+      if (result.matchedCount === 1) { expired.push({ requestId: idOf(request), reason }); continue; }
+      // Changed meanwhile: closed requests are left untouched; a still-open one is never overwritten blindly.
+      const current = await SwapRequest.findOne({ _id: request._id }).select('status').session(session).lean();
+      if (current?.status === 'OPEN') throw swapError(409, 'SWAP_REQUEST_CHANGED', 'This swap request changed; reload and try again');
+    }
+    return expired;
+  }, { lockCurriculum: true });
+}
+
+// The response a PATCH on a request expired by its own expiry pass received before #38. Only
+// reachable inside the PATCH transaction; earlier checks keep their original responses.
+function expiredRequestError(reason) {
+  if (reason === 'ASSIGNMENT_CHANGED') return swapError(409, 'SWAP_REQUEST_STALE', SWAP_CLOSE_REASON_MESSAGES.ASSIGNMENT_CHANGED);
+  return swapError(409, 'SWAP_REQUEST_NOT_OPEN', 'This swap request is for a term that is no longer active');
 }
 
 const versions = (rows) => rows.map((row) => `${idOf(row)}:${row.publicationStatus}:${row.__v ?? 0}`).sort();
@@ -129,11 +188,13 @@ function serializeRequest(request, context, resolved) {
 
 // Recomputes eligibility outside the transaction (the shared read functions take no session),
 // then proves it is still current under the term and curriculum locks. The receipt time is fixed.
-async function writeWithFreshEligibility(studentId, rawPreferences, receivedAt, write) {
+async function writeWithFreshEligibility(studentId, rawPreferences, receivedAt, write, { beforeAttempt } = {}) {
   if (!(receivedAt instanceof Date) || Number.isNaN(receivedAt.getTime())) throw new Error('A trusted server receipt time is required');
   await SwapRequest.init(); // Index builds cannot run inside a transaction.
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
+      // Runs and commits before this attempt's own transaction (the #38 expiry pass).
+      await beforeAttempt?.();
       const context = await loadSwapContext(studentId, receivedAt);
       const { preferences, resolved } = resolvePreferences(rawPreferences, context);
       return await withOfferingTermTransaction(context.term._id, async (session) => {
@@ -161,8 +222,12 @@ export async function submitSwapRequest(studentId, rawPreferences, receivedAt) {
   return writeWithFreshEligibility(studentId, rawPreferences, receivedAt, async ({ session, context, preferences, resolved }) => {
     const { term, cohort, assignment, courseCodes } = context;
     const existing = await SwapRequest.findOne({ student: studentId, academicTerm: term._id, status: 'OPEN' })
-      .select('_id').session(session).lean();
-    if (existing) throw activeRequestError(existing._id);
+      .select('_id academicTerm major semesterNumber originalAssignment').session(session).lean();
+    if (existing) {
+      // Became stale after this attempt's expiry pass: retry, so the pass commits its expiry first.
+      if (staleReason(existing, { activeTerm: term, liveAssignment: assignment, asOf: receivedAt })) throw new EligibilityChanged();
+      throw activeRequestError(existing._id);
+    }
     const request = new SwapRequest({
       student: studentId, academicTerm: term._id, major: cohort.major, semesterNumber: cohort.semesterNumber,
       originalAssignment: { studentSchedule: assignment._id, groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber },
@@ -170,27 +235,34 @@ export async function submitSwapRequest(studentId, rawPreferences, receivedAt) {
     });
     await request.save({ session });
     return { request: serializeRequest(request, context, resolved) };
-  });
+  }, { beforeAttempt: () => expireStaleOpenRequests(studentId, receivedAt) });
 }
 
 export async function editSwapRequest(studentId, requestId, rawPreferences, receivedAt) {
   // Requests owned by other students are reported as missing, without revealing that they exist.
   if (!await SwapRequest.exists({ _id: requestId, student: studentId })) throw notFoundError();
+  // Stale requests are expired and committed before each attempt. The pass only records whether the
+  // target was one, so the existing checks keep their order and responses (e.g. 404 NO_ACTIVE_TERM).
+  let expiredTarget = null;
+  const expireStale = async () => {
+    const target = (await expireStaleOpenRequests(studentId, receivedAt)).find((entry) => entry.requestId === idOf(requestId));
+    if (target) expiredTarget = target;
+  };
   return writeWithFreshEligibility(studentId, rawPreferences, receivedAt, async ({ session, context, preferences, resolved }) => {
     // Re-read under the locks: a request closed before this point is refused here, and one closed
     // afterwards bumps its version, so the save below fails instead of overwriting the closure.
     const request = await SwapRequest.findOne({ _id: requestId, student: studentId }).session(session);
     if (!request) throw notFoundError();
+    if (expiredTarget && request.status === 'EXPIRED') throw expiredRequestError(expiredTarget.reason);
     if (request.status !== 'OPEN') throw swapError(409, 'SWAP_REQUEST_NOT_OPEN', 'Only open swap requests can be edited');
     const { assignment, term } = context;
-    if (idOf(request.academicTerm) !== idOf(term)) {
-      throw swapError(409, 'SWAP_REQUEST_NOT_OPEN', 'This swap request is for a term that is no longer active');
-    }
-    // The request must still describe the student's live StudentSchedule record, group and tutorial.
+    // The request must still be for the active term and describe the student's live StudentSchedule
+    // record, group and tutorial. If not, it became stale after this attempt's expiry pass: retry so
+    // the pass persists the expiry and the response above is returned.
     const original = request.originalAssignment;
-    if (idOf(original.studentSchedule) !== idOf(assignment)
+    if (idOf(request.academicTerm) !== idOf(term) || idOf(original.studentSchedule) !== idOf(assignment)
       || original.groupNumber !== assignment.groupNumber || original.tutorialNumber !== assignment.tutorialNumber) {
-      throw swapError(409, 'SWAP_REQUEST_STALE', SWAP_CLOSE_REASON_MESSAGES.ASSIGNMENT_CHANGED);
+      throw new EligibilityChanged();
     }
     // Identical normalized preferences are a successful no-op: nothing is saved and updatedAt is kept.
     if (samePreferences(request.preferences.map((entry) => entry.toObject?.() ?? entry), preferences)) {
@@ -200,7 +272,7 @@ export async function editSwapRequest(studentId, requestId, rawPreferences, rece
     request.lastEditedAt = receivedAt;
     await request.save({ session });
     return { request: serializeRequest(request, context, resolved), unchanged: false };
-  });
+  }, { beforeAttempt: expireStale });
 }
 
 // #36: anonymous visibility of other students' OPEN requests. Read-only; completion (#37)
@@ -404,4 +476,41 @@ export async function completeSwapRequest(studentId, requestId, receivedAt) {
     }
   }
   throw swapError(409, 'SCHEDULE_CHANGED', 'Your schedule or eligibility changed while swapping; please review and try again');
+}
+
+// #38: the student's own requests and the swaps they completed, newest activity first.
+const pairOf = (value) => (value ? { groupNumber: value.groupNumber, tutorialNumber: value.tutorialNumber } : null);
+
+// Allow-lists only. A requester never sees completion.completedBy; a completer never sees the
+// requester, their preferences, timestamps, course codes or any StudentSchedule ID.
+export function serializeMyRequest(row, studentId, term) {
+  const base = { requestId: idOf(row), status: row.status, term: { _id: idOf(row.academicTerm), name: term?.name ?? null } };
+  if (idOf(row.student) !== idOf(studentId)) {
+    return { ...base, role: 'COMPLETER',
+      previousAssignment: pairOf(row.completion?.requesterNewAssignment), newAssignment: pairOf(row.originalAssignment),
+      completedAt: row.closedAt ?? null };
+  }
+  return { ...base, role: 'REQUESTER',
+    originalAssignment: pairOf(row.originalAssignment),
+    preferences: normalizePreferences(row.preferences ?? []),
+    newAssignment: row.status === 'COMPLETED' ? pairOf(row.completion?.requesterNewAssignment) : null,
+    submittedAt: row.submittedAt, lastEditedAt: row.lastEditedAt ?? null, closedAt: row.closedAt ?? null,
+    closeReason: row.closeReason ?? null, closeMessage: row.closeReason ? SWAP_CLOSE_REASON_MESSAGES[row.closeReason] : null };
+}
+
+export async function listMySwapRequests(studentId, asOf) {
+  if (!(asOf instanceof Date) || Number.isNaN(asOf.getTime())) throw new Error('A trusted server receipt time is required');
+  // Persist genuine expiry first, so every status returned is the stored status.
+  await expireStaleOpenRequests(studentId, asOf);
+  const rows = await SwapRequest.find({ $or: [{ student: studentId }, { 'completion.completedBy': studentId }] })
+    .select('_id student academicTerm status originalAssignment preferences submittedAt lastEditedAt closedAt closeReason completion').lean();
+  const own = (row) => idOf(row.student) === idOf(studentId) || idOf(row.completion?.completedBy) === idOf(studentId);
+  const unique = [...new Map(rows.filter(own).map((row) => [idOf(row), row])).values()];
+  const termIds = [...new Set(unique.map((row) => idOf(row.academicTerm)))];
+  const terms = termIds.length ? await AcademicTerm.find({ _id: { $in: termIds } }).select('_id name').lean() : [];
+  const termById = new Map(terms.map((term) => [idOf(term), term]));
+  // Ordering only; the requester's own timestamps are not returned to a completer.
+  const activity = (row) => new Date(row.closedAt ?? row.lastEditedAt ?? row.submittedAt).getTime();
+  unique.sort((a, b) => activity(b) - activity(a) || idOf(b).localeCompare(idOf(a)));
+  return { requests: unique.map((row) => serializeMyRequest(row, studentId, termById.get(idOf(row.academicTerm)))) };
 }
