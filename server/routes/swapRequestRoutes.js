@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
-import { createSwapRequest, updateSwapRequest } from '../controllers/swapRequestController.js';
+import { createSwapRequest, updateSwapRequest, getVisibleSwapRequests } from '../controllers/swapRequestController.js';
 
 // Trusted receipt time for the swap window, captured before any asynchronous work.
 // Client-supplied timestamps are never read.
@@ -12,5 +12,7 @@ function captureReceivedAt(req, res, next) {
 const router = Router();
 router.post('/', captureReceivedAt, requireAuth, requireRole('normal_student'), createSwapRequest);
 router.patch('/:id', captureReceivedAt, requireAuth, requireRole('normal_student'), updateSwapRequest);
+// #36: anonymous OPEN requests the viewer is eligible to see.
+router.get('/eligible', captureReceivedAt, requireAuth, requireRole('normal_student'), getVisibleSwapRequests);
 
 export default router;
