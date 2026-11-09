@@ -1,0 +1,297 @@
+SPRINT 2 - FRONTEND PAGE ASSIGNMENTS
+====================================
+
+Deadline: Sat 21 Nov 2026, 23:59 (UI/UX graded, README due).
+Source of truth for who may edit which file. Sprint 1 pages keep their Sprint 1 owner.
+
+  Owner   Requirements                                        Pages   Marks
+  Loay    40-42, 83-88, 90-102, 117, 119-122, 127             8       71
+  Alaa    43-46, 59, 64-69, 103-115, 123-126                  9       67
+  Omar    24, 35-39, 47-48, 60, 62-63, 70-82, 116 + shared    9       80
+  (118 is a backend-only email, no screen: 2 marks)                   220 total
+
+RULES
+-----
+- Wait until Omar's page/sprint2-foundation and page/sprint2-services are merged.
+  They add your routes, hub tabs, service functions, statuses and the shared
+  DecisionDialog, ExportCsvButton and DateRangeFilter. Pull main, then start.
+- Loay and Alaa edit only the files listed under their own name below.
+  Routing, layouts, services, mocks, hooks, utils, components, styles, config and
+  everything in server/ are off limits. Need a service function or a shared
+  change? Send Omar the method, path, request and response agreed with the
+  backend owner.
+- One page, one branch, one Pull Request. Never commit to main, never force
+  push, no rebase.
+- Follow the Graphite & Ember theme and the page's artboard on the design canvas
+  (https://claude.ai/artifact/KBDELadDbeKJJfrxxmLbdq, "Sprint 2 patterns").
+- Done = works with VITE_USE_MOCKS off against the real backend, data survives a
+  refresh, npm run lint and npm run build pass. A page on mock data earns nothing.
+- Every list page uses the Request queue pattern: PageHeader + FilterBar +
+  DataTable + a detail page. Every approve/reject uses DecisionDialog.
+
+GIT STEPS FOR EVERY PAGE (run them yourself; the AI never runs Git)
+---------------------------------------------------------------
+1. Start:   git checkout main
+            git pull origin main
+            git checkout -b page/<name>
+2. Save:    git add <your page files only>          (never git add .)
+            git commit -m "<Page>: <what changed>"
+            git push -u origin page/<name>
+3. Before merging, in client/: npm run lint && npm run build
+            git checkout main && git pull origin main
+            git checkout page/<name> && git merge main && git push
+4. Merge:   open a PR into main; merge only with no conflicts and lint/build
+            passing. A conflict in a file you don't own goes to Omar.
+5. After:   git checkout main && git pull origin main, then the next page.
+When the backend endpoint ships later, integrate on integrate/<name> the same way.
+
+
+LOAY - money, notifications, dashboard, student slot-change requests
+===================================================================
+
+L1  My slot-change requests (Advising Student)                     6 marks
+    Route     /requests
+    File      src/pages/requests/MyRequestsPage.jsx
+    Branch    page/my-requests
+    Reqs      40, 41, 42          Backend: Karam      Artboard: Request queue
+    [ ] Request a change: course -> component (lecture/tutorial/lab) -> current
+        slot, from the student's own schedule; optional preference note. The
+        student never edits the slot directly.
+    [ ] Only while the schedule is Ready for Student Review and before the
+        advising deadline; otherwise disabled with a locked Alert and the reason.
+    [ ] List: status (Pending, Approved, Rejected, Withdrawn), staff response,
+        approved replacement slot.
+    [ ] Withdraw a Pending request only, after a ConfirmDialog.
+
+L2  Extra Hours tab on the student detail hub (Advisor)            7 marks
+    Route     /students/:studentId/extra-hours
+    File      src/pages/extraHours/ExtraHoursTab.jsx
+    Branch    page/extra-hours-tab
+    Reqs      83, 95, 96          Backend: Mazen      Artboard: Extra-hours payment & receipt
+    [ ] Request form: courses and hours, with live checks: probation cannot
+        receive extra hours; max 34 total; +3 max above the allowance when not
+        graduating within one year.
+    [ ] Itemized cost: repeated-course hour EGP 1,000, new-course hour EGP 800.
+    [ ] History timeline: decision and settlement status (Awaiting Payment
+        Choice, Paid, Deferred to Next Installment, Failed, Cancelled, Refunded).
+    [ ] Withdraw only before the Coordinator decides; otherwise show why not.
+
+L3  Extra-hours requests queue (Coordinator)                       8 marks
+    Route     /extra-hours-requests  and  /extra-hours-requests/:requestId
+    Files     src/pages/extraHours/ExtraHoursRequestsPage.jsx
+              src/pages/extraHours/ExtraHoursRequestDetailPage.jsx
+    Branch    page/extra-hours-requests
+    Reqs      84, 85, 86, 87      Backend: Mazen      Artboard: Request queue
+    [ ] Columns: student, requesting Advisor, courses and hours, eligibility
+        checks, itemized cost, decision, settlement status, submission date.
+    [ ] Search by student ID. Filters: Advisor, decision, settlement option,
+        settlement status; combinable, Clear all.
+    [ ] Approve/reject with a note (DecisionDialog). Say approval alone does not
+        activate the hours.
+
+L4  Extra-hours payment (Advising Student)                        12 marks
+    Route     /extra-hours
+    File      src/pages/extraHours/ExtraHoursPaymentPage.jsx
+    Branch    page/extra-hours-payment
+    Reqs      88, 90, 91, 92, 93, 97   Backend: Mariam  Artboard: Extra-hours payment & receipt
+    [ ] Approved request: courses, hours, price per hour, subtotals, total.
+    [ ] Choice: Pay now or Add to next installment (Awaiting Payment Choice
+        until confirmed).
+    [ ] Pay now: wallet (disabled with reason when balance is too low; no split)
+        or sandbox gateway (redirect, then a return page). Never store cards.
+    [ ] Defer: confirmation explaining hours activate now, amount goes on the
+        next installment, nothing charged to wallet or gateway.
+    [ ] Retry a failed or cancelled gateway payment.
+    [ ] History of payments and deferred charges with option and status.
+
+L5  Payment receipt / deferred confirmation                        2 marks
+    Route     /extra-hours/receipts/:id
+    File      src/pages/extraHours/ReceiptPage.jsx
+    Branch    page/payment-receipt
+    Reqs      94                  Backend: Mariam     Artboard: Extra-hours payment & receipt
+    [ ] Paid: method and transaction reference. Deferred: installment, amount
+        due, confirmation date; never labelled as paid. Download and print.
+
+L6  Financial records (Coordinator, Administrator)                22 marks
+    Route     /financial-records  and  /financial-records/:recordId
+    Files     src/pages/finance/FinancialRecordsPage.jsx
+              src/pages/finance/FinancialRecordDetailPage.jsx
+    Branch    page/financial-records
+    Reqs      98, 99, 100, 101, 102, 127   Backend: Mariam   Artboard: Request queue
+    [ ] Columns: student, request, amount, settlement option, transaction or
+        deferred-charge reference, date, status.
+    [ ] Search: student ID, request ID, transaction ref, deferred-charge ref.
+        Filters: date range (DateRangeFilter), option, status.
+    [ ] Detail page from a row.
+    [ ] Refund a paid charge to the wallet / cancel an unpaid deferred charge
+        (ConfirmDialog); reversal history; cannot refund twice.
+    [ ] Export the filtered records (ExportCsvButton).
+
+L7  Sprint 2 notifications                                        12 marks
+    Route     /notifications and the top-bar bell
+    Files     src/pages/account/NotificationsPage.jsx
+              src/pages/account/NotificationBell.jsx
+    Branch    page/notifications-sprint2
+    Reqs      117, 119, 120, 121  Backend: Karam      Artboard: Notifications
+    [ ] New types with icon and label; each links to its related page.
+    [ ] Filter by category and unread. Deadline reminders (121) highlighted.
+
+L8  Pending-work dashboard (Coordinator landing page)              2 marks
+    Route     /dashboard
+    File      src/pages/dashboard/PendingWorkPage.jsx
+    Branch    page/pending-work
+    Reqs      122                 Backend: Belal      Artboard: Pending work
+    [ ] Workflow status, blocking step and requests awaiting action, grouped by
+        student type, request type and Advisor. Read-only statuses; click-through.
+    [ ] Omar switches the Coordinator landing page to /dashboard when it merges.
+
+
+ALAA - advising records, removal requests, slot-change queue, graduation, history
+================================================================================
+
+A1  Advising summary on the Overview tab                           3 marks
+    Route     /students/:studentId/overview
+    File      src/pages/students/StudentOverviewTab.jsx
+    Branch    page/advising-summary
+    Reqs      59                  Backend: Mazen      Artboard: Student detail - Overview
+    [ ] Advising reasons, system-calculated credit-hour allowance (34 sem 3-4,
+        30 sem 5-6, 28 sem 7, 24 from 8; probation 25% less rounded up, no
+        increase), schedule status, bachelor-project eligibility with what is
+        missing. Visible to Advisor, Coordinator, Administrator.
+
+A2  Request mandatory-course removal (Advisor)                     2 marks
+    Route     /students/:studentId/mandatory-courses
+    File      src/pages/students/MandatoryCoursesTab.jsx
+    Branch    page/mandatory-removal-request
+    Reqs      64                  Backend: Mazen      Artboard: Student detail - Mandatory Courses
+    [ ] "Request removal" per course: reason type (makeup eligibility, more than
+        157 hours, restricted CS/Math/Physics pair) and an explanation.
+    [ ] Each row shows its request state.
+
+A3  Mandatory-removal requests queue (Coordinator)                10 marks
+    Route     /mandatory-removal-requests  and  /mandatory-removal-requests/:requestId
+    Files     src/pages/requests/RemovalRequestsPage.jsx
+              src/pages/requests/RemovalRequestDetailPage.jsx
+    Branch    page/removal-requests
+    Reqs      65, 66, 67, 68, 69  Backend: Mazen      Artboard: Request queue
+    [ ] List; search by student ID, course code, Advisor name or GUC email;
+        filters: Advisor, status, submission date; detail page.
+    [ ] Approve/reject with a note (DecisionDialog).
+
+A4  Slot-change requests queue (Advisor, Coordinator)             12 marks
+    Route     /slot-change-requests
+    File      src/pages/requests/SlotChangeRequestsPage.jsx
+    Branch    page/slot-change-queue
+    Reqs      43, 44, 45, 46      Backend: Karam      Artboard: Request queue
+    [ ] Advisor sees assigned students' requests; Coordinator sees all.
+    [ ] Search: student ID, name, course code. Filters: status, Advisor,
+        course, submission date.
+    [ ] A row opens Omar's /slot-change-requests/:requestId.
+
+A5  Graduation plan editor (Advisor)                              10 marks
+    Route     /students/:studentId/graduation-plan
+    File      src/pages/graduation/GraduationPlanTab.jsx
+    Branch    page/graduation-plan-editor
+    Reqs      103, 104, 105, 106, 107   Backend: Menna   Artboard: Graduation plan
+    [ ] Next Winter, Spring, Summer columns; every remaining course assigned;
+        season, prerequisite order and credit limit checked inline.
+    [ ] Private draft (creator only); update and delete while draft.
+    [ ] Submit only when complete (or the only unplaced failed course has an
+        approved exit exam); read-only afterwards.
+
+A6  Exit-exam request (Advisor)                                    2 marks
+    Where     inside the Graduation plan tab
+    File      src/pages/graduation/ExitExamRequestDialog.jsx
+    Branch    page/exit-exam-request
+    Reqs      108                 Backend: Menna      Artboard: Graduation plan
+    [ ] Only with exactly one remaining failed course that cannot be placed;
+        course and reason.
+
+A7  Graduation plans queue (Advisor, Coordinator)                 10 marks
+    Route     /graduation-plans  and  /graduation-plans/:planId
+    Files     src/pages/graduation/GraduationPlansPage.jsx
+              src/pages/graduation/GraduationPlanDetailPage.jsx
+    Branch    page/graduation-plans
+    Reqs      109, 110, 111, 112, 113   Backend: Menna   Artboard: Request queue
+    [ ] Advisor sees own submitted plans; Coordinator all; drafts never shown.
+    [ ] Filters: status, Advisor, submission date. Search: student ID, Advisor
+        name or GUC email.
+    [ ] Accept/reject the plan; approve/reject the exit exam (DecisionDialog).
+
+A8  My graduation plan (Advising Student)                          4 marks
+    Route     /graduation-plan
+    File      src/pages/graduation/MyGraduationPlanPage.jsx
+    Branch    page/my-graduation-plan
+    Reqs      114, 115            Backend: Menna      Artboard: Graduation plan
+    [ ] Accepted plan, read-only (empty state before acceptance); exit-exam
+        status and Coordinator response.
+
+A9  Schedule activity history (Coordinator, Administrator)        14 marks
+    Route     /activity-history  and  /students/:studentId/activity
+    Files     src/pages/activity/ActivityHistoryPage.jsx
+              src/pages/activity/StudentActivityTab.jsx
+    Branch    page/activity-history
+    Reqs      123, 124, 125, 126  Backend: Belal      Artboard: Activity history
+    [ ] Entries: student ID, action, schedule version, staff name, GUC email,
+        role, date and time, reopening reason.
+    [ ] Filters: action type, date range. Search: student ID, staff name or
+        email. Export what is displayed.
+
+
+OMAR - shared code and scheduling flows
+======================================
+
+O0  Shared docs, foundation and services (merge first)
+    Branches  docs/sprint2-assignments, page/sprint2-foundation, page/sprint2-services
+    Files     routes/, utils/statuses.js, utils/csv.js, components/DecisionDialog.jsx,
+              components/ExportCsvButton.jsx, components/DateRangeFilter.jsx,
+              components/WeeklyTimetable.jsx, services/*, mocks/*
+
+O1  Schedule builder: courses                                     22 marks
+    Route     /students/:studentId/builder
+    File      src/pages/builder/ScheduleBuilderTab.jsx
+    Branch    page/schedule-builder-courses
+    Reqs      62, 63, 70, 71, 72, 73, 74   Backend: Belal, Mazen   Artboard: Schedule builder
+
+O2  Schedule builder: slots                                       16 marks
+    File      src/pages/builder/SlotPicker.jsx
+    Branch    page/schedule-builder-slots
+    Reqs      75, 76, 77, 78      Backend: Habiba     Artboard: Schedule builder
+
+O3  Schedule builder: validation and lifecycle                    14 marks
+    File      src/pages/builder/BuilderValidationPanel.jsx
+    Branch    page/schedule-builder-lifecycle
+    Reqs      79, 80, 81, 82      Backend: Belal      Artboard: Schedule builder
+
+O4  Bachelor project                                               4 marks
+    File      src/pages/builder/BachelorProjectDialog.jsx
+    Branch    page/bachelor-project
+    Reqs      60                  Backend: Mazen      Artboard: Schedule builder
+
+O5  Slot-change review                                             8 marks
+    Route     /slot-change-requests/:requestId
+    File      src/pages/requests/SlotChangeReviewPage.jsx
+    Branch    page/slot-change-review
+    Reqs      47, 48              Backend: Karam      Artboard: Request queue
+
+O6  Whole-schedule swap requests                                  10 marks
+    Route     /swap
+    Files     src/pages/schedule/ScheduleSwapPage.jsx
+              src/pages/schedule/SwapRequestForm.jsx
+              src/pages/schedule/OpenSwapRequestsTab.jsx
+    Branches  page/swap-request-submit (35, 38, 39)
+              page/swap-request-complete (36, 37)
+    Backend   Habiba              Artboard: Schedule Swap
+
+O7  Duplicate offerings                                            2 marks
+    Route     /offerings
+    File      src/pages/offerings/DuplicateOfferingsDialog.jsx
+    Branch    page/duplicate-offerings
+    Reqs      24                  Backend: Habiba     Artboard: Course Offerings
+
+O8  Calendar sync                                                  4 marks
+    Route     /schedule  and  /calendar/callback
+    Files     src/pages/schedule/CalendarSyncCard.jsx
+              src/pages/schedule/CalendarCallbackPage.jsx
+    Branch    page/calendar-sync
+    Reqs      116                 Backend: Menna      Artboard: My Schedule

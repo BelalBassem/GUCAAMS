@@ -50,15 +50,15 @@ University Schedule Management System for the GUC (course CSEN 704 / DMET 706). 
 
 Frontend developers and what each owns. Backend contact is the person who owns the same requirement in `server/CLAUDE.md`.
 
-| Owner | Area | Sprint 1 requirement IDs | Backend contacts |
-| --- | --- | --- | --- |
-| Omar | Foundation and scheduling core | 22, 23, 25-34, 49, 57, 58 | Mazen, Mariam, Habiba |
-| Loay | Accounts and admin data | 1-5, 10, 15-21, 89, 128 | Karam, Belal, Menna (15), Mariam (89) |
-| Alaa | Student records and advising | 6-9, 11, 12, 14, 50-56, 61 | Karam, Menna, Habiba |
+| Owner | Area | Sprint 1 requirement IDs | Sprint 2 requirement IDs | Sprint 2 backend contacts |
+| --- | --- | --- | --- | --- |
+| Omar | Foundation, shared code and scheduling core | 22, 23, 25-34, 49, 57, 58 | 24, 35-39, 47, 48, 60, 62, 63, 70-82, 116 | Belal, Mazen, Habiba, Karam, Menna |
+| Loay | Accounts, admin data, money and notifications | 1-5, 10, 15-21, 89, 128 | 40-42, 83-88, 90-102, 117, 119-122, 127 | Karam, Mazen, Mariam, Belal |
+| Alaa | Student records, advising, requests and graduation | 6-9, 11, 12, 14, 50-56, 61 | 43-46, 59, 64-69, 103-115, 123-126 | Karam, Mazen, Menna, Belal |
 
-Requirement 13 is an email sent by the backend and has no screen.
+Requirements 13 and 118 are emails sent by the backend and have no screen.
 
-`PAGE_ASSIGNMENTS.txt` (next to this file) lists every page per owner with its route, file, branch, design artboard and requirement IDs. It is the source of truth for who may edit which file. The page files already exist, empty, under `src/pages/`.
+`PAGE_ASSIGNMENTS.txt` (next to this file) lists every Sprint 2 page per owner with its route, file, branch, design artboard, requirement IDs, backend contact and a checklist. It is the source of truth for who may edit which file; Sprint 1 pages keep the owner shown in the page map below. The Sprint 2 page files exist, empty, under `src/pages/`.
 
 ### Edit boundaries (hard rule)
 
@@ -105,7 +105,7 @@ client/src/
 - A page file that is still empty renders a "not built yet" placeholder naming its owner and requirements. The placeholder goes away as soon as the file has a default export.
 - The default Tailwind palette is switched off in `styles/main.css`: only theme colours exist as utilities (`bg-canvas`, `text-ink-muted`, `border-line`, `bg-ember-600` ...). `bg-blue-500` and the like produce nothing.
 
-Page areas: `auth`, `account`, `students`, `advisors`, `terms`, `catalogue`, `offerings`, `templates`, `schedule`, `academics`, `preferences`, `wallet`.
+Page areas: `auth`, `account`, `students`, `advisors`, `terms`, `catalogue`, `offerings`, `templates`, `schedule`, `academics`, `preferences`, `wallet`, and for Sprint 2 `builder` (Omar), `requests` (shared folder: each file has one owner), `extraHours`, `finance`, `dashboard` (Loay), `graduation`, `activity` (Alaa).
 
 ## Conventions
 
@@ -282,27 +282,65 @@ Integration points for page owners:
 - **Consistency.** Same table, button, spacing and form layout on every page, using the shared components.
 - **Visibility.** Show a user only the actions their role may perform.
 
-## Sprint 2 (designed for, not built yet)
+## Sprint 2 (started 7 Nov 2026)
 
-Do not build Sprint 2 requirements during Sprint 1. Their routes may be listed in `routeConfig.js` with `enabled: false` so they stay out of the sidebar. The full Sprint 2 rule text is in the requirements sheet, not in this file; ask for it when Sprint 2 starts.
+Sprint 2 is being built now. Order: `docs/sprint2-assignments`, then Omar's `page/sprint2-foundation` (routes, hub tabs, statuses, `DecisionDialog`, `ExportCsvButton`, `DateRangeFilter`, `WeeklyTimetable` preview props) and `page/sprint2-services` (every Sprint 2 service with `proposed` contracts and fixtures). Loay and Alaa start their pages only after both are merged. Sprint 2 routes stay `enabled: false` until their page merges, so the sidebar never links to an unbuilt page.
 
-| Area | Where it goes | Req IDs |
-| --- | --- | --- |
-| Duplicate offerings | Action on `/offerings` | 24 |
-| Whole-schedule swap requests | More tabs on `/swap` | 35-39 |
-| Slot-change requests (student) | From `/schedule`, list at `/requests` | 40-42 |
-| Slot-change queue (staff) | `/slot-change-requests` | 43-48 |
-| Advising summary, bachelor project, schedule builder | Overview and Schedule tabs of the detail hub, `WeeklyTimetable` editable mode | 59, 60, 62, 63, 70-82 |
-| Mandatory-course removal | Mandatory Courses tab; `/mandatory-removal-requests` | 64-69 |
-| Extra hours | Detail hub; `/extra-hours-requests`; student `/extra-hours` | 83-88, 90-97 |
-| Financial records | `/financial-records` | 98-102, 127 |
-| Graduation plans and exit exams | Detail hub tab; `/graduation-plans`; student `/graduation-plan` | 103-115 |
-| Calendar sync | `/profile` and `/schedule` | 116 |
-| Notifications and reminders | Existing notification centre | 117, 119-121 |
-| Pending-work dashboard | `/dashboard`, Coordinator landing page | 122 |
-| Schedule activity history | `/activity-history` and a detail hub tab | 123-126 |
+The backend for Sprint 2 had not started on 7 Nov 2026 (`SPRINT2_BACKEND_DISTRIBUTION.md` at the repo root has the owners). Every Sprint 2 page is first built on a fixture behind `VITE_USE_MOCKS` and merged, then integrated on an `integrate/<name>` branch when its endpoint ships. Nothing counts until it is integrated.
 
-The six Sprint 2 list pages reuse `DataTable` + `FilterBar` + a detail page. The five approve/reject actions share one decision dialog with a response note.
+### Page map (Sprint 2)
+
+| Route / place | Page | Roles | Req IDs | Owner |
+| --- | --- | --- | --- | --- |
+| `/offerings` (dialog) | Duplicate offerings from a previous term | Administrator | 24 | Omar |
+| `/swap` (tabs) | New request, Open requests, My requests | Normal Student | 35-39 | Omar |
+| `/requests` | My slot-change requests | Advising Student | 40-42 | Loay |
+| `/slot-change-requests` | Slot-change queue | Advisor, Coordinator | 43-46 | Alaa |
+| `/slot-change-requests/:requestId` | Compare and decide | Advisor, Coordinator | 47, 48 | Omar |
+| `/mandatory-removal-requests`, `/:requestId` | Removal queue and detail | Coordinator | 65-69 | Alaa |
+| `/extra-hours-requests`, `/:requestId` | Extra-hours queue and detail | Coordinator | 84-87 | Loay |
+| `/extra-hours`, `/extra-hours/receipts/:id` | Payment choice, payment, history, receipt | Advising Student | 88, 90-94, 97 | Loay |
+| `/financial-records`, `/:recordId` | Financial records, refund/cancel, export | Coordinator, Administrator | 98-102, 127 | Loay |
+| `/graduation-plans`, `/:planId` | Submitted plans, accept/reject, exit-exam decisions | Advisor, Coordinator | 109-113 | Alaa |
+| `/graduation-plan` | My accepted plan and exit-exam status | Advising Student | 114, 115 | Alaa |
+| `/dashboard` | Pending work (Coordinator landing page) | Coordinator | 122 | Loay |
+| `/activity-history` | Schedule activity history, filters, search, export | Coordinator, Administrator | 123-126 | Alaa |
+| `/notifications`, bell | Sprint 2 notification types, links, filters, reminders | all | 117, 119-121 | Loay |
+| `/schedule` card, `/calendar/callback` | Google Calendar OAuth and sync | students | 116 | Omar |
+
+New and changed hub tabs:
+
+| Tab | Content | Viewers | Student type | Req IDs | Owner |
+| --- | --- | --- | --- | --- | --- |
+| Overview (changed) | Advising summary card | all staff | advising | 59 | Alaa |
+| Schedule builder (`builder`) | Draft, courses, slots, validation, ready/process/reopen, bachelor project | Advisor, Coordinator | advising | 60, 62, 63, 70-82 | Omar |
+| Mandatory Courses (changed) | Request removal | Advisor | advising | 64 | Alaa |
+| Extra Hours (`extra-hours`) | Request, history, withdraw | Advisor, Coordinator | advising | 83, 95, 96 | Loay |
+| Graduation Plan (`graduation-plan`) | Plan editor, exit-exam request | Advisor | advising | 103-108 | Alaa |
+| Activity (`activity`) | That student's processing and reopening history | Coordinator, Administrator | advising | 123 | Alaa |
+
+### Requirement rules the UI must follow (Sprint 2)
+
+| ID | Rule |
+| --- | --- |
+| 24 | Choose source year and season and an existing target term. Copies are unpublished drafts; existing offerings are skipped, never overwritten; room or instructor conflicts are flagged. No students, counts, requests or history are copied. |
+| 35-39 | Current group and schedule are filled in and read-only; pick one or more eligible desired groups; one active request; blocked after the swap deadline. Open requests are anonymous and visible only to students in a desired group with the same course set. Completion is atomic; only the first valid completion succeeds. Statuses: Open, Completed, Withdrawn, Expired; only Open can be withdrawn. |
+| 40-42 | Only while the schedule is Ready for Student Review and before the advising deadline. Course, component, current slot, optional note. Statuses: Pending, Approved, Rejected, Withdrawn; only Pending can be withdrawn. |
+| 43-48 | Advisor sees assigned students' requests, Coordinator all. Compare current slot with alternatives, seats and clashes. Approval picks the exact replacement; the server revalidates. The schedule stays Ready for Student Review. |
+| 59 | Allowance: 34 h semesters 3-4, 30 h 5-6, 28 h 7, 24 h from 8. Probation: 25% less, rounded up, no increase. Bachelor eligibility: all semester 1-6 courses and all English including RPW; one or two failed semester 1-6 courses still eligible. Status is system-derived. |
+| 60 | Winter or Spring; with the project at most 2 core and 2 humanities (German, Seminar, Introduction to Management, Project Management), treated as extra hours. |
+| 62-63, 70-74 | Preferences shown but optional. Mandatory courses first and consume hours; when they use all hours nothing else is added without approved extra hours. Eligible courses exclude completed, unmet prerequisites and courses not offered this season. Meter: selected, allowed, extra, remaining. Incomplete drafts can be saved. |
+| 64-69 | Removal reasons: wrong designation (makeup eligibility), more than 157 hours, restricted CS/Math/Physics pair. Approval removes it from the mandatory list and any unprocessed draft. |
+| 75-78 | Slots show remaining capacity; no overlapping slots; capacity updates atomically, so show the server's refusal and refetch. |
+| 79-82 | Validation: missing mandatory courses, missing slots, prerequisites, unpublished offerings, clashes, capacity, hours. Ready only when complete with no blocking issue. Process blocked by a Pending slot change or an unresolved approval or payment choice. Reopen needs a reason and returns the schedule to Draft, hidden from the student. |
+| 83-97 | Probation: no extra hours. At most 34 total; +3 above the allowance unless graduating within a year. Repeated hour EGP 1,000, new hour EGP 800. Approval does not activate hours. Pay now (wallet with enough balance, or sandbox gateway; no card data stored) or defer to the next installment (activates immediately, never also charged). Statuses: Awaiting Payment Choice, Paid, Deferred to Next Installment, Failed, Cancelled, Refunded. Withdraw only before approval. |
+| 98-102, 127 | A paid amount is refunded to the wallet once; an unpaid deferred charge is cancelled without a wallet credit; reversal history is kept; export the filtered list. |
+| 103-115 | Plan covers the next Winter, Spring and Summer; every remaining course placed respecting season, prerequisites and credit limits; drafts are private to their Advisor; submitted plans are read-only; an approved exit exam may replace the single failed course; rejected plans return as drafts; students see only accepted plans. |
+| 116 | OAuth only, no calendar password; recurring events for the teaching period in the university timezone with code, name, type, time, room and instructor. |
+| 117-121 | Only events relevant to the user's role and own requests. |
+| 122-126 | Statuses are system-derived. History entries: student ID, action, version, staff name, email and role, date and time, reopening reason. |
+
+The Sprint 2 list pages reuse `DataTable` + `FilterBar` + a detail page. The five approve/reject actions share `components/DecisionDialog.jsx`.
 
 ## Working with the backend
 
