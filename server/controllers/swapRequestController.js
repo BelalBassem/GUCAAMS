@@ -1,6 +1,6 @@
 import Joi from 'joi';
 import { objectId } from '../config/generatedScheduleCohort.js';
-import { submitSwapRequest, editSwapRequest, listVisibleSwapRequests } from './swapRequestService.js';
+import { submitSwapRequest, editSwapRequest, listVisibleSwapRequests, completeSwapRequest } from './swapRequestService.js';
 
 // Technical input-size safeguard only; stored preferences are normalized and eligibility-checked.
 const MAX_PREFERENCE_INPUT = 100;
@@ -54,5 +54,18 @@ export async function getVisibleSwapRequests(req, res, next) {
   if (!receivedAt) return next(new Error('Swap request receipt time is missing'));
   try {
     return res.json(await listVisibleSwapRequests(req.user._id, receivedAt));
+  } catch (error) { return handleSwapRequestError(error, res, next); }
+}
+
+// #37: completion takes no input; anything in the body is rejected.
+const emptyBody = Joi.object({}).unknown(false);
+
+export async function completeSwapRequestHandler(req, res, next) {
+  const receivedAt = receiptTime(req);
+  if (!receivedAt) return next(new Error('Swap request receipt time is missing'));
+  if (objectId.required().validate(req.params.id).error) return res.status(400).json({ error: 'Invalid swap request ID', code: 'INVALID_ID' });
+  if (emptyBody.validate(req.body ?? {}).error) return res.status(400).json({ error: 'This request takes no body', code: 'INVALID_REQUEST' });
+  try {
+    return res.json(await completeSwapRequest(req.user._id, req.params.id, receivedAt));
   } catch (error) { return handleSwapRequestError(error, res, next); }
 }
