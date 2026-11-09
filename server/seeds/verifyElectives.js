@@ -69,7 +69,7 @@ export async function verifyElectives() {
 }
 async function main() {
   if (process.argv.length > 2) throw new Error('Usage: npm run verify:electives');
-  dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '.env'), quiet: true });
+  dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env'), quiet: true });
   if (!process.env.MONGO_URL) throw new Error('MONGO_URL is not set');
   await mongoose.connect(process.env.MONGO_URL, { autoIndex: false, autoCreate: false });
   try { console.log(JSON.stringify(await verifyElectives(), null, 2)); }

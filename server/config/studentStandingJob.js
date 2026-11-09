@@ -1,4 +1,4 @@
-import { runStudentStandingBackfill } from '../backfillStudentStanding.js';
+import { runStudentStandingBackfill } from '../seeds/backfillStudentStanding.js';
 
 export function startStudentStandingJob({ enabled = process.env.STANDING_RECALC_ENABLED === 'true',
   run = runStudentStandingBackfill, now = () => new Date(), schedule = setTimeout } = {}) {

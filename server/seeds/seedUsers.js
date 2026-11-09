@@ -213,7 +213,7 @@ export async function runUserSeed({
 
 async function main() {
   if (process.argv.length > 2) throw new SeedError('This command does not accept arguments.');
-  const serverDir = path.dirname(fileURLToPath(import.meta.url));
+  const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   let uri;
   try { uri = dotenv.parse(await readFile(path.join(serverDir, '.env'))).MONGO_URL; }
   catch { throw new SeedError('Could not read server/.env.'); }

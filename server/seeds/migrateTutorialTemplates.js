@@ -93,7 +93,7 @@ export async function migrateTutorialTemplates({ collection = Tutorial.collectio
 }
 
 async function main() {
-  dotenv.config({ path: new URL('.env', import.meta.url), quiet: true });
+  dotenv.config({ path: new URL('../.env', import.meta.url), quiet: true });
   if (!process.env.MONGO_URL) throw new Error('MONGO_URL is required in server/.env');
   try {
     // Run with the API stopped. Do not build the new unique index until the old

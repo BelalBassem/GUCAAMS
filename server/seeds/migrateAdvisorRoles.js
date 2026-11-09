@@ -14,7 +14,7 @@ import { closedAdvisorHistory } from '../models/userModel.js';
 // The old advisingMembership values are left in place on purpose: branches that still use them keep
 // working, and the new code ignores them. They can be removed once every branch uses the role.
 
-const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
 
 export async function runAdvisorRoleMigration(db, { apply = false } = {}) {

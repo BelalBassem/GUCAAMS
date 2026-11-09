@@ -12,7 +12,7 @@ import User, { closedAdvisorHistory } from '../models/userModel.js';
 //   (with an advisorHistory entry); accounts whose email contains "test" (teammates' tests) are never assigned
 // Running it again changes nothing. Preview by default; pass --apply to write.
 
-const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
 
 const PATTERNS = [

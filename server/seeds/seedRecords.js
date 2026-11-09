@@ -279,7 +279,7 @@ export async function runRecordSeed({ apply = false, log = console.log } = {}) {
 async function main() {
   const args = process.argv.slice(2);
   if (args.some((arg) => arg !== '--apply') || args.length > 1) throw new SeedError('Only the optional --apply argument is supported.');
-  const serverDir = path.dirname(fileURLToPath(import.meta.url));
+  const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   let uri;
   try { uri = dotenv.parse(await readFile(path.join(serverDir, '.env'))).MONGO_URL; }
   catch { throw new SeedError('Could not read server/.env.'); }

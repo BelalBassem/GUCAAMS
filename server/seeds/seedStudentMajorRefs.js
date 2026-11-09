@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 
-const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(SERVER_DIR, '.env') });
 
 const STUDENT_ROLES = ['normal_student', 'advising_student'];

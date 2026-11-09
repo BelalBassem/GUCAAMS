@@ -55,7 +55,7 @@ export async function seedElectives({ apply = false } = {}) {
 }
 async function main() {
   if (process.argv.slice(2).some((arg) => arg !== '--apply')) throw new Error('Usage: npm run seed:electives [-- --apply]');
-  dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '.env'), quiet: true });
+  dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env'), quiet: true });
   if (!process.env.MONGO_URL) throw new Error('MONGO_URL is not set');
   const apply = process.argv.includes('--apply');
   await mongoose.connect(process.env.MONGO_URL, { autoIndex: apply, autoCreate: apply });

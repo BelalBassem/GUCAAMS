@@ -4,7 +4,7 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import Room from '../models/roomModel.js';
 
-const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
 
 const lectureRooms = Array.from({ length: 11 }, (_, index) => ({

@@ -83,7 +83,7 @@ export async function runStudentStandingBackfill({ apply = false, log = console.
 export async function standingCommand(work = runStudentStandingBackfill, { args = process.argv.slice(2) } = {}) {
   if (args.length > 1 || args.some((arg) => arg !== '--apply')) throw new Error('Only the optional --apply argument is supported');
   let uri;
-  try { uri = dotenv.parse(await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '.env'))).MONGO_URL; }
+  try { uri = dotenv.parse(await readFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env'))).MONGO_URL; }
   catch { throw new Error('Could not read server/.env'); }
   if (!uri) throw new Error('MONGO_URL is missing from server/.env');
   try {
