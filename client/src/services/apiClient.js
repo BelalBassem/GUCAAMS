@@ -34,7 +34,7 @@ export function writeSession(session) {
 
 // One error shape for every failed request, so pages can show the server's reason.
 export class ApiError extends Error {
-  constructor({ message, status = 0, code = null, fieldErrors = {}, cause } = {}) {
+  constructor({ message, status = 0, code = null, fieldErrors = {}, details = null, cause } = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
@@ -42,6 +42,9 @@ export class ApiError extends Error {
     this.code = code
     // { fieldName: 'message' } when the server rejects specific fields.
     this.fieldErrors = fieldErrors
+    // The whole error body, for refusals that carry data (the blockers of a
+    // 409 PROCESS_BLOCKED, for example).
+    this.details = details
     this.cause = cause
   }
 }
@@ -113,7 +116,7 @@ apiClient.interceptors.response.use(
       else message = 'The request could not be completed.'
     }
     const code = body?.code ?? (timedOut ? 'REQUEST_TIMEOUT' : !error.response ? 'NETWORK_ERROR' : null)
-    return Promise.reject(new ApiError({ message, status, code, fieldErrors: body?.fieldErrors ?? body?.errors ?? {}, cause: error }))
+    return Promise.reject(new ApiError({ message, status, code, fieldErrors: body?.fieldErrors ?? body?.errors ?? {}, details: body && typeof body === 'object' ? body : null, cause: error }))
   },
 )
 
@@ -125,6 +128,30 @@ export function mockResponse(data, delay = 350) {
   return new Promise((resolve) => {
     setTimeout(() => resolve(structuredClone(data)), delay)
   })
+}
+
+// Runs a fake endpoint from mocks/ after a short delay. The handler returns
+// what the server would send, or throws an ApiError the way the server would
+// refuse (see refuse() in mocks/mockServer.js). Services pass the result
+// through the same adapter as the real response.
+export function mockRequest(handler, delay = 350) {
+  return new Promise((resolve, reject) => {
+    setTimeout(() => {
+      try {
+        resolve(structuredClone(handler()))
+      } catch (error) {
+        reject(error instanceof ApiError ? error : new ApiError({ message: error.message, status: 500, cause: error }))
+      }
+    }, delay)
+  })
+}
+
+// The response body of an endpoint that is not delivered yet: the fake from
+// mocks/ while mocks are on, the real request otherwise.
+//   const data = await mockOr(() => fake.getSchedule(id), () => apiClient.get(`/advising-schedules/${id}`))
+// To integrate, replace the call with: const { data } = await apiClient.get(...)
+export function mockOr(handler, request) {
+  return USE_MOCKS ? mockRequest(handler) : request().then(({ data }) => data)
 }
 
 // Rejects the way a failed request would, for mocking error cases.

@@ -170,6 +170,34 @@ export const VALIDATION_SEVERITY = {
   WARNING: 'WARNING',
 }
 
+// Why Process is refused (81): the 409 PROCESS_BLOCKED blockers.
+export const PROCESS_BLOCKERS = {
+  PENDING_SLOT_CHANGE: 'PENDING_SLOT_CHANGE',
+  PENDING_APPROVAL: 'PENDING_APPROVAL',
+  PAYMENT_CHOICE: 'PAYMENT_CHOICE',
+}
+
+// Kinds of request awaiting staff action, for the pending-work dashboard (122).
+export const PENDING_REQUEST_TYPES = [
+  { value: 'SLOT_CHANGE', label: 'Slot change' },
+  { value: 'MANDATORY_REMOVAL', label: 'Mandatory-course removal' },
+  { value: 'EXTRA_HOURS', label: 'Extra hours' },
+  { value: 'GRADUATION_PLAN', label: 'Graduation plan' },
+  { value: 'EXIT_EXAM', label: 'Exit exam' },
+]
+export const pendingRequestTypeLabel = (value) => PENDING_REQUEST_TYPES.find((type) => type.value === value)?.label ?? value
+
+// What an entry of the schedule activity history records (123-126).
+export const SCHEDULE_ACTIONS = [
+  { value: 'DRAFT_CREATED', label: 'Draft created' },
+  { value: 'DRAFT_SAVED', label: 'Draft saved' },
+  { value: 'READY_FOR_REVIEW', label: 'Sent for student review' },
+  { value: 'SLOT_CHANGE_APPLIED', label: 'Slot change applied' },
+  { value: 'PROCESSED', label: 'Processed' },
+  { value: 'REOPENED', label: 'Reopened' },
+]
+export const scheduleActionLabel = (value) => SCHEDULE_ACTIONS.find((action) => action.value === value)?.label ?? value
+
 // A course's lecture, tutorial and lab, as options for a select or a filter.
 export const COMPONENT_TYPES = Object.values(SESSION_TYPES).map((value) => ({ value, label: SESSION_TYPE_LABELS[value] }))
 
