@@ -1,0 +1,49 @@
+import Joi from 'joi';
+import { objectId } from '../config/generatedScheduleCohort.js';
+import { submitSwapRequest, editSwapRequest } from './swapRequestService.js';
+
+// Technical input-size safeguard only; stored preferences are normalized and eligibility-checked.
+const MAX_PREFERENCE_INPUT = 100;
+const positiveInteger = Joi.number().integer().min(1).strict();
+// A null or omitted tutorialNumber means any eligible tutorial in the lecture group.
+const preference = Joi.object({
+  groupNumber: positiveInteger.required(),
+  tutorialNumber: positiveInteger.allow(null).default(null),
+}).unknown(false);
+const preferencesSchema = Joi.object({
+  preferences: Joi.array().items(preference.required()).min(1).max(MAX_PREFERENCE_INPUT).required(),
+}).unknown(false).required();
+
+export function handleSwapRequestError(error, res, next) {
+  if (error.status) return res.status(error.status).json({ error: error.message, code: error.code, ...(error.details ?? {}) });
+  if (['ValidationError', 'CastError', 'StrictModeError'].includes(error.name)) return res.status(400).json({ error: error.message });
+  if (error.name === 'VersionError' || error.hasErrorLabel?.('TransientTransactionError')) {
+    return res.status(409).json({ error: 'Swap request changed; reload and try again', code: 'SWAP_REQUEST_CHANGED' });
+  }
+  return next(error);
+}
+
+// Set by the route's first middleware; never taken from client input.
+const receiptTime = (req) => (req.swapReceivedAt instanceof Date ? req.swapReceivedAt : null);
+
+export async function createSwapRequest(req, res, next) {
+  const receivedAt = receiptTime(req);
+  if (!receivedAt) return next(new Error('Swap request receipt time is missing'));
+  const { error, value } = preferencesSchema.validate(req.body);
+  if (error) return res.status(400).json({ error: error.details[0].message, code: 'INVALID_REQUEST' });
+  try {
+    return res.status(201).json(await submitSwapRequest(req.user._id, value.preferences, receivedAt));
+  } catch (error) { return handleSwapRequestError(error, res, next); }
+}
+
+export async function updateSwapRequest(req, res, next) {
+  const receivedAt = receiptTime(req);
+  if (!receivedAt) return next(new Error('Swap request receipt time is missing'));
+  if (objectId.required().validate(req.params.id).error) return res.status(400).json({ error: 'Invalid swap request ID', code: 'INVALID_ID' });
+  const { error, value } = preferencesSchema.validate(req.body);
+  if (error) return res.status(400).json({ error: error.details[0].message, code: 'INVALID_REQUEST' });
+  try {
+    // A no-op edit also returns 200, with unchanged: true.
+    return res.json(await editSwapRequest(req.user._id, req.params.id, value.preferences, receivedAt));
+  } catch (error) { return handleSwapRequestError(error, res, next); }
+}

@@ -33,6 +33,7 @@ import advisorRoutes from './routes/advisorRoutes.js';
 import advisingStudentRoutes from './routes/advisingStudentRoutes.js';
 import roomRoutes from './routes/roomRoutes.js';
 import { generatedTemplateRoutes } from './routes/generatedScheduleTemplateRoutes.js';
+import swapRequestRoutes from './routes/swapRequestRoutes.js';
 import './models/studentScheduleModel.js';
 
 //Initialize app
@@ -70,6 +71,7 @@ app.use('/api/advising-students', advisingStudentRoutes);
 app.use('/api/rooms', roomRoutes);
 app.use('/api/lecture-schedule-templates', generatedTemplateRoutes('LECTURE'));
 app.use('/api/tutorial-schedule-templates', generatedTemplateRoutes('TUTORIAL'));
+app.use('/api/swap-requests', swapRequestRoutes);
 
 //Error handling
 app.use((req, res) => {
