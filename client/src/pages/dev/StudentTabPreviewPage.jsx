@@ -4,6 +4,7 @@ import StudentTabPanel from '../../components/StudentTabPanel.jsx'
 import Avatar from '../../components/ui/Avatar.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { MOCK_USERS } from '../../mocks/users.js'
+import { STUDENT_TABS } from '../../routes/studentTabs.js'
 import { STUDENT_TYPES } from '../../utils/roles.js'
 
 // Development only (mocks on): shows one tab of the student detail hub with a
@@ -18,7 +19,10 @@ const STUDENTS = [
   { id: 'stu-nogroup', fullName: 'Ali Samir', studentId: '64-10001', email: 'ali.samir@student.guc.edu.eg', studentType: STUDENT_TYPES.NORMAL, major: 'CS', semester: 5 },
 ]
 
-const TABS = ['schedule', 'preferences']
+// Omar's Sprint 1 tabs, and every Sprint 2 tab, including those still hidden
+// from the hub by `enabled: false`.
+const TABS = ['schedule', 'preferences', 'builder', 'extra-hours', 'graduation-plan', 'activity']
+const tabLabel = (key) => STUDENT_TABS.find((item) => item.key === key)?.label ?? key
 
 export default function StudentTabPreviewPage() {
   const { tab, studentId } = useParams()
@@ -39,7 +43,7 @@ export default function StudentTabPreviewPage() {
           </Link>
         ))}
       </nav>
-      <Tabs label="Tab" tabs={TABS.map((key) => ({ key, label: key.charAt(0).toUpperCase() + key.slice(1), to: `/dev/student-tab/${key}/${student.id}` }))} />
+      <Tabs label="Tab" tabs={TABS.map((key) => ({ key, label: tabLabel(key), to: `/dev/student-tab/${key}/${student.id}` }))} />
       <StudentTabPanel tab={tab} student={student} />
     </div>
   )
