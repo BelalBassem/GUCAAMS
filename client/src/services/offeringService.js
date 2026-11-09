@@ -1,10 +1,11 @@
 import { ROLES } from '../utils/roles.js'
 import { ACCOUNT_STATUS, PUBLICATION_STATUS, TEMPLATE_STATUS, TERM_SEASONS } from '../utils/statuses.js'
-import apiClient, { ApiError } from './apiClient.js'
+import * as duplicationFake from '../mocks/offeringDuplication.js'
+import apiClient, { ApiError, mockOr } from './apiClient.js'
 import { toRole } from './authService.js'
 import { toScheduleSession } from '../utils/scheduleAdapters.js'
 
-// Contract status for every function in this file: agreed with Belal, from his
+// Contract status for every function in this file except duplicateOfferings: agreed with Belal, from his
 // handoff of 8 Oct 2026, read from server/controllers/courseOfferingController.js.
 // The term shape is Belal's too, from 6 Oct 2026 (see termService.js). Every
 // function calls the server; the functions turn the server's shape into the one
@@ -201,4 +202,27 @@ export async function updateOffering(id, { instructors, electiveBlock }) {
 export async function deleteOffering(id) {
   await apiClient.delete(`/offerings/${id}`)
   return null
+}
+
+// POST /offerings/duplicate   (Administrator; req 24)
+// Contract status: PROPOSED with Habiba, not agreed (everything else in this
+// file is agreed with Belal). Answers from mocks/offeringDuplication.js while
+// VITE_USE_MOCKS=true.
+// Copies every offering of a past term into an existing term as unpublished
+// drafts: the course, instructors and eligibility only. An offering the
+// target already has is skipped, never overwritten. No students, counts,
+// requests or history are copied.
+// Request:  { sourceAcademicYear ('2025', the year in the term name), sourceSeason (TERM_SEASONS value), targetTermId }
+// Server:   { created: [{ offeringId, code }], skipped: [{ code, reason }],
+//             conflicts: [{ offeringId, code, kind ('ROOM' | 'INSTRUCTOR'), message }] }
+// Returns:  the same, offeringId as a string
+// Errors:   400 SOURCE_REQUIRED / TARGET_REQUIRED (fieldErrors.sourceSeason / targetTermId); 404 SOURCE_NOT_FOUND
+export async function duplicateOfferings({ sourceAcademicYear, sourceSeason, targetTermId }) {
+  const body = { sourceAcademicYear: String(sourceAcademicYear), sourceSeason, targetTermId }
+  const data = await mockOr(() => duplicationFake.duplicate(body), () => apiClient.post('/offerings/duplicate', body))
+  return {
+    created: data.created.map((item) => ({ ...item, offeringId: String(item.offeringId) })),
+    skipped: data.skipped,
+    conflicts: data.conflicts.map((item) => ({ ...item, offeringId: item.offeringId == null ? null : String(item.offeringId) })),
+  }
 }
