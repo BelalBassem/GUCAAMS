@@ -169,7 +169,8 @@ function setup(t) {
     },
     courses,
     records: [{ course: id(103), status: 'completed', grade: 'B' }, { course: id(104), status: 'completed', grade: 'F' }],
-    plans: [], created: [], updates: [], deleted: [],
+    plans: [], created: [], updates: [], deleted: [], listed: [], userSearches: [],
+    exitExam: null,
   };
   for (const user of Object.values(state.users)) Object.assign(user, { isActive: true, tokenVersion: 0 });
 
@@ -185,19 +186,29 @@ function setup(t) {
     assert.equal(filter.publicationStatus, 'published');
     return query([]);
   });
-  t.mock.method(ExitExamRequest, 'findOne', () => query(null));
+  t.mock.method(ExitExamRequest, 'findOne', () => query(state.exitExam));
+  t.mock.method(User, 'find', (filter) => {
+    state.userSearches.push(filter);
+    return { distinct: async () => (filter.role === 'advisor' ? [ADVISOR] : [STUDENT]) };
+  });
   const planById = (planId) => state.plans.find((plan) => plan._id === String(planId)) ?? null;
   t.mock.method(GraduationPlan, 'exists', async (filter) => state.plans.some((plan) => plan.student === String(filter.student)));
-  t.mock.method(GraduationPlan, 'findOne', (filter) => query(state.plans.find((plan) => plan.student === String(filter.student)) ?? null));
+  t.mock.method(GraduationPlan, 'findOne', (filter) => query(state.plans.find((plan) => plan.student === String(filter.student)
+    && (!filter.status || plan.status === filter.status)) ?? null));
   t.mock.method(GraduationPlan, 'findById', (planId) => query(planById(planId)));
   t.mock.method(GraduationPlan, 'create', async (doc) => {
     state.created.push(doc);
     return { _id: PLAN, ...doc, status: 'DRAFT' };
   });
+  // Applies $set, $push and $unset to the stored plan when the filter still matches
   t.mock.method(GraduationPlan, 'findOneAndUpdate', (filter, update) => {
     state.updates.push({ filter, update });
     const plan = planById(filter._id);
-    return query(plan && plan.status === filter.status ? { ...plan, ...update.$set } : null);
+    if (!plan || plan.status !== filter.status || (filter.advisor && plan.advisor !== String(filter.advisor))) return query(null);
+    Object.assign(plan, update.$set);
+    if (update.$push?.reviews) plan.reviews = [...(plan.reviews ?? []), update.$push.reviews];
+    for (const field of Object.keys(update.$unset ?? {})) delete plan[field];
+    return query({ ...plan });
   });
   t.mock.method(GraduationPlan, 'deleteOne', async (filter) => {
     state.deleted.push(filter);
@@ -205,7 +216,7 @@ function setup(t) {
   });
   t.mock.method(GraduationPlan, 'find', (filter) => {
     state.listFilter = filter;
-    return query([]);
+    return query(state.listed);
   });
 
   const app = express();
@@ -310,8 +321,141 @@ test('#106 a draft is visible only to the advisor who created it', async (t) => 
   assert.equal(own.status, 200);
   assert.deepEqual(own.body.entries, [{ term: 'Winter 2027', course: { id: id(101), code: 'CSEN 1', name: 'Course 1', creditHours: 4 } }]);
   assert.equal((await call(OTHER_ADVISOR, 'GET', `/${PLAN}`)).status, 404);
-  assert.equal((await call(COORDINATOR, 'GET', `/${PLAN}`)).status, 403);
+  assert.equal((await call(COORDINATOR, 'GET', `/${PLAN}`)).status, 404);
   assert.equal((await call(STUDENT, 'GET', `/${PLAN}`)).status, 403);
   assert.equal((await call(ADVISOR, 'GET', '/drafts')).status, 200);
   assert.deepEqual(state.listFilter, { advisor: ADVISOR, status: 'DRAFT' });
+});
+
+// The complete plan as it is stored
+const STORED_COMPLETE = COMPLETE.map((entry) => ({ course: entry.courseId, term: entry.term }));
+
+test('#107 the creating advisor submits a complete draft, which then becomes read-only', async (t) => {
+  const { state, call } = setup(t);
+  state.plans.push(draft({ entries: STORED_COMPLETE }));
+  assert.equal((await call(OTHER_ADVISOR, 'POST', `/${PLAN}/submit`)).status, 404);
+  assert.equal((await call(COORDINATOR, 'POST', `/${PLAN}/submit`)).status, 403);
+  const { status, body } = await call(ADVISOR, 'POST', `/${PLAN}/submit`);
+  assert.equal(status, 200);
+  assert.equal(body.status, 'SUBMITTED');
+  assert.ok(body.submittedAt);
+  assert.deepEqual(state.updates[0].filter, { _id: PLAN, advisor: ADVISOR, status: 'DRAFT' });
+  assert.equal(state.updates[0].update.$set.status, 'SUBMITTED');
+  for (const [method, path, body] of [['POST', `/${PLAN}/submit`], ['PUT', `/${PLAN}`, { entries: COMPLETE }], ['DELETE', `/${PLAN}`]]) {
+    assert.equal((await call(ADVISOR, method, path, body)).status, 409);
+  }
+});
+
+test('#107 an incomplete or invalid draft cannot be submitted; an approved exit exam covers its course', async (t) => {
+  const { state, call } = setup(t);
+  // CSEN 4 (failed) and the elective are not placed
+  state.plans.push(draft({ entries: STORED_COMPLETE.filter((entry) => ![id(104), id(106)].includes(entry.course)) }));
+  const incomplete = await call(ADVISOR, 'POST', `/${PLAN}/submit`);
+  assert.equal(incomplete.status, 409);
+  assert.equal(incomplete.body.error, 'The plan is not complete: place CSEN 4 and plan 1 more elective');
+  assert.deepEqual(incomplete.body.missing.map((row) => row.code), ['CSEN 4']);
+
+  state.plans[0].entries.push({ course: id(106), term: 'Winter 2027' });
+  state.exitExam = { course: id(104) };
+  assert.equal((await call(ADVISOR, 'POST', `/${PLAN}/submit`)).status, 200);
+
+  // The student's results changed since the draft was saved: CSEN 1 was passed meanwhile
+  state.plans[0] = draft({ entries: STORED_COMPLETE });
+  state.records.push({ course: id(101), status: 'completed', grade: 'A' });
+  const invalid = await call(ADVISOR, 'POST', `/${PLAN}/submit`);
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.problems[0].code, 'NOT_REMAINING');
+  assert.equal(state.plans[0].status, 'DRAFT');
+});
+
+test('#110 #111 #112 advisors list the plans they submitted; the Coordinator filters and searches all of them', async (t) => {
+  const { state, call } = setup(t);
+  // 22:30 UTC on 9 November is already 10 November in Cairo (UTC+2)
+  state.listed = [
+    { ...draft({ _id: id(61), status: 'SUBMITTED', submittedAt: new Date('2026-11-09T22:30:00Z') }), student: { _id: STUDENT, studentId: '58-1234' } },
+    { ...draft({ _id: id(62), status: 'ACCEPTED', submittedAt: new Date('2026-11-01T10:00:00Z') }), advisor: { _id: OTHER_ADVISOR, fullName: 'Other', email: 'other@guc.edu.eg' } },
+  ];
+  const own = await call(ADVISOR, 'GET', `/?advisorId=${OTHER_ADVISOR}`);
+  assert.equal(own.status, 200);
+  assert.deepEqual(state.listFilter, { $and: [{ status: { $in: ['SUBMITTED', 'ACCEPTED'] } }, { advisor: ADVISOR }] });
+  assert.equal(own.body.plans.length, 2);
+
+  const filtered = await call(COORDINATOR, 'GET', `/?status=SUBMITTED&advisorId=${ADVISOR}&search=58-12&submittedFrom=2026-11-10&submittedTo=2026-11-10`);
+  assert.equal(filtered.status, 200);
+  assert.deepEqual(filtered.body.plans.map((plan) => [plan.id, plan.student.studentId, plan.submittedAt]), [[id(61), '58-1234', '2026-11-09T22:30:00.000Z']]);
+  const [status, advisor, search] = state.listFilter.$and;
+  assert.deepEqual([status, advisor], [{ status: 'SUBMITTED' }, { advisor: ADVISOR }]);
+  assert.deepEqual(search, { $or: [{ student: { $in: [STUDENT] } }, { advisor: { $in: [ADVISOR] } }] });
+  assert.deepEqual(state.userSearches.map((filter) => filter.role), ['advising_student', 'advisor']);
+  assert.deepEqual(state.userSearches[0].studentId, /58-12/i);
+
+  assert.equal((await call(COORDINATOR, 'GET', '/?status=')).status, 200);
+  assert.deepEqual(state.listFilter.$and, [{ status: { $in: ['SUBMITTED', 'ACCEPTED'] } }]);
+  assert.equal((await call(COORDINATOR, 'GET', '/?status=DRAFT')).status, 400);
+  assert.equal((await call(COORDINATOR, 'GET', '/?submittedFrom=10-11-2026')).status, 400);
+  assert.equal((await call(COORDINATOR, 'GET', '/?submittedFrom=2026-11-11&submittedTo=2026-11-10')).status, 400);
+  assert.equal((await call(STUDENT, 'GET', '/')).status, 403);
+});
+
+test('#110 the Coordinator opens a submitted plan, never a draft', async (t) => {
+  const { state, call } = setup(t);
+  state.plans.push(draft({ status: 'SUBMITTED', entries: STORED_COMPLETE, submittedAt: new Date() }));
+  const opened = await call(COORDINATOR, 'GET', `/${PLAN}`);
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body.complete, true);
+  assert.equal((await call(ADVISOR, 'GET', `/${PLAN}`)).status, 200);
+  assert.equal((await call(OTHER_ADVISOR, 'GET', `/${PLAN}`)).status, 404);
+  assert.equal((await call(COORDINATOR, 'GET', '/nope')).status, 404);
+});
+
+test('#113 a rejected plan returns to its advisor as a draft with the note; an accepted plan is final', async (t) => {
+  const { state, call } = setup(t);
+  state.plans.push(draft({ status: 'SUBMITTED', entries: STORED_COMPLETE, submittedAt: new Date() }));
+  assert.equal((await call(ADVISOR, 'PATCH', `/${PLAN}/decision`, { decision: 'ACCEPTED', responseNote: 'ok' })).status, 403);
+  assert.equal((await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'REJECTED' })).status, 400);
+  assert.equal((await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'DRAFT', responseNote: 'x' })).status, 400);
+  assert.equal((await call(COORDINATOR, 'PATCH', `/${id(99)}/decision`, { decision: 'REJECTED', responseNote: 'x' })).status, 404);
+
+  const rejected = await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'REJECTED', responseNote: 'Move CSEN 4 to Spring' });
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.body.status, 'DRAFT');
+  assert.equal(rejected.body.submittedAt, null);
+  assert.deepEqual(rejected.body.reviews.map((review) => [review.decision, review.note]), [['REJECTED', 'Move CSEN 4 to Spring']]);
+  assert.deepEqual(state.updates[0].filter, { _id: PLAN, status: 'SUBMITTED' });
+  // Back to a private draft: the Coordinator no longer sees it, the advisor can change and resubmit it
+  assert.equal((await call(COORDINATOR, 'GET', `/${PLAN}`)).status, 404);
+  assert.equal((await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'ACCEPTED', responseNote: 'x' })).status, 404);
+  assert.equal((await call(ADVISOR, 'PUT', `/${PLAN}`, { entries: COMPLETE })).status, 200);
+  assert.equal((await call(ADVISOR, 'POST', `/${PLAN}/submit`)).status, 200);
+
+  const accepted = await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'ACCEPTED', responseNote: 'Fine' });
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.status, 'ACCEPTED');
+  assert.equal(accepted.body.reviews.length, 2);
+  const again = await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'REJECTED', responseNote: 'x' });
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /already been decided/);
+  assert.equal((await call(ADVISOR, 'PUT', `/${PLAN}`, { entries: COMPLETE })).status, 409);
+});
+
+test('#114 the student sees their plan only once it is accepted', async (t) => {
+  const { state, call } = setup(t);
+  state.plans.push(draft({ status: 'SUBMITTED', entries: STORED_COMPLETE, submittedAt: new Date(),
+    reviews: [{ decision: 'REJECTED', note: 'Fix it', decidedAt: new Date() }] }));
+  const waiting = await call(STUDENT, 'GET', '/me');
+  assert.equal(waiting.status, 404);
+  assert.match(waiting.body.error, /accepted graduation plan/);
+
+  state.plans[0].status = 'ACCEPTED';
+  state.plans[0].reviews.push({ decision: 'ACCEPTED', note: 'Good luck', decidedAt: new Date() });
+  // A course passed after acceptance stays in the accepted plan
+  state.records.push({ course: id(101), status: 'completed', grade: 'A' });
+  const { status, body } = await call(STUDENT, 'GET', '/me');
+  assert.equal(status, 200);
+  assert.equal(body.status, 'ACCEPTED');
+  assert.deepEqual(body.terms.map((term) => [term.name, term.courses, term.plannedHours]),
+    [['Spring 2027', ['CSEN 2'], 4], ['Summer 2027', [], 0], ['Winter 2027', ['CSEN 1', 'CSEN 4', 'CSEN 6'], 12]]);
+  assert.equal(body.problems, null);
+  assert.deepEqual(body.reviews.map((review) => review.note), ['Good luck']);
+  assert.equal((await call(ADVISOR, 'GET', '/me')).status, 403);
 });
