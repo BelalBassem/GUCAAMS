@@ -275,6 +275,63 @@ export async function editSwapRequest(studentId, requestId, rawPreferences, rece
   }, { beforeAttempt: expireStale });
 }
 
+// #39: the student withdraws their own OPEN request. Only the request changes; schedules,
+// declarations and academic records are never touched. Genuinely stale requests are first
+// persisted as EXPIRED by the #38 pass, so they are refused with their stored reason.
+function notWithdrawableError(request) {
+  // The caller's own request only: never another student's details or a completion record.
+  const reason = request.status === 'EXPIRED' ? request.closeReason ?? null : null;
+  return swapError(409, 'SWAP_REQUEST_NOT_OPEN', 'Only open swap requests can be withdrawn', {
+    status: request.status, closeReason: reason, closeMessage: reason ? SWAP_CLOSE_REASON_MESSAGES[reason] : null,
+  });
+}
+
+export async function withdrawSwapRequest(studentId, requestId, receivedAt) {
+  if (!(receivedAt instanceof Date) || Number.isNaN(receivedAt.getTime())) throw new Error('A trusted server receipt time is required');
+  // Requests owned by other students are reported as missing, without revealing that they exist.
+  if (!await SwapRequest.exists({ _id: requestId, student: studentId })) throw notFoundError();
+  await SwapRequest.init(); // Index builds cannot run inside a transaction.
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    // Deadline passed, older term or changed assignment: expiry is committed before this attempt.
+    await expireStaleOpenRequests(studentId, receivedAt);
+    const preview = await SwapRequest.findOne({ _id: requestId, student: studentId }).select('academicTerm status closeReason').lean();
+    if (!preview) throw notFoundError();
+    if (preview.status !== 'OPEN') throw notWithdrawableError(preview);
+    try {
+      return await withOfferingTermTransaction(preview.academicTerm, async (session) => {
+        // Fresh data under the term and curriculum locks, which completion (#37), edits (#35) and
+        // expiry (#38) also take, so none of them can interleave with this withdrawal.
+        const request = await SwapRequest.findOne({ _id: requestId, student: studentId })
+          .select('_id student academicTerm major semesterNumber status originalAssignment preferences submittedAt lastEditedAt closedAt closeReason __v')
+          .session(session).lean();
+        if (!request) throw notFoundError();
+        if (request.status !== 'OPEN') throw notWithdrawableError(request);
+        // Became stale after this attempt's expiry pass: retry, so the pass persists the expiry first.
+        const activeTerm = await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).session(session).lean();
+        const liveAssignment = activeTerm ? await StudentSchedule.findOne({ student: studentId, academicTerm: activeTerm._id })
+          .select('_id major semesterNumber groupNumber tutorialNumber').session(session).lean() : null;
+        if (staleReason(request, { activeTerm, liveAssignment, asOf: receivedAt })) throw new EligibilityChanged();
+        // Conditional on the state just read. closeReason is written explicitly so the stored request always
+        // matches the WITHDRAWN rule, and a request carrying a completion record is never withdrawn (it cannot
+        // be cleared by an update). The model hook adds the version bump and runs validators.
+        const result = await SwapRequest.updateOne(
+          { _id: request._id, student: studentId, status: 'OPEN', __v: request.__v ?? 0, completion: null },
+          { $set: { status: 'WITHDRAWN', closedAt: receivedAt, closeReason: null } },
+          { session },
+        );
+        if (result.matchedCount !== 1) throw swapError(409, 'SWAP_REQUEST_CHANGED', 'This swap request changed; reload and try again');
+        const term = await AcademicTerm.findById(request.academicTerm).select('_id name').session(session).lean();
+        // Same shape as the #38 history entry; the fields set here are exactly the ones just persisted.
+        return { request: serializeMyRequest({ ...request, status: 'WITHDRAWN', closedAt: receivedAt, closeReason: null }, studentId, term) };
+      }, { lockCurriculum: true });
+    } catch (error) {
+      if (error instanceof EligibilityChanged) continue;
+      throw error;
+    }
+  }
+  throw swapError(409, 'SWAP_REQUEST_CHANGED', 'This swap request changed; reload and try again');
+}
+
 // #36: anonymous visibility of other students' OPEN requests. Read-only; completion (#37)
 // must validate permissions and eligibility again under its own transaction.
 
