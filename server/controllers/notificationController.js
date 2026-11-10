@@ -4,8 +4,10 @@ import Notification from '../models/notificationModel.js';
 function toResponse(notification) {
   return {
     id: notification._id,
+    type: notification.type ?? 'GENERAL',
     title: notification.title,
     message: notification.message,
+    link: notification.link ?? null,
     isRead: notification.isRead,
     readAt: notification.readAt ?? null,
     createdAt: notification.createdAt,
