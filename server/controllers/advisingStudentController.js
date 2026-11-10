@@ -6,6 +6,7 @@ import StudentSchedule from '../models/studentScheduleModel.js';
 import { getWorkflowState } from './userController.js';
 import { readAdvisingCourseEvidence } from './studentStandingService.js';
 import { ACADEMIC_STANDINGS, normalizeAcademicStanding } from '../config/studentGpa.js';
+import { notifyUser } from '../config/notifications.js';
 
 const assignAdvisorSchema = Joi.object({
   advisorId: Joi.string().hex().length(24).required(),
@@ -122,6 +123,16 @@ export async function assignAdvisor(req, res, next) {
     if (result.matchedCount === 0) {
       return res.status(409).json({ error: "The student's advisor was changed by another request, please try again" });
     }
+
+    // #119 - Tell the new advisor about the assignment. Only the new advisor is notified.
+    const studentLabel = student.studentId ? `${student.fullName} (${student.studentId})` : student.fullName;
+    await notifyUser({
+      recipient: advisor._id,
+      type: 'ADVISING_STUDENT_ASSIGNED',
+      title: 'New advising student assigned',
+      message: `${req.user.fullName} assigned you ${studentLabel}.`,
+      link: `/students/${student._id}`,
+    });
 
     const previousAdvisor = previousAdvisorId
       ? await User.findById(previousAdvisorId).select('fullName email')
