@@ -21,12 +21,33 @@ const entriesSchema = Joi.array().max(100).items(Joi.object({
 }));
 const createSchema = Joi.object({ studentId: objectId('studentId').required(), entries: entriesSchema.default([]) });
 const updateSchema = Joi.object({ entries: entriesSchema.required() });
+const decisionSchema = Joi.object({
+  decision: Joi.string().valid('ACCEPTED', 'REJECTED').required(),
+  responseNote: Joi.string().trim().max(1000).required(),
+});
+// Drafts are private (#106), so only these appear in the submitted-plans list (#110)
+const SUBMITTED_STATUSES = ['SUBMITTED', 'ACCEPTED'];
+// A calendar day in the university timezone; an empty value means the filter is cleared
+const day = (name) => Joi.string().trim().allow('').pattern(/^\d{4}-\d{2}-\d{2}$/)
+  .messages({ 'string.pattern.base': `${name} must be a date like 2026-11-10` });
+const listQuerySchema = Joi.object({
+  status: Joi.string().trim().allow('').valid(...SUBMITTED_STATUSES),
+  advisorId: objectId('advisorId').allow(''),
+  submittedFrom: day('submittedFrom'),
+  submittedTo: day('submittedTo'),
+  search: Joi.string().trim().allow('').max(100),
+}).unknown(true);
 
 const COURSE_FIELDS = '_id code name courseType isArchived majors recommendedSemesters prerequisites corequisites lectureHours tutorialHours labHours';
 const STUDENT_FIELDS = 'fullName email studentId role major currentSemester academicStanding assignedAdvisor';
 
 const idOf = (value) => String(value?._id ?? value);
 const httpError = (status, message) => Object.assign(new Error(message), { status });
+const cairoDay = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(date);
+
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function serializePerson(user) {
   return user ? { id: user._id, fullName: user.fullName, email: user.email } : null;
@@ -94,21 +115,32 @@ function serializeCourse(course, context) {
   };
 }
 
+// The plan's terms exactly as planned, without checking them again
+function plannedTerms(plan, context) {
+  return context.terms.map((term) => {
+    const courses = plan.entries.filter((entry) => entry.term === term.name)
+      .map((entry) => context.catalogue.get(idOf(entry.course))).filter(Boolean);
+    return { ...term, plannedHours: courses.reduce((sum, course) => sum + creditHours(course), 0), courses: courses.map((course) => course.code) };
+  });
+}
+
 function serializePlan(plan, student, context, evaluation = evaluate(context, plan.entries)) {
+  // An accepted plan records what was agreed, so it is not checked against the student's later results
+  const accepted = plan.status === 'ACCEPTED';
   return {
     id: plan._id,
     student: { id: student._id, fullName: student.fullName, email: student.email, studentId: student.studentId },
     advisor: plan.advisor?.fullName ? serializePerson(plan.advisor) : { id: plan.advisor },
     status: plan.status,
-    terms: evaluation.terms,
+    terms: accepted ? plannedTerms(plan, context) : evaluation.terms,
     entries: plan.entries.map((entry) => {
       const course = context.catalogue.get(idOf(entry.course));
       return { term: entry.term, course: course ? { id: idOf(course), code: course.code, name: course.name, creditHours: creditHours(course) } : { id: idOf(entry.course) } };
     }),
-    complete: evaluation.complete,
-    missing: evaluation.missing,
-    electives: evaluation.electives,
-    problems: evaluation.problems,
+    complete: accepted ? null : evaluation.complete,
+    missing: accepted ? null : evaluation.missing,
+    electives: accepted ? null : evaluation.electives,
+    problems: accepted ? null : evaluation.problems,
     exitExamCourse: context.exitExamCourseId ? context.catalogue.get(context.exitExamCourseId)?.code ?? context.exitExamCourseId : null,
     submittedAt: plan.submittedAt ?? null,
     reviews: (plan.reviews ?? []).map((review) => ({ decision: review.decision, note: review.note, decidedAt: review.decidedAt })),
@@ -121,11 +153,45 @@ function rejectProblems(res, evaluation) {
   return res.status(400).json({ error: evaluation.problems[0].message, problems: evaluation.problems });
 }
 
+// What still stops a plan without problems from being complete
+function incompleteMessage(evaluation) {
+  const parts = [];
+  if (evaluation.missing.length) parts.push(`place ${evaluation.missing.map((course) => course.code).join(', ')}`);
+  const electivesShort = evaluation.electives.required - evaluation.electives.planned;
+  if (electivesShort > 0) parts.push(`plan ${electivesShort} more elective${electivesShort === 1 ? '' : 's'}`);
+  return `The plan is not complete: ${parts.join(' and ')}`;
+}
+
+function serializePlanSummary(plan) {
+  const lastReview = plan.reviews?.at(-1);
+  return {
+    id: plan._id, status: plan.status, terms: plan.terms, plannedCourses: plan.entries.length,
+    student: plan.student ? { id: plan.student._id, fullName: plan.student.fullName, email: plan.student.email, studentId: plan.student.studentId } : null,
+    advisor: plan.advisor?.fullName ? serializePerson(plan.advisor) : { id: plan.advisor },
+    submittedAt: plan.submittedAt ?? null,
+    lastReview: lastReview ? { decision: lastReview.decision, note: lastReview.note, decidedAt: lastReview.decidedAt } : null,
+    updatedAt: plan.updatedAt,
+  };
+}
+
 // A plan the caller created. Drafts are private, so anyone else's plan is treated as not found (#106).
 async function findOwnPlan(planId, advisorId) {
   const plan = mongoose.isValidObjectId(planId) ? await GraduationPlan.findById(planId) : null;
   if (!plan || idOf(plan.advisor) !== idOf(advisorId)) throw httpError(404, 'Graduation plan not found');
   return plan;
+}
+
+// A plan the Coordinator may see: anything except a private draft (#106, #110)
+async function findSubmittedPlan(planId) {
+  const plan = mongoose.isValidObjectId(planId) ? await GraduationPlan.findById(planId).populate('advisor', 'fullName email') : null;
+  if (!plan || plan.status === 'DRAFT') throw httpError(404, 'Graduation plan not found');
+  return plan;
+}
+
+async function findPlanStudent(plan) {
+  const student = await User.findById(plan.student).select(STUDENT_FIELDS);
+  if (!student) throw httpError(409, 'The plan\'s student no longer exists');
+  return student;
 }
 
 // #103 - What a plan for one of my advising students has to cover, and where each course may go
@@ -171,23 +237,49 @@ export async function createGraduationPlan(req, res) {
   res.status(201).json(serializePlan(plan, student, context, evaluation));
 }
 
-// #106 - My private drafts, newest first
+// #106 - My private drafts, newest first. A rejected plan is back here with the Coordinator's note (#113).
 export async function listMyDraftPlans(req, res) {
   const plans = await GraduationPlan.find({ advisor: req.user._id, status: 'DRAFT' }).sort({ updatedAt: -1 })
     .populate('student', 'fullName email studentId').lean();
-  res.json({ plans: plans.map((plan) => ({
-    id: plan._id, status: plan.status, terms: plan.terms, plannedCourses: plan.entries.length,
-    student: plan.student ? { id: plan.student._id, fullName: plan.student.fullName, email: plan.student.email, studentId: plan.student.studentId } : null,
-    lastReview: plan.reviews?.at(-1) ? { decision: plan.reviews.at(-1).decision, note: plan.reviews.at(-1).note } : null,
-    updatedAt: plan.updatedAt,
-  })) });
+  res.json({ plans: plans.map(serializePlanSummary) });
 }
 
-// #103, #106 - One of my plans, with what is still missing
+// #110 - Advisor: the plans I submitted. Coordinator: every submitted plan. Drafts never appear.
+// #111 - ?status=, ?advisorId= and ?submittedFrom= / ?submittedTo= (days in the university timezone, both included)
+// #112 - ?search= matches part of the student ID, or the Advisor's name or GUC email, ignoring case
+export async function listSubmittedPlans(req, res) {
+  const { error, value } = listQuerySchema.validate(req.query);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+  if (value.submittedFrom && value.submittedTo && value.submittedFrom > value.submittedTo) {
+    return res.status(400).json({ error: 'submittedFrom must not be after submittedTo' });
+  }
+
+  const conditions = [{ status: value.status || { $in: SUBMITTED_STATUSES } }];
+  if (req.user.role === 'advisor') conditions.push({ advisor: req.user._id });
+  else if (value.advisorId) conditions.push({ advisor: value.advisorId });
+  if (value.search) {
+    const pattern = new RegExp(escapeRegex(value.search), 'i');
+    const students = await User.find({ role: 'advising_student', studentId: pattern }).distinct('_id');
+    const advisors = await User.find({ role: 'advisor', $or: [{ fullName: pattern }, { email: pattern }] }).distinct('_id');
+    conditions.push({ $or: [{ student: { $in: students } }, { advisor: { $in: advisors } }] });
+  }
+  const plans = await GraduationPlan.find({ $and: conditions }).sort({ submittedAt: -1 })
+    .populate('student', 'fullName email studentId').populate('advisor', 'fullName email').lean();
+  // Submission days are compared in the university timezone, so the filter matches the dates people see
+  const inRange = (plan) => {
+    const submitted = plan.submittedAt ? cairoDay(new Date(plan.submittedAt)) : null;
+    return (!value.submittedFrom || (submitted && submitted >= value.submittedFrom))
+      && (!value.submittedTo || (submitted && submitted <= value.submittedTo));
+  };
+  res.json({ plans: plans.filter(inRange).map(serializePlanSummary) });
+}
+
+// #103, #106, #110 - A plan. Its creating Advisor sees it in any state; the Coordinator sees it once submitted.
 export async function getGraduationPlan(req, res) {
-  const plan = await findOwnPlan(req.params.id, req.user._id);
-  const student = await User.findById(plan.student).select(STUDENT_FIELDS);
-  if (!student) return res.status(409).json({ error: 'The plan\'s student no longer exists' });
+  const plan = req.user.role === 'coordinator'
+    ? await findSubmittedPlan(req.params.id)
+    : await findOwnPlan(req.params.id, req.user._id);
+  const student = await findPlanStudent(plan);
   res.json(serializePlan(plan, student, await loadPlanningContext(student, plan.terms)));
 }
 
@@ -218,4 +310,57 @@ export async function deleteGraduationPlan(req, res) {
   const result = await GraduationPlan.deleteOne({ _id: plan._id, advisor: req.user._id, status: 'DRAFT' });
   if (!result.deletedCount) return res.status(409).json({ error: 'Only a draft plan can be deleted' });
   res.status(204).end();
+}
+
+// #107 - Submit my draft once every remaining course is placed. An approved exit exam covers its course.
+// The submitted plan is read-only while it waits for the Coordinator.
+export async function submitGraduationPlan(req, res) {
+  const plan = await findOwnPlan(req.params.id, req.user._id);
+  if (plan.status !== 'DRAFT') return res.status(409).json({ error: 'Only a draft plan can be submitted' });
+  const student = await findAssignedStudent(plan.student, req.user._id);
+  const context = await loadPlanningContext(student, plan.terms);
+  const evaluation = evaluate(context, plan.entries);
+  if (evaluation.problems.length) return rejectProblems(res, evaluation);
+  if (!evaluation.complete) {
+    return res.status(409).json({ error: incompleteMessage(evaluation), missing: evaluation.missing, electives: evaluation.electives });
+  }
+
+  // Matching DRAFT makes a second submit fail instead of resetting the submission date
+  const submitted = await GraduationPlan.findOneAndUpdate({ _id: plan._id, advisor: req.user._id, status: 'DRAFT' },
+    { $set: { status: 'SUBMITTED', submittedAt: new Date() } }, { returnDocument: 'after', runValidators: true });
+  if (!submitted) return res.status(409).json({ error: 'Only a draft plan can be submitted' });
+  res.json(serializePlan(submitted, student, context, evaluation));
+}
+
+// #113 - Accept or reject a submitted plan with a response note. A rejected plan returns to its creating Advisor
+// as a private draft that can be corrected and submitted again; the note stays in the plan's reviews.
+export async function decideGraduationPlan(req, res) {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Graduation plan not found' });
+  const { error, value } = decisionSchema.validate(req.body);
+  if (error) return res.status(400).json({ error: error.details[0].message });
+
+  const plan = await findSubmittedPlan(req.params.id);
+  if (plan.status !== 'SUBMITTED') return res.status(409).json({ error: 'This graduation plan has already been decided' });
+  const student = await findPlanStudent(plan);
+  const context = await loadPlanningContext(student, plan.terms);
+
+  const review = { decision: value.decision, note: value.responseNote, decidedBy: req.user._id, decidedAt: new Date() };
+  const update = value.decision === 'ACCEPTED'
+    ? { $set: { status: 'ACCEPTED' }, $push: { reviews: review } }
+    : { $set: { status: 'DRAFT' }, $unset: { submittedAt: 1 }, $push: { reviews: review } };
+  // Matching the status makes a concurrent second decision fail instead of overwriting the first
+  const decided = await GraduationPlan.findOneAndUpdate({ _id: plan._id, status: 'SUBMITTED' }, update,
+    { returnDocument: 'after', runValidators: true }).populate('advisor', 'fullName email');
+  if (!decided) return res.status(409).json({ error: 'This graduation plan has already been decided' });
+  res.json(serializePlan(decided, student, context));
+}
+
+// #114 - Advising student: my graduation plan, once the Coordinator has accepted it
+export async function getMyGraduationPlan(req, res) {
+  const plan = await GraduationPlan.findOne({ student: req.user._id, status: 'ACCEPTED' }).populate('advisor', 'fullName email');
+  if (!plan) return res.status(404).json({ error: 'You do not have an accepted graduation plan yet' });
+  const student = await findPlanStudent(plan);
+  const serialized = serializePlan(plan, student, await loadPlanningContext(student, plan.terms));
+  // Earlier rejections were between the Advisor and the Coordinator; the student sees the acceptance
+  res.json({ ...serialized, reviews: serialized.reviews.slice(-1) });
 }
