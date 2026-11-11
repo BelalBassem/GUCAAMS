@@ -36,15 +36,17 @@ export default function StudentDetailPage() {
   const defaultList = advisor ? '/advising-students' : '/students'
   const candidate = params.get('from') ?? location.state?.from
   // Only return to one of our lists; preserve its search/filter/page query.
-  const origin = typeof candidate === 'string' && /^\/(students|advising-students)(\?[^#]*)?$/.test(candidate) ? candidate : defaultList
-  const back = { label: origin.split('?')[0] === '/advising-students' ? 'Advising Students' : 'Students', to: origin }
+  const origin = typeof candidate === 'string' && /^\/(students|advising-students|mandatory-removal-requests(?:\/[a-f\d]{24})?)(\?[^#]*)?$/.test(candidate) ? candidate : defaultList
+  const back = { label: origin.startsWith('/mandatory-removal-requests') ? 'Term exemption requests' : origin.split('?')[0] === '/advising-students' ? 'Advising Students' : 'Students', to: origin }
   const ready = Boolean(student && String(student.id) === studentId && !loading && !error && !notFound)
   const allowedTabs = ready ? studentTabsFor(user?.role, student.studentType, encodeURIComponent(studentId)) : []
   const selectedTab = tab ?? DEFAULT_STUDENT_TAB
   const selected = allowedTabs.find((item) => item.key === selectedTab)
   // Carry the source list in tab URLs, since the shared linked Tabs component
   // does not carry navigation state and refresh should retain the Back target.
-  const returnQuery = new URLSearchParams({ from: origin }).toString()
+  const returnParams = new URLSearchParams({ from: origin })
+  if (params.get('draftId')) returnParams.set('draftId', params.get('draftId'))
+  const returnQuery = returnParams.toString()
   const tabs = allowedTabs.map((item) => ({ ...item, to: `${item.to}?${returnQuery}` }))
 
   if (ready && !selected && allowedTabs.length) {
@@ -61,7 +63,7 @@ export default function StudentDetailPage() {
         title={ready ? student.fullName : 'Student details'}
         back={back}
         leading={ready ? <Avatar name={student.fullName} size="lg" /> : undefined}
-        badge={ready && student.workflowStatus ? <StatusBadge status={student.workflowStatus} /> : undefined}
+        badge={ready && selectedTab !== 'builder' && student.workflowStatus ? <StatusBadge status={student.workflowStatus} /> : undefined}
         meta={ready ? [
           <span key="id" className="font-mono">{student.studentId}</span>,
           student.email,

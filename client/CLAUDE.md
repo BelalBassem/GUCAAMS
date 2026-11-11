@@ -1,5 +1,15 @@
 # ACL Advising System - Frontend Agent Instructions
 
+## Mandatory-course clarification — 12 November 2026
+
+The user explicitly approved this frontend and backend plan: each approved mandatory-removal request excludes its course from scheduling for the matching student/draft/term. Hide approved courses from every selectable builder pool and its slot picker, including stale options and saved-selection fallbacks; keep the request history and explain the term-only exclusion. Remove the mistaken optional-to-schedule behavior. The backend returns no slots and rejects selection, while retaining atomic meeting/credit/seat release on approval. The academic completion requirement remains mandatory, and later terms use their own approvals and normal eligibility. Pending/rejected requests do not exclude courses. Keep the Mandatory Courses tab read-only, requests in Schedule Builder, existing roles, request formats and API paths. Update existing tests and run only focused backend checks and one browser test for this correction, superseding the broader verification commands below for this task. Human ownership remains unchanged; see ../MANDATORY_COURSE_HANDOFF.md.
+
+## Confirmed advising frontend integration — 12 November 2026
+
+Belal explicitly authorized frontend/shared-component work for #62–80 and the small backend draft-scoped request-history read endpoint. This task supersedes the frontend-only and page-ownership editing restrictions for that authorized scope; human ownership remains unchanged. Keep other unfinished routes disabled. Schedule Builder is separate from Schedule and uses real APIs even with mocks enabled. Follow ../MANDATORY_COURSE_HANDOFF.md and the real builder/mandatory-removal service contracts, rather than the superseded group-based mock proposal below. No processing/reopening, bachelor-project selection, extra-hours UI, offering duplication, live migration or database population is included.
+
+Use individual opaque slotIds with offeringId separate from courseId, full-course atomic replacement and expectedRevision. Every click autosaves; single-meeting components replace automatically, multi-meeting components have an explicit Change target. Server credits/validation are authoritative. Preserve exact-term preferences across mutation merges. Recover stale/uncertain saves by reading authoritative state before another deliberate change. Ready retains staff editing and student visibility. Do not introduce a blanket Pending-request sharing blocker. Removal submission is assigned-Advisor-only, decisions Coordinator-only, and both decision notes are required <=1,000 characters. Persistent status reads use the draft-scoped endpoint, never the Coordinator queue as an Advisor. Historical detail links must include draftId. Reuse Graphite & Ember primitives, compact rows/dividers, shared timetable selectable alternatives, viewport-sized dialogs and mobile meeting lists. Keep default decision-note limits unchanged for other workflows. Test with npm test / npm run test:e2e, lint and build. Playwright intercepts real API service paths and uses installed Chrome; it does not populate a database.
+
 ## Role of agent
 
 The role of this agent is **FRONTEND ONLY**. Work inside `client/`.
@@ -319,7 +329,7 @@ New and changed hub tabs:
 | --- | --- | --- | --- | --- | --- |
 | Overview (changed) | Advising summary card | all staff | advising | 59 | Alaa |
 | Schedule builder (`builder`) | Draft, courses, slots, validation, ready/process/reopen, bachelor project | Advisor, Coordinator | advising | 60, 62, 63, 70-82 | Omar |
-| Mandatory Courses (changed) | Request removal | Advisor | advising | 64 | Alaa |
+| Mandatory Courses | Read-only academic obligations; term-exemption requests originate in Schedule Builder | Advisor, Coordinator | advising | 61, 64 | Alaa |
 | Extra Hours (`extra-hours`) | Request, history, withdraw | Advisor, Coordinator | advising | 83, 95, 96 | Loay |
 | Graduation Plan (`graduation-plan`) | Plan editor, exit-exam request | Advisor | advising | 103-108 | Alaa |
 | Activity (`activity`) | That student's processing and reopening history | Coordinator, Administrator | advising | 123 | Alaa |
@@ -335,7 +345,7 @@ New and changed hub tabs:
 | 59 | Allowance: 34 h semesters 3-4, 30 h 5-6, 28 h 7, 24 h from 8. Probation: 25% less, rounded up, no increase. Bachelor eligibility: all semester 1-6 courses and all English including RPW; one or two failed semester 1-6 courses still eligible. Status is system-derived. |
 | 60 | Winter or Spring; with the project at most 2 core and 2 humanities (German, Seminar, Introduction to Management, Project Management), treated as extra hours. |
 | 62-63, 70-74 | Preferences shown but optional. Mandatory courses first and consume hours; when they use all hours nothing else is added without approved extra hours. Eligible courses exclude completed, unmet prerequisites and courses not offered this season. Meter: selected, allowed, extra, remaining. Incomplete drafts can be saved. |
-| 64-69 | Removal reasons: wrong designation (makeup eligibility), more than 157 hours, restricted CS/Math/Physics pair. Approval removes it from the mandatory list and any unprocessed draft. |
+| 64-69 | Term-exemption reasons: wrong designation (makeup eligibility), more than 157 hours, restricted CS/Math/Physics pair. Approval excludes the course from scheduling choices and slot selection for the requested term, exempts its mandatory-coverage check and releases selected meetings from its unprocessed draft. Request history remains visible. The course remains mandatory to complete; later terms require it normally. |
 | 75-78 | Slots show remaining capacity; no overlapping slots; capacity updates atomically, so show the server's refusal and refetch. |
 | 79-82 | Validation: missing mandatory courses, missing slots, prerequisites, unpublished offerings, clashes, capacity, hours. Ready only when complete with no blocking issue. Process blocked by a Pending slot change or an unresolved approval or payment choice. Reopen needs a reason and returns the schedule to Draft, hidden from the student. |
 | 83-97 | Probation: no extra hours. At most 34 total; +3 above the allowance unless graduating within a year. Repeated hour EGP 1,000, new hour EGP 800. Approval does not activate hours. Pay now (wallet with enough balance, or sandbox gateway; no card data stored) or defer to the next installment (activates immediately, never also charged). Statuses: Awaiting Payment Choice, Paid, Deferred to Next Installment, Failed, Cancelled, Refunded. Withdraw only before approval. |

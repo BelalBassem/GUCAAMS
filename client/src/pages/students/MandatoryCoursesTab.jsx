@@ -18,7 +18,7 @@ const FAILED_COLUMNS = [...COLUMNS, { key: 'grade', header: 'Latest grade', mono
 
 // Mandatory Courses tab of the student detail hub (req 61): the failed and
 // unattended courses the server names as mandatory-course candidates, never
-// inferred from grades here. Read-only in Sprint 1.
+// inferred from grades here. Term exemptions belong in Schedule Builder.
 //
 // student: { id, fullName, studentType }
 export default function MandatoryCoursesTab({ student }) {
@@ -53,15 +53,15 @@ export default function MandatoryCoursesTab({ student }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-section font-semibold text-ink-strong">Mandatory courses</h2>
-          <p className="text-small text-ink-muted">Failed or never-taken courses recommended at least two semesters before {student.fullName}'s current semester. Courses in the assigned current schedule are excluded.</p>
+          <p className="text-small text-ink-muted">Failed or never-taken courses from earlier curriculum semesters. Courses in the assigned current schedule are excluded.</p>
           <p className="mt-1 text-small text-ink-muted">A pending registration without an assigned schedule does not remove a failed or never-taken course from this list.</p>
           <p className="mt-1 text-small text-ink-muted">The full backlog is shown. A course can only be registered when it is available in the appropriate season.</p>
         </div>
-        <Badge tone="outline" dot={false}>Read-only</Badge>
+        <Badge tone="outline" dot={false}>Academic obligations</Badge>
       </div>
       <ElectiveProgress progress={data?.electiveProgress} />
-      <Alert tone="info" title="Viewing mandatory courses.">
-        Advisors and Coordinators can view these courses. Removal requests are not available in this sprint.
+      <Alert tone="info" title="Term-specific scheduling exceptions">
+        These courses remain mandatory until completed. The assigned Advisor can request an exemption in Schedule Builder. Coordinator approval excludes the course from scheduling for that term only. It remains mandatory in later terms.
       </Alert>
       {isPending || error ? (
         <DataTable columns={COLUMNS} loading={isPending} error={error} onRetry={refetch} errorTitle="Couldn't load mandatory courses" caption="Mandatory-course candidates" />

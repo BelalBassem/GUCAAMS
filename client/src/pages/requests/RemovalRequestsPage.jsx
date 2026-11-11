@@ -1,0 +1,143 @@
+import { useQuery } from '@tanstack/react-query'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import PageHeader from '../../components/PageHeader.jsx'
+import DataTable from '../../components/DataTable.jsx'
+import FilterBar from '../../components/FilterBar.jsx'
+import DateRangeFilter from '../../components/DateRangeFilter.jsx'
+import StatusBadge from '../../components/StatusBadge.jsx'
+import Select from '../../components/ui/Select.jsx'
+import Field from '../../components/ui/Field.jsx'
+import Button from '../../components/ui/Button.jsx'
+import { getRemovalRequests } from '../../services/mandatoryRemovalService.js'
+import { getAdvisors } from '../../services/advisorService.js'
+import { REQUEST_STATUS } from '../../utils/statuses.js'
+import { formatDateTime } from '../../utils/formatters.js'
+import { isValidDateRange } from '../../utils/dateRange.js'
+
+export default function RemovalRequestsPage() {
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const page = Math.max(1, Number(params.get('page')) || 1)
+  const range = { from: params.get('fromDate') ?? '', to: params.get('toDate') ?? '' }
+  const filters = Object.fromEntries(
+    ['search', 'status', 'advisorId', 'fromDate', 'toDate'].filter((key) => params.get(key)).map((key) => [key, params.get(key)]),
+  )
+  const query = useQuery({
+    queryKey: ['removal-requests', { ...filters, page }],
+    queryFn: () => getRemovalRequests({ ...filters, page, limit: 25 }),
+    enabled: isValidDateRange(range),
+    retry: false,
+  })
+  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors })
+  const setFilters = (changes) =>
+    setParams((previous) => {
+      const next = new URLSearchParams(previous)
+      for (const [key, value] of Object.entries(changes)) {
+        if (value) next.set(key, value)
+        else next.delete(key)
+      }
+      if (!('page' in changes)) next.delete('page')
+      return next
+    })
+  const advisorOptions = new Map((advisors.data ?? []).map((advisor) => [advisor.id, { value: advisor.id, label: advisor.fullName }]))
+  for (const row of query.data?.requests ?? []) if (row.advisor) advisorOptions.set(row.advisor.id, { value: row.advisor.id, label: row.advisor.fullName })
+  if (filters.advisorId && !advisorOptions.has(filters.advisorId))
+    advisorOptions.set(filters.advisorId, { value: filters.advisorId, label: 'Selected Advisor' })
+  const columns = [
+    {
+      key: 'student',
+      header: 'Student',
+      render: (row) => (
+        <span className="flex flex-col py-2">
+          <strong className="font-medium">{row.student?.fullName ?? 'Unavailable student'}</strong>
+          <span className="font-mono text-caption text-ink-muted">{row.student?.studentId}</span>
+        </span>
+      ),
+    },
+    {
+      key: 'course',
+      header: 'Course',
+      render: (row) => (
+        <span className="flex flex-col py-2">
+          <span className="font-mono text-small">{row.course?.code}</span>
+          <span className="text-caption text-ink-muted">{row.course?.name}</span>
+        </span>
+      ),
+    },
+    { key: 'advisor', header: 'Requesting Advisor', render: (row) => row.advisor?.fullName ?? 'Unavailable Advisor' },
+    { key: 'academicTerm', header: 'Term', render: (row) => row.academicTerm?.name ?? 'Unavailable term' },
+    { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
+    { key: 'submittedAt', header: 'Submitted', render: (row) => formatDateTime(row.submittedAt) },
+  ]
+  return (
+    <>
+      <PageHeader
+        title="Mandatory-course term exemptions"
+        breadcrumbs={[{ label: 'Students', to: '/students' }, { label: 'Term exemption requests' }]}
+        meta={['Approval exempts scheduling for the requested term only. The course remains mandatory to complete.']}
+      />
+      <FilterBar
+        search={{ value: filters.search ?? '', onChange: (search) => setFilters({ search }), placeholder: 'Search student ID, course code or Advisor' }}
+        filters={[
+          {
+            key: 'status',
+            label: 'Status',
+            options: Object.values(REQUEST_STATUS)
+              .filter((status) => status !== REQUEST_STATUS.WITHDRAWN)
+              .map((status) => ({ value: status, label: status[0] + status.slice(1).toLowerCase() })),
+          },
+        ]}
+        values={filters}
+        onChange={(key, value) => setFilters({ [key]: value })}
+        onClear={() => setParams({})}
+        active={Boolean(filters.advisorId || range.from || range.to)}
+      >
+        <details className="w-full border-t border-line pt-2">
+          <summary className="w-fit cursor-pointer text-small font-medium">Filters{filters.advisorId || range.from || range.to ? ' · active' : ''}</summary>
+          <div className="mt-3 flex flex-wrap items-end gap-4">
+            <Field label="Advisor" className="min-w-48">
+              {(props) => (
+                <Select
+                  {...props}
+                  value={filters.advisorId ?? ''}
+                  placeholder="Any Advisor"
+                  options={[...advisorOptions.values()]}
+                  onChange={(event) => setFilters({ advisorId: event.target.value })}
+                />
+              )}
+            </Field>
+            <DateRangeFilter label="Submitted" value={range} onChange={(value) => setFilters({ fromDate: value.from, toDate: value.to })} />
+            {advisors.error ? (
+              <span className="text-small text-crimson-ink">
+                Advisor list unavailable.{' '}
+                <Button size="sm" variant="ghost" onClick={advisors.refetch}>
+                  Retry
+                </Button>
+              </span>
+            ) : null}
+          </div>
+        </details>
+      </FilterBar>
+      <DataTable
+        columns={columns}
+        rows={isValidDateRange(range) ? (query.data?.requests ?? []) : []}
+        loading={query.isPending && isValidDateRange(range)}
+        error={query.error}
+        onRetry={query.refetch}
+        caption="Mandatory-course term exemption requests"
+        empty={{
+          title: isValidDateRange(range) ? 'No matching requests' : 'Correct the submission dates',
+          description: 'Adjust or clear the filters to see more requests.',
+          action: page > 1 ? <Button onClick={() => setFilters({ page: '1' })}>First page</Button> : null,
+        }}
+        page={query.data?.page ?? page}
+        pageSize={query.data?.limit ?? 25}
+        total={query.data?.total ?? 0}
+        onPageChange={(next) => setFilters({ page: String(next) })}
+        onRowClick={(row) => navigate(`/mandatory-removal-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}
+        rowLabel={(row) => `Open ${row.student?.fullName}'s ${row.course?.code} request`}
+      />
+    </>
+  )
+}

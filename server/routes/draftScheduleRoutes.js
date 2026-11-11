@@ -5,6 +5,7 @@ import {
 } from '../controllers/draftScheduleController.js';
 import { findDraftSchedule, getDraftSchedule, getDraftCourseOptions, getDraftCourseSlots,
   putDraftCourseSlots, getDraftValidation, readyDraftSchedule } from '../controllers/advisingScheduleController.js';
+import { listDraftMandatoryRemovalRequests } from '../controllers/mandatoryCourseRemovalRequestController.js';
 
 const router = Router();
 
@@ -25,5 +26,6 @@ router.post('/:draftId/ready-for-review', requireAuth, requireRole('advisor', 'c
 router.get('/:draftId/mandatory-courses', requireAuth, requireRole('advisor', 'coordinator'), listDraftMandatoryCourses);
 router.put('/:draftId/mandatory-courses', requireAuth, requireRole('advisor', 'coordinator'), saveDraftMandatoryCourses);
 router.post('/:draftId/mandatory-removal-requests', requireAuth, requireRole('advisor'), createMandatoryCourseRemovalRequest);
+router.get('/:draftId/mandatory-removal-requests', requireAuth, requireRole('advisor', 'coordinator'), listDraftMandatoryRemovalRequests);
 
 export default router;

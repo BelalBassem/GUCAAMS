@@ -63,8 +63,8 @@ export const ROUTES = [
   { path: '/slot-change-requests/:requestId', load: () => import('../pages/requests/SlotChangeReviewPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change request', enabled: false, owner: 'Omar', reqs: '47, 48' },
   { path: '/graduation-plans', load: () => import('../pages/graduation/GraduationPlansPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation Plans', group: 'Requests', icon: 'flag', enabled: false, owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
   { path: '/graduation-plans/:planId', load: () => import('../pages/graduation/GraduationPlanDetailPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation plan', enabled: false, owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
-  { path: '/mandatory-removal-requests', load: () => import('../pages/requests/RemovalRequestsPage.jsx'), roles: [COORDINATOR], label: 'Removal Requests', group: 'Requests', icon: 'clipboard', enabled: false, owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
-  { path: '/mandatory-removal-requests/:requestId', load: () => import('../pages/requests/RemovalRequestDetailPage.jsx'), roles: [COORDINATOR], label: 'Removal request', enabled: false, owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
+  { path: '/mandatory-removal-requests', load: () => import('../pages/requests/RemovalRequestsPage.jsx'), roles: [COORDINATOR], label: 'Term Exemptions', group: 'Requests', icon: 'clipboard', owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
+  { path: '/mandatory-removal-requests/:requestId', load: () => import('../pages/requests/RemovalRequestDetailPage.jsx'), roles: [COORDINATOR], label: 'Term exemption request', owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
   { path: '/extra-hours-requests', load: () => import('../pages/extraHours/ExtraHoursRequestsPage.jsx'), roles: [COORDINATOR], label: 'Extra-hours Requests', group: 'Requests', icon: 'clock', enabled: false, owner: 'Loay', reqs: '84, 85, 86, 87' },
   { path: '/extra-hours-requests/:requestId', load: () => import('../pages/extraHours/ExtraHoursRequestDetailPage.jsx'), roles: [COORDINATOR], label: 'Extra-hours request', enabled: false, owner: 'Loay', reqs: '84, 85, 86, 87' },
 

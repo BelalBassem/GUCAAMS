@@ -116,17 +116,18 @@ export function validateBuilder(context, state) {
   issues.push(...capacityIssues(seats, { drafts: projectedDrafts }).filter((issue) => seen.has(issue.slotId)));
 
   // Optional hours cannot manufacture a reason to omit a fitting mandatory course.
-  const selectedMandatoryHours = selected.filter((row) => row.course && isMandatory(row.course, context, academic))
+  const selectedMandatoryHours = selected.filter((row) => row.course && isMandatory(row.course, context, academic)
+    && !academic.mandatoryExemptions.has(idOf(row.course)))
     .reduce((sum, row) => sum + creditHours(row.course), 0);
   const electiveSelections = selected.filter((row) => isElective(row.course));
   const overdueQuota = Math.min(academic.electiveProgress?.overdueCount ?? 0, academic.electiveLimit);
   const selectedMandatoryElectives = electiveSelections.slice().sort((a, b) => creditHours(a.course) - creditHours(b.course)).slice(0, overdueQuota);
   const mandatoryHours = selectedMandatoryHours + selectedMandatoryElectives.reduce((sum, row) => sum + creditHours(row.course), 0);
   const mandatoryRemaining = credits.allowed === null ? null : credits.allowed - mandatoryHours;
-  for (const course of options.mandatory.filter((row) => !ids.includes(row.offeringId))) {
+  for (const course of options.mandatory.filter((row) => !row.mandatoryExemptForTerm && !ids.includes(row.offeringId))) {
     const fits = mandatoryRemaining !== null && course.creditHours <= mandatoryRemaining;
     add(fits ? 'MISSING_MANDATORY_COURSE' : 'MANDATORY_OVER_ALLOWANCE', fits
-      ? 'This mandatory course fits before optional courses; select it or obtain approved removal.'
+      ? 'This mandatory course fits before optional courses; select it or obtain an approved exemption for this term.'
       : 'This mandatory course remains outstanding beyond the mandatory credit allowance.',
     { courseId: course.courseId, offeringId: course.offeringId }, fits ? 'ERROR' : 'WARNING');
   }
@@ -160,6 +161,7 @@ export function builderResponse(context, state, validation = validateBuilder(con
     return { offeringId, courseId: course ? idOf(course) : null, code: course?.code ?? null, name: course?.name ?? null,
       creditHours: course ? creditHours(course) : null,
       mandatory: course ? isMandatory(course, context, state.academic) : false,
+      mandatoryExemptForTerm: course ? state.academic.mandatoryExemptions.has(idOf(course)) : false,
       slots: draft.selectedMeetings.filter((row) => idOf(row.offeringId) === offeringId).map((reference) => {
         const meeting = state.seats.meetings.find((row) => row.slotId === reference.slotId);
         return meeting ? serializeSelectedMeeting(meeting) : { slotId: reference.slotId, unavailable: true };
@@ -178,6 +180,7 @@ export async function getBuilder(draftId, actor) {
 export function availableSlots(context, state, offeringId) {
   const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
   if (!offering) throw advisingError(404, 'OFFERING_NOT_FOUND', 'Course offering not found in this draft term');
+  if (state.academic.mandatoryExemptions.has(idOf(offering.course))) return { offeringId, eligible: false, slots: [] };
   const occupied = seatOccupants(state.seats);
   const current = new Set(context.draft.selectedMeetings.map((row) => row.slotId));
   const otherMeetings = state.seats.meetings.filter((row) => idOf(row.courseOffering) !== offeringId && current.has(row.slotId));
@@ -221,9 +224,12 @@ export async function saveCourseSlots(draftId, actor, offeringId, slotIds, expec
     const before = context.draft;
     const previous = before.selectedMeetings.filter((row) => idOf(row.offeringId) === offeringId).map((row) => row.slotId).sort();
     const incoming = [...slotIds].sort();
+    const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
+    if (incoming.length && offering?.course && state.academic.mandatoryExemptions.has(idOf(offering.course))) {
+      throw advisingError(409, 'COURSE_INELIGIBLE', 'This course is excluded from scheduling by an approved removal request for this term');
+    }
     const removingOnly = incoming.every((slotId) => previous.includes(slotId));
     if (!removingOnly) {
-      const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
       if (!offering) throw advisingError(404, 'OFFERING_NOT_FOUND', 'Course offering not found');
       if (offering.publicationStatus !== 'published' || courseEligibility(offering.course, context, state.academic)) {
         throw advisingError(409, 'COURSE_INELIGIBLE', 'Choose an eligible published course for this draft');
@@ -239,7 +245,6 @@ export async function saveCourseSlots(draftId, actor, offeringId, slotIds, expec
     const other = new Set((before.nonMandatoryOfferingIds ?? []).map(idOf));
     mandatory.delete(offeringId); other.delete(offeringId);
     if (incoming.length) {
-      const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
       (offering?.course && isMandatory(offering.course, context, state.academic) ? mandatory : other).add(offeringId);
     }
     after.mandatoryOfferingIds = [...mandatory].sort(); after.nonMandatoryOfferingIds = [...other].sort();
