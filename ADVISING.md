@@ -2,20 +2,104 @@
 
 Compiled: 8 October 2026.
 
-## Confirmed project implementation rules — 9 October 2026
+## Confirmed project rules — updated 11 November 2026
 
-These user-confirmed backend rules take precedence for this project. They are not revisions to the published university policies quoted below.
+These user-confirmed rules take precedence for this project where they differ from earlier project wording or the published university-policy material below. The attendance, course-selection and review-workflow clarifications were reported by the user after discussion with the TA and confirmed on 11 November 2026. The numerical allowances come from requirement #59 in [ACL Requirements - Functional Requirements-3.csv](<ACL Requirements - Functional Requirements-3.csv>); related requirements are identified below. These are project requirements, not revisions to published university policy or claims that the application already implements them.
 
-- Probation advising begins when unrounded course-hour-weighted GPA exceeds 3.7. F/FF/FA/FX/FC/ABS each have value 5.0; F/FF/FA/FX allow makeup, FC/ABS do not.
+### Standing rules retained from earlier confirmations
+
+- Probation advising begins when unrounded course-hour-weighted GPA is **3.70 or above**, consistent with requirement #59 and the later confirmed project contract. This supersedes the earlier strict `> 3.7` wording. F/FF/FA/FX/FC/ABS each have value 5.0; F/FF/FA/FX allow makeup, FC/ABS do not.
 - Three distinct required/registered courses unpassed after their original second-makeup cycle cause FAILED_COURSES advising. Winter 2026's cycle ends at Summer Makeup 2027. The published first-makeup trigger below is not the project's configured trigger.
 - Missing registrations, early drops, attendance failures and missed semesters contribute through their courses to that same threshold, without separate reasons. Unregistered courses have no fabricated grade or AcademicRecord.
-- One overdue unpassed prerequisite independently causes PREREQUISITE_BLOCKED when it blocks a required current-semester course without approval. Coursework A+ through D requires explicit assigned-advisor approval; instructor exemptions are recorded. Registration approvals remain required during the first year.
+- An overdue prerequisite independently causes PREREQUISITE_BLOCKED when it blocks a required current-semester course without an applicable exemption. Whether it blocks must follow the valid-prior-attendance rule below; an unpassed grade alone does not establish a prerequisite block. Instructor exemptions remain recorded. Registration approvals remain required during the first year.
 - Intake prefixes repeat Winter/Spring/Summer. Prefix modulo 3 equal to 2 causes SPRING_INTAKE; Winter/Summer alone does not. The current anchor is 70 = Winter 2026.
 - Later-curriculum courses taken early cause ADVANCED_COURSES. Multiple reasons coexist. Corrections resolve calculated reasons while retaining history, and never automatically return a student to normal.
 
-See [the backend standing handoff](server/STUDENT_STANDING_HANDOFF.md) for models, APIs, commands, demonstration calendar dates and rollout. Fees, load limits, exclusion, improvement and advising schedule construction remain outside this implementation.
+The earlier backend standing implementation did not implement advising schedule construction or load limits. Documenting the required behavior here does not implement it. See [the backend standing handoff](server/STUDENT_STANDING_HANDOFF.md) for its models, APIs, commands, demonstration calendar dates and rollout. Fees, exclusion and improvement remain outside that earlier implementation.
 
-This document collects the explicitly stated advising rules from the supplied research and the two additional cases confirmed by the user. Public GUC policies, faculty-specific practices, and user-confirmed cases retain their source and scope. It covers undergraduate advising at the German University in Cairo.
+### Mandatory courses and prerequisite eligibility
+
+Requirements #61 and #63 and the TA clarification establish the following:
+
+- Mandatory obligations include required curriculum courses the student failed or did not take, unless an approved removal applies.
+- Display the mandatory-course candidates without automatically enrolling the student in the entire backlog. The candidate list and the courses selected for this term are distinct.
+- A prerequisite is satisfied through **valid attendance during a previous attempt**; passing the course is not required for this attendance-based eligibility pathway.
+- Registration alone does not establish attendance. A never-attended course or an attempt disqualified or dropped because of attendance does not satisfy the prerequisite. Selecting the prerequisite for the first time in the current term does not count as previous attendance.
+- A particular coursework grade or separate Advisor approval is not required for the normal valid-attendance pathway. This supersedes the earlier project rule requiring passing coursework plus explicit assigned-Advisor approval to proceed despite a failed prerequisite.
+- Attendance-based eligibility does not convert a failed course into a pass, remove its outstanding completion obligation, or change its recorded grade or GPA treatment. Existing makeup and elective rules otherwise remain unchanged.
+
+**Example:** Math 1 is a prerequisite for Math 2. A student previously attended Math 1 with valid attendance but failed it. They may repeat Math 1 and take Math 2 in the same term, subject to the other scheduling constraints. If they never attended Math 1, selecting both courses for the first time does not satisfy the prerequisite.
+
+### Selecting courses for the current term
+
+The Advisor builds the schedule manually using the following sequence, consistent with requirements #62–63 and #70–78:
+
+1. Establish which mandatory candidates are offered in the target term and academically eligible under the attendance-based prerequisite rule.
+2. Display eligible mandatory courses oldest first, using their original curriculum semester rather than the date of a later repeat attempt.
+3. Let the Advisor choose the actual mandatory courses within the permitted load.
+4. Consider newer or other eligible courses using the remaining hours. Other eligible courses exclude already completed courses, unmet prerequisites and courses not offered in the selected season; eligibility also follows semester progression and published offerings (#70).
+5. Assign the required lecture, tutorial and lab components, respecting capacity and timetable constraints.
+
+Oldest-first is a **recommended priority**, not an enforced prohibition against choosing a newer eligible course. Mandatory courses are considered before other courses and consume the student's available hours. If the mandatory selection consumes all permitted hours, another course requires usable approved extra hours.
+
+Unavailable courses remain outstanding. Leaving a course out of this term's selection does not itself waive its academic requirement. Formal removal of a mandatory designation follows the Coordinator approval process (#64–69); any additional approval needed to defer an offered mandatory course remains an open point.
+
+Student scheduling preferences concern days, time ranges, groups and notes, rather than selecting the required course list. Display them during preparation, but do not let them override academic, capacity or timetable constraints. Preferences are optional; their absence does not block draft creation (#62).
+
+### Credit-hour allowances
+
+Requirement #59 specifies the following project allowances, expressed in hours:
+
+| Student semester | Standard allowance | Probation allowance |
+| --- | ---: | ---: |
+| 3–4 | 34 | 26 |
+| 5–6 | 30 | 23 |
+| 7 | 28 | 21 |
+| 8 onward | 24 | 18 |
+
+`Probation allowance = ceil(standard allowance × 0.75)`
+
+For example, 75% of 34 is 25.5, which rounds up to 26. A semester-13 student falls under "8 onward": 24 standard hours or 18 on probation. Requirement #59 does not specify semesters 1–2; no allowance is inferred for them. The table does not establish an equivalence between these hours and the ECTS figures in the public-policy material below.
+
+The related extra-hours rules remain applicable:
+
+- Probation students cannot receive an increase or extra hours (#59, #83).
+- Other students may not exceed 34 total hours. A student not graduating within one year may add at most three hours above the standard allowance. A student graduating within one year may add hours up to the same 34-hour maximum (#83). How the system determines graduation within one year remains unspecified.
+- Coordinator approval alone does not activate extra hours or add the courses to the usable schedule (#87). Activation requires the applicable successful payment or confirmed deferral to the next installment. Deferral creates the outstanding charge and must not also charge the wallet or gateway (#90–92).
+- Display selected, allowed, extra and remaining hours while building the schedule (#73). Distinguish approval from activation when determining the hours actually usable.
+
+### Draft creation, sharing and editable student review
+
+The preparation flow is:
+
+`Create hidden Draft → select courses and slots → validate → share as Ready for Student Review`
+
+- Create the working schedule for the advising student and target term. The initial Draft is hidden from the student and editable by authorized staff.
+- The Advisor can save unfinished work and resume it later (#74).
+- Sharing requires a complete, valid schedule with its required courses and components assigned and no blocking validation issue (#79–80). Validation covers missing mandatory courses, missing required slots, prerequisites, unpublished offerings, clashes, capacity and permitted credit hours.
+- Marking the schedule **Ready for Student Review** makes it visible to the student. The student has read-only access to the timetable and can provide feedback or submit the applicable requests; they do not directly edit courses or slots.
+- **The Advisor retains editing access while the schedule is Ready for Student Review.** Ready for Student Review enables student visibility; it does not lock Advisor editing. Student feedback and Advisor edits do not automatically return it to Draft.
+
+This explicitly supersedes the earlier interpretation that Ready for Student Review locks staff editing. Requirement #80's read-only access applies to the student. Workflow status is derived from the draft, requests, approvals, settlement decision and processing actions, rather than manually selected as an arbitrary status (#59).
+
+### Requests, final confirmation, processing and reopening
+
+The review and finalization flow is:
+
+`Student feedback → Advisor handles changes and raises required Coordinator requests → decisions and settlement → updated schedule → student's final okay → processing`
+
+1. The student reviews the shared schedule and gives feedback, including requests concerning slots, mandatory-course removal or extra hours. The Advisor handles ordinary permitted scheduling changes and raises formal Coordinator requests where required. A new slot-change request is subject to the review-state and advising-deadline conditions in #40.
+2. Mandatory-removal and extra-hours requests follow their respective Coordinator decisions. Approved mandatory removal removes the course from the mandatory list and the applicable unprocessed schedule; rejection leaves the obligation mandatory (#69). Approved extra hours still require settlement before activation (#87–92).
+3. The Advisor incorporates approved changes, maintains valid component allocations and presents the updated final schedule. Slot approvals must recheck seats and clashes and update the schedule and capacities atomically; the schedule remains Ready for Student Review (#48).
+4. **The student must give their final okay before processing**, as clarified by the user after the TA discussion. No additional approval-reset, locking or automatic-reconfirmation rule is specified for the unlikely case of Advisor edits after that final okay.
+5. Authorized staff process only a valid schedule. Processing is blocked by a Pending slot-change request, an unresolved required approval or payment choice, or another blocking validation issue (#79, #81). The selected load must remain within the currently usable allowance and activated extra hours.
+6. Processing finalizes the schedule. The student may view and download it but cannot submit a new pre-processing slot-change request (#81).
+7. Record processing and reopening automatically in history, including student ID, action, schedule version, staff name, GUC email and role, date and time, and reopening reason when applicable (#123).
+8. Reopening a processed schedule requires a reason, returns it to **Draft**, and hides it from the student until it is completed, validated and marked Ready for Student Review again (#82). It retains the activity history and follows the same preparation, review and confirmation cycle.
+
+## Published university-policy material and earlier research
+
+The sections below retain the public GUC sources, faculty-specific scope and earlier user-confirmed cases collected on 8 October 2026. They do not independently verify the newer project rules above. Where the project contract differs, use the confirmed project rules for this application while preserving the attribution of the public-policy material.
 
 The university's [Policies and Regulations page](https://www.guc.edu.eg/en/policies_regulations.aspx) links the general study and make-up regulations cited below. The make-up document states that it became effective with the Winter 2015 make-up exams; the compilation date above is not a policy revision date.
 
@@ -95,7 +179,7 @@ GUC lists advising and probation separately in its [Berlin Semester Exchange eli
 
 Under the [General Study Regulations, Academic Probation section](https://www.guc.edu.eg/docs/content/policiesandregulations/general_study_regulations.pdf#page=24), probation registration requires a designated adviser's consultation and approval. Load reduction may be advised. Two subsequent probation semesters are allowed; insufficient improvement can lead to program change or exclusion, with a one-calendar-year readmission restriction after exclusion.
 
-The numerical probation-entry condition is not treated as a confirmed rule here: the supplied research identifies conflicting wording about the direction of the GPA comparison. No replacement comparison is inferred.
+The public research identifies conflicting wording about the direction of the GPA comparison and does not resolve it. For this project, requirement #59 and the confirmed contract above explicitly use unrounded **GPA ≥ 3.70**; that project decision is not presented as a correction to the published university text.
 
 ## 9. Pharmacy and Biotechnology practices
 
@@ -116,16 +200,29 @@ Its [Probation Committee page](https://pbt.guc.edu.eg/en/student_support_develop
 
 Advising students and students on probation are ineligible for the [GUC Berlin Semester Exchange Program](https://www.guc.edu.eg/en/featured_items/berlin_semester_abroad_program/semester_exchange_program.aspx). The [GUC Double Degree Program](https://guc.edu.eg/en/featured_items/berlin_semester_abroad_program/double_degree_program.aspx) also expressly excludes advising students and requires applicants to be free of probation.
 
-## 11. Rules not established by the supplied material
+## 11. Public-policy gaps and remaining project decisions
 
-The supplied research and user additions do not establish:
+### Limits of the public research
 
-- A fixed minimum or maximum advising credit allowance, or a credit table based on failures or GPA.
+The public research alone does not establish:
+
+- A fixed advising-specific credit table or numerical probation-load reduction. Requirement #59 establishes the project's table and 75% formula separately above.
 - An exact numerical condition or automatic timeline for returning from advising to mainstream status.
-- An unambiguous probation-entry GPA comparison.
-- A mandatory timetable-conflict priority between repeated and mainstream courses.
+- An unambiguous probation-entry GPA comparison. The project separately fixes the boundary at GPA ≥ 3.70.
+- A mandatory timetable-conflict priority between repeated and mainstream courses. The TA-confirmed oldest-first project recommendation is not a published universal priority or an enforced selection order.
 - A complete schedule-generation algorithm, course-count limit, or universal adviser-to-student ratio.
-- Whether Spring entry or taking later-semester courses early automatically changes status, or how long that status lasts.
+- Whether Spring entry or taking later-semester courses early automatically changes status, or how long that status lasts. The project's confirmed classification rules remain separately attributed above.
 - An advising-specific exemption from add/drop rules or a separate maximum duration for advising status.
 
-These remain unspecified rather than being converted into additional regulations.
+### Remaining project decisions
+
+The following remain unspecified and must not be filled in with assumptions:
+
+- Advising deadlines and overrides for draft creation, staff editing, sharing, processing and reopening. The existing #40 deadline for student slot-change requests does not itself settle every staff action's deadline.
+- The standard allowance for semesters 1–2.
+- How to determine that a student is graduating within one year for the #83 exception.
+- What evidence establishes valid prior attendance for ambiguous academic records; do not treat registration alone or an unverified grade-code mapping as proof.
+- Any additional approval requirements for deferring an offered mandatory course, including how unscheduled candidates affect mandatory-coverage validation. This does not change the confirmed recommendation to display older eligible courses first or the formal mandatory-removal process.
+- Behavior if the Advisor edits after the student's final okay. No new rule is introduced for this case.
+
+These gaps remain explicit rather than being converted into additional regulations or implementation claims.
