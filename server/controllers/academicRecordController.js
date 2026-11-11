@@ -8,61 +8,14 @@ import AcademicTerm from '../models/termModel.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import PDFDocument from 'pdfkit';
 import { remainingCurriculumCourses, projectTranscript } from '../config/academicHistory.js';
-import { PASSING_GRADES, FAILURE_GRADES, normalizeGermanGrade } from '../config/studentGpa.js';
+import { PASSING_GRADES, normalizeGermanGrade } from '../config/studentGpa.js';
 import { readAssignedSchedule } from './generatedScheduleReadService.js';
 
 import { calculateElectiveProgress } from '../config/electiveProgress.js';
 
-// Mandatory-course candidates (#61)
-const MANDATORY_PASSING_GRADES = new Set(PASSING_GRADES);
-const MANDATORY_FAILURE_GRADES = new Set(FAILURE_GRADES);
-const normalizeGrade = normalizeGermanGrade;
-const isMandatoryElective = (course) => String(course.courseType ?? '').trim().toUpperCase() === 'ELECTIVE';
-const idOf = (value) => String(value?._id ?? value);
-const invalidMandatoryHistory = (course, detail) => {
-  throw Object.assign(new Error(`Academic history for ${course.code} ${detail}`), { status: 409 });
-};
-const isEmptyGrade = (grade) => grade == null || (typeof grade === 'string' && !grade.trim());
-const isUnattendedPlaceholder = (record) => record.status === 'unattended'
-  && isEmptyGrade(record.grade) && isEmptyGrade(record.courseworkGrade)
-  && !record.assessmentHistory?.length && !record.gradeCorrections?.length;
+import { isEmptyGrade, latestMandatoryAttempt, mandatoryOutcome, mandatoryCurriculumSemester } from '../config/mandatoryCourses.js';
 
-function mandatoryAttemptOrder(record, course) {
-  const period = (term) => {
-    const start = term?.termStart == null ? NaN : new Date(term.termStart).getTime();
-    const end = term?.termEnd == null ? NaN : new Date(term.termEnd).getTime();
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) invalidMandatoryHistory(course, 'has a missing or invalid assessment term.');
-    return [end, start];
-  };
-  const enrollment = period(record.term);
-  const assessments = (record.assessmentHistory ?? []).map((assessment) => {
-    if (![0, 1, 2].includes(assessment.attemptNumber)) invalidMandatoryHistory(course, 'has an invalid assessment attempt number.');
-    return { order: [...period(assessment.term), assessment.attemptNumber] };
-  }).sort((a, b) => compareAttemptOrder(b.order, a.order));
-  const latest = assessments[0]?.order ?? [...enrollment, 0];
-  // Calendar periods determine attempt order. Entry/correction timestamps do not.
-  return [...latest.slice(0, 2), ...enrollment, latest[2], idOf(record)];
-}
-function compareAttemptOrder(a, b) {
-  for (let index = 0; index < a.length; index++) {
-    const difference = typeof a[index] === 'number' ? a[index] - b[index] : a[index].localeCompare(b[index]);
-    if (difference) return difference;
-  }
-  return 0;
-}
-function latestMandatoryAttempt(records, course) {
-  const attempts = records.filter((record) => !isUnattendedPlaceholder(record))
-    .map((record) => ({ record, order: mandatoryAttemptOrder(record, course) }));
-  attempts.sort((a, b) => compareAttemptOrder(b.order, a.order));
-  return attempts[0]?.record ?? null;
-}
-function mandatoryOutcome(record, course) {
-  if (!record) return { type: 'unattended' };
-  const grade = normalizeGrade(record.grade);
-  if (MANDATORY_FAILURE_GRADES.has(grade)) return { type: 'failed', grade };
-  if (record.status === 'completed' && MANDATORY_PASSING_GRADES.has(grade)) return { type: 'passed' };
-  invalidMandatoryHistory(course, 'has an attempted course without a recognized final grade.');
-}
+const idOf = (value) => String(value?._id ?? value);
 
 export async function getMandatoryCourseCandidates(req, res, next) {
   try {
@@ -128,13 +81,8 @@ export async function getMandatoryCourseCandidates(req, res, next) {
     for (const course of majorCourses) {                                  // each course once
       const id = course._id.toString();
       const courseRecords = recordsByCourse.get(id) ?? [];
-      const semester = course.recommendedSemesters
-        ?.find((entry) => String(entry.major) === String(student.major))?.semester;
-
-      if (course.isArchived) continue;
-      if (!(Number.isInteger(semester) && semester > 0 && semester <= student.currentSemester - 2)) continue;
+      if (mandatoryCurriculumSemester(course, student.major, student.currentSemester) === null) continue;
       if (scheduledCourseIds.has(id)) continue;
-      if (isMandatoryElective(course)) continue;
 
       const outcome = mandatoryOutcome(latestMandatoryAttempt(courseRecords.filter((record) => !isPendingRegistration(record)), course), course);
       if (outcome.type === 'passed') continue;

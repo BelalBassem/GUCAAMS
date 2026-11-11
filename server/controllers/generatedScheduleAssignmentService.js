@@ -11,6 +11,8 @@ import { CAPACITIES, NORMAL_CAPACITIES, idOf, sameCohort, scheduleError, validat
 import { termState } from './generatedScheduleTemplateService.js';
 import { lockStudentsForAcademicRecords } from './academicRecordWriteService.js';
 import { readStandingContext, recalculateLockedStudentStanding } from './studentStandingService.js';
+import DraftSchedule from '../models/draftScheduleModel.js';
+import { readSeatState, capacityIssues } from '../config/advisingSeats.js';
 
 const plain = (document) => document.toObject ? document.toObject() : document;
 const subgroupCapacity = Math.min(NORMAL_CAPACITIES.TUTORIAL, NORMAL_CAPACITIES.LAB);
@@ -110,6 +112,8 @@ export async function assignCohort(cohort) {
     students.sort((a, b) => compare(String(a.studentId ?? ''), String(b.studentId ?? '')) || compare(idOf(a), idOf(b)));
     const byStudent = new Map(schedules.map((entry) => [idOf(entry.student), entry]));
     const documents = [];
+    const advisingSeats = await DraftSchedule.exists({ academicTerm: cohort.academicTerm, 'selectedMeetings.0': { $exists: true } }).session(session)
+      ? await readSeatState(cohort.academicTerm, session) : null;
     let unchangedCount = 0;
     for (const student of students) {
       const existing = byStudent.get(idOf(student));
@@ -119,7 +123,9 @@ export async function assignCohort(cohort) {
         continue;
       }
       const selections = declarations.find((row) => idOf(row.student) === idOf(student))?.selections ?? [];
-      const compatible = (groupNumber, tutorialNumber) => selectionsFitSchedule(selections, state.electives.find((row) => sameTutorial(row, { ...cohort, groupNumber, tutorialNumber })));
+      const compatible = (groupNumber, tutorialNumber) => selectionsFitSchedule(selections, state.electives.find((row) => sameTutorial(row, { ...cohort, groupNumber, tutorialNumber })))
+        && (!advisingSeats || !capacityIssues(advisingSeats, { assignments: [...schedules, ...documents.map(plain),
+          { ...cohort, student: student._id, groupNumber, tutorialNumber }] }).length);
       const group = groups.filter((entry) => entry.count < NORMAL_CAPACITIES.LECTURE
         && [...entry.subgroups.values()].some((child) => child.count < subgroupCapacity && compatible(entry.number, child.number)))
         .sort((a, b) => a.count - b.count || a.number - b.number)[0];

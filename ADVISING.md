@@ -37,12 +37,14 @@ The Advisor builds the schedule manually using the following sequence, consisten
 1. Establish which mandatory candidates are offered in the target term and academically eligible under the attendance-based prerequisite rule.
 2. Display eligible mandatory courses oldest first, using their original curriculum semester rather than the date of a later repeat attempt.
 3. Let the Advisor choose the actual mandatory courses within the permitted load.
-4. Consider newer or other eligible courses using the remaining hours. Other eligible courses exclude already completed courses, unmet prerequisites and courses not offered in the selected season; eligibility also follows semester progression and published offerings (#70).
-5. Assign the required lecture, tutorial and lab components, respecting capacity and timetable constraints.
+4. Consider eligible non-mandatory courses from the student's **current curriculum semester** using the remaining hours. Earlier unfinished required courses belong in the mandatory pool, and future-semester courses are excluded from this builder. Core courses must match the student's odd/even semester parity: a semester-6 student cannot take an overdue semester-5 course. Every candidate needs a published offering in the draft's exact term (#70).
+5. Choose individual lecture, tutorial and lab meetings, respecting capacity and timetable constraints. Choices may mix groups independently, including meetings within one component. Two component hours require one weekly meeting; an odd remaining hour requires one alternating meeting. Validate meeting counts and recurrence, not inferred lecture topics.
 
-Oldest-first is a **recommended priority**, not an enforced prohibition against choosing a newer eligible course. Mandatory courses are considered before other courses and consume the student's available hours. If the mandatory selection consumes all permitted hours, another course requires usable approved extra hours.
+Oldest-first is a **recommended priority**, not an enforced prohibition against choosing a newer eligible course. Draft edits may occur in any order. Mandatory priority is enforced when sharing: calculate the remaining allowance after selected mandatory courses, before optional hours. An omitted offered, academically eligible mandatory course that fits that space blocks sharing; optional courses cannot displace it. If the omitted course exceeds that space, report an outstanding obligation without blocking sharing. A fitting course that cannot be scheduled because of clashes or missing seats requires approved mandatory removal before sharing. If selected mandatory courses consume all permitted hours, another course requires usable activated extra hours.
 
-Unavailable courses remain outstanding. Leaving a course out of this term's selection does not itself waive its academic requirement. Formal removal of a mandatory designation follows the Coordinator approval process (#64–69); any additional approval needed to defer an offered mandatory course remains an open point.
+Unavailable courses remain outstanding. A course excluded by academic eligibility, season or publication is not required for this term's mandatory-coverage check. Academic eligibility and slot availability are separate: an otherwise eligible mandatory course with no usable slots remains visible. Formal removal follows Coordinator approval (#64–69), which removes its selected meetings and releases seats and credit atomically; rejection leaves the obligation unchanged.
+
+Elective obligations remain pooled quotas with substitute choices, including permanent distinct passes in archived courses. Do not turn a failed elective identity into a mandatory retake. Keep semester-9-onward eligibility, existing per-term/choice-block limits and exact-term published elective offerings. Apply mandatory priority to offered choices that can fill overdue elective quotas; course-removal approval does not invent a waiver of the pooled quota.
 
 Student scheduling preferences concern days, time ranges, groups and notes, rather than selecting the required course list. Display them during preparation, but do not let them override academic, capacity or timetable constraints. Preferences are optional; their absence does not block draft creation (#62).
 
@@ -67,6 +69,7 @@ The related extra-hours rules remain applicable:
 - Other students may not exceed 34 total hours. A student not graduating within one year may add at most three hours above the standard allowance. A student graduating within one year may add hours up to the same 34-hour maximum (#83). How the system determines graduation within one year remains unspecified.
 - Coordinator approval alone does not activate extra hours or add the courses to the usable schedule (#87). Activation requires the applicable successful payment or confirmed deferral to the next installment. Deferral creates the outstanding charge and must not also charge the wallet or gateway (#90–92).
 - Display selected, allowed, extra and remaining hours while building the schedule (#73). Distinguish approval from activation when determining the hours actually usable.
+- This builder initially has zero activated extra hours until a trusted approval/settlement source is integrated. Pending requests alone do not increase the usable allowance and do not independently prevent sharing a schedule within it. Extra-hours processing/payment workflows remain separate work.
 
 ### Draft creation, sharing and editable student review
 
@@ -75,10 +78,12 @@ The preparation flow is:
 `Create hidden Draft → select courses and slots → validate → share as Ready for Student Review`
 
 - Create the working schedule for the advising student and target term. The initial Draft is hidden from the student and editable by authorized staff.
-- The Advisor can save unfinished work and resume it later (#74).
+- Draft creation uses the active, non-archived term and requires `advisingStart <= server receipt time < advisingEnd`, including repeated Create requests. Editing and sharing an existing draft require a non-archived term without another advising-window cutoff. Existing student-request deadlines remain separate.
+- Every successful meeting edit saves unfinished work for later resumption (#74). The first selected meeting adds the full course credit once; removing the last meeting removes the course from this timetable without waiving a mandatory obligation. Saved draft meetings reserve seats immediately, with no automatic expiry. Failed replacements keep original seats, and stale revisions are refused.
 - Sharing requires a complete, valid schedule with its required courses and components assigned and no blocking validation issue (#79–80). Validation covers missing mandatory courses, missing required slots, prerequisites, unpublished offerings, clashes, capacity and permitted credit hours.
 - Marking the schedule **Ready for Student Review** makes it visible to the student. The student has read-only access to the timetable and can provide feedback or submit the applicable requests; they do not directly edit courses or slots.
 - **The Advisor retains editing access while the schedule is Ready for Student Review.** Ready for Student Review enables student visibility; it does not lock Advisor editing. Student feedback and Advisor edits do not automatically return it to Draft.
+- Ready edits keep visibility even while components are being revised; return the current validation issues. Student access remains read-only. Slot-change requests preserve the actual individual meetings rather than inventing one shared group per component.
 
 This explicitly supersedes the earlier interpretation that Ready for Student Review locks staff editing. Requirement #80's read-only access applies to the student. Workflow status is derived from the draft, requests, approvals, settlement decision and processing actions, rather than manually selected as an arbitrary status (#59).
 
@@ -218,11 +223,11 @@ The public research alone does not establish:
 
 The following remain unspecified and must not be filled in with assumptions:
 
-- Advising deadlines and overrides for draft creation, staff editing, sharing, processing and reopening. The existing #40 deadline for student slot-change requests does not itself settle every staff action's deadline.
+- Deadlines and overrides for processing and reopening. Creation's advising window and existing-draft editing/sharing access are confirmed above; the existing #40 student-request deadline remains separate.
 - The standard allowance for semesters 1–2.
 - How to determine that a student is graduating within one year for the #83 exception.
 - What evidence establishes valid prior attendance for ambiguous academic records; do not treat registration alone or an unverified grade-code mapping as proof.
-- Any additional approval requirements for deferring an offered mandatory course, including how unscheduled candidates affect mandatory-coverage validation. This does not change the confirmed recommendation to display older eligible courses first or the formal mandatory-removal process.
+- The exact restricted CS/Math/Physics pairs that support a mandatory-removal request are not enumerated. They require Coordinator judgment rather than an invented automatic pair catalogue. Mandatory coverage and over-allowance omissions otherwise follow the confirmed rule above.
 - Behavior if the Advisor edits after the student's final okay. No new rule is introduced for this case.
 
 These gaps remain explicit rather than being converted into additional regulations or implementation claims.

@@ -14,6 +14,7 @@ import ElectiveSchedule from '../models/electiveScheduleModel.js';
 import Declaration from '../models/electiveDeclarationModel.js';
 import Approval from '../models/prerequisiteApprovalModel.js';
 import Lock from '../models/offeringTermLockModel.js';
+import DraftSchedule from '../models/draftScheduleModel.js';
 import { emptyDays } from '../config/generatedTimetable.js';
 
 export const id = (n) => n.toString(16).padStart(24, '0');
@@ -53,7 +54,7 @@ export function electiveFixture(t) {
   const tutorial = { _id: id(81), ...cohort, groupNumber: 1, tutorialNumber: 1, plannedStudentCount: 1, publicationStatus: 'draft', offeringIds: [id(20)], ...emptyDays(), __v: 0 };
   lecture.monday[0].everyWeek = { courseOffering: id(20), componentType: 'LECTURE', room: rooms[0]._id, instructor: offerings[0].instructors[0] };
   tutorial.monday[1].everyWeek = { courseOffering: id(20), componentType: 'TUTORIAL', room: rooms[4]._id, instructor: offerings[0].instructors[1] };
-  const store = new Map([[User, [student]], [Course, courses], [Major, [major]], [Term, [term,
+  const store = new Map([[DraftSchedule, []], [User, [student]], [Course, courses], [Major, [major]], [Term, [term,
     { _id: id(99), name: 'Summer Makeup 2027', termStart: '2027-08-01Z', termEnd: '2027-08-31Z', makeupAttemptNumber: 2, makeupForTerms: [id(1)] }]],
   [Record, []], [Offering, offerings], [Room, rooms], [Lecture, [lecture]], [Tutorial, [tutorial]],
   [Assignment, [{ _id: id(82), ...cohort, student: id(3), groupNumber: 1, tutorialNumber: 1 }]], [ElectiveSchedule, []], [Declaration, []], [Approval, []]]);

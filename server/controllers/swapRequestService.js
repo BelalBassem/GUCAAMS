@@ -9,6 +9,7 @@ import User from '../models/userModel.js';
 import { withOfferingTermTransaction, CURRICULUM_LOCK_ID } from '../config/offeringTransactions.js';
 import { idOf } from '../config/generatedTimetable.js';
 import { selectionsFitSchedule } from '../config/electiveTimetable.js';
+import { assertNormalSeatCapacity } from '../config/advisingSeats.js';
 import { lockStudentsForAcademicRecords } from './academicRecordWriteService.js';
 import {
   readAssignedSchedule, readTemplateSessions, eligibleSchedulePairs, timetableFromSessions, scheduleSlots,
@@ -506,6 +507,7 @@ async function executeSwap(session, studentId, receivedAt, { context, request, r
     { _id: scheduleId, student: owner, academicTerm: term._id, ...current }, { $set: next }, { session })).matchedCount === 1;
   if (!await move(request.originalAssignment.studentSchedule, request.student, to, from)) throw requestChanged();
   if (!await move(assignment._id, studentId, from, to)) throw requestChanged();
+  await assertNormalSeatCapacity(term._id, session);
   // The completer's own OPEN request no longer describes their schedule.
   const ownRequest = await SwapRequest.findOne({ student: studentId, academicTerm: term._id, status: 'OPEN' })
     .select('_id __v').session(session).lean();

@@ -1,0 +1,29 @@
+import { Router } from 'express';
+import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
+import {
+  createDraftSchedule, listDraftMandatoryCourses, saveDraftMandatoryCourses, createMandatoryCourseRemovalRequest,
+} from '../controllers/draftScheduleController.js';
+import { findDraftSchedule, getDraftSchedule, getDraftCourseOptions, getDraftCourseSlots,
+  putDraftCourseSlots, getDraftValidation, readyDraftSchedule } from '../controllers/advisingScheduleController.js';
+
+const router = Router();
+
+// Capture a trusted receipt time before authentication or any database work.
+function captureReceivedAt(req, res, next) {
+  req.draftScheduleReceivedAt = new Date();
+  next();
+}
+
+router.post('/', captureReceivedAt, requireAuth, requireRole('advisor', 'coordinator'), createDraftSchedule);
+router.get('/', requireAuth, requireRole('advisor', 'coordinator'), findDraftSchedule);
+router.get('/:draftId', requireAuth, requireRole('advisor', 'coordinator'), getDraftSchedule);
+router.get('/:draftId/course-options', requireAuth, requireRole('advisor', 'coordinator'), getDraftCourseOptions);
+router.get('/:draftId/courses/:offeringId/slots', requireAuth, requireRole('advisor', 'coordinator'), getDraftCourseSlots);
+router.put('/:draftId/courses/:offeringId/slots', requireAuth, requireRole('advisor', 'coordinator'), putDraftCourseSlots);
+router.get('/:draftId/validation', requireAuth, requireRole('advisor', 'coordinator'), getDraftValidation);
+router.post('/:draftId/ready-for-review', requireAuth, requireRole('advisor', 'coordinator'), readyDraftSchedule);
+router.get('/:draftId/mandatory-courses', requireAuth, requireRole('advisor', 'coordinator'), listDraftMandatoryCourses);
+router.put('/:draftId/mandatory-courses', requireAuth, requireRole('advisor', 'coordinator'), saveDraftMandatoryCourses);
+router.post('/:draftId/mandatory-removal-requests', requireAuth, requireRole('advisor'), createMandatoryCourseRemovalRequest);
+
+export default router;

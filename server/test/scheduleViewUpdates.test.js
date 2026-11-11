@@ -5,7 +5,7 @@ import { emptyDays } from '../config/generatedTimetable.js';
 import { serializeTemplateSessions, coursesFromSessions, eligibleSchedulePairs, studentScheduleResponse } from '../controllers/generatedScheduleReadService.js';
 import { addSessionCapacities, getCourseOfferingSchedule } from '../controllers/courseOfferingScheduleController.js';
 import { createSchedulePdf } from '../config/schedulePdf.js';
-import { buildNotificationSeedPlan } from '../seedNotifications.js';
+import { buildNotificationSeedPlan } from '../seeds/seedNotifications.js';
 import { ROLES } from '../models/userModel.js';
 import AcademicTerm from '../models/termModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
@@ -16,6 +16,7 @@ import Room from '../models/roomModel.js';
 import Major from '../models/majorModel.js';
 import ElectiveSchedule from '../models/electiveScheduleModel.js';
 import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
+import DraftSchedule from '../models/draftScheduleModel.js';
 import { getMyRegisteredCourses, downloadMySchedule, getStudentSchedule } from '../controllers/scheduleController.js';
 import offeringRoutes from '../routes/courseOfferingRoutes.js';
 import scheduleRoutes from '../routes/scheduleRoutes.js';
@@ -140,7 +141,8 @@ test('offering schedule returns every simultaneous option and live subgroup occu
     mock.method(CourseOffering, 'find', () => query([offering])), mock.method(AcademicTerm, 'findById', () => query(term)),
     mock.method(Lecture, 'find', () => query([lecture1])), mock.method(Tutorial, 'find', () => query([tutorial11, tutorial12])),
     mock.method(ElectiveSchedule, 'find', () => query([])), mock.method(ElectiveDeclaration, 'find', () => query([])),
-    mock.method(StudentSchedule, 'find', () => query([assignment])), mock.method(Room, 'find', () => query([room])), mock.method(Major, 'find', () => query([major]))];
+    mock.method(StudentSchedule, 'find', () => query([assignment])), mock.method(DraftSchedule, 'find', () => query([])),
+    mock.method(Room, 'find', () => query([room])), mock.method(Major, 'find', () => query([major]))];
   try {
     const res = response(); await getCourseOfferingSchedule({ params: { id: String(offering._id) } }, res, (error) => { throw error; });
     assert.equal(res.body.sessions.length, 5); assert.equal(res.body.slots.length, 5);

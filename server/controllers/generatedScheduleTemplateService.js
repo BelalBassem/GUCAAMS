@@ -8,6 +8,7 @@ import AcademicTerm from '../models/termModel.js';
 import Major from '../models/majorModel.js';
 import User, { STUDENT_ROLES } from '../models/userModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
+import { assertNoDraftTemplateReferences } from '../config/advisingSeats.js';
 import Room from '../models/roomModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { TEACHING_SLOTS } from '../config/teachingTimetable.js';
@@ -28,6 +29,8 @@ export const termState = async (termId, session) => ({
 });
 
 async function assertCohortEditable(cohort, state, session) {
+  await assertNoDraftTemplateReferences(cohort.academicTerm, [...state.lectures, ...state.tutorials, ...state.electives]
+    .filter((row) => sameCohort(row, cohort)).map((row) => row._id), session);
   if ([...state.lectures, ...state.tutorials, ...state.electives].some((entry) => sameCohort(entry, cohort) && entry.publicationStatus === 'published')
       || await StudentSchedule.exists({ academicTerm: cohort.academicTerm, major: cohort.major,
         semesterNumber: cohort.semesterNumber }).session(session)) {
@@ -169,6 +172,9 @@ export async function getTemplate(kind, id) {
 export async function deleteCohortTemplates(cohort) {
   return withOfferingTermTransaction(cohort.academicTerm, async (session) => {
     await availableCohort(cohort, session);
+    const state = await termState(cohort.academicTerm, session);
+    await assertNoDraftTemplateReferences(cohort.academicTerm, [...state.lectures, ...state.tutorials, ...state.electives]
+      .filter((row) => sameCohort(row, cohort)).map((row) => row._id), session);
     if (await StudentSchedule.exists(cohort).session(session)) {
       throw scheduleError('Student schedules reference this cohort; its templates cannot be deleted', 'STUDENT_SCHEDULE_REFERENCED');
     }

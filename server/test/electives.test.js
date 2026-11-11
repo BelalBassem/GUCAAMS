@@ -6,7 +6,7 @@ import { calculateElectiveProgress } from '../config/electiveProgress.js';
 import { calculateStudentStanding } from '../config/studentStanding.js';
 import { electiveMeetingConflict, flattenElectiveSchedule, validateElectiveSchedules } from '../config/electiveTimetable.js';
 import { declarationAllowance } from '../config/electiveDeclaration.js';
-import { seedElectives, planElectiveSeed, electiveSeedCourses } from '../seedElectives.js';
+import { seedElectives, planElectiveSeed, electiveSeedCourses } from '../seeds/seedElectives.js';
 import { generateElectives, publishElectives, getElectiveSchedule, editElectives, deleteElectives } from '../controllers/electiveScheduleService.js';
 import { getElectiveDeclaration, saveElectiveDeclaration, dropDeclaredElective } from '../controllers/electiveDeclarationService.js';
 import { setAcademicRecordGrade, createEnrollments } from '../controllers/academicRecordWriteService.js';
@@ -29,10 +29,22 @@ import Tutorial from '../models/tutorialScheduleTemplateModel.js';
 import Assignment from '../models/studentScheduleModel.js';
 import Declaration from '../models/electiveDeclarationModel.js';
 import ElectiveSchedule from '../models/electiveScheduleModel.js';
+import DraftSchedule from '../models/draftScheduleModel.js';
+import { templateMeetings } from '../config/advisingSeats.js';
 
 const asOf = new Date('2026-10-10T00:00:00Z');
 const choices = [{ blockNumber: 1, offeringId: id(21) }, { blockNumber: 2, offeringId: id(22) }];
 const save = (revision = 0, selections = choices, date = asOf) => saveElectiveDeclaration(id(3), { revision, selections }, { asOf: date });
+
+test('normal elective registration rolls back when advising drafts hold the last alternative seats', async (t) => {
+  const f = await prepared(t);
+  const meetings = templateMeetings({ electives: rows(f, ElectiveSchedule), offerings: f.offerings });
+  const meeting = meetings.find((row) => row.componentType === 'TUTORIAL' && row.courseOffering === id(21));
+  for (let n = 0; n < 10; n++) rows(f, DraftSchedule).push({ _id: id(20000 + n), academicTerm: id(1), student: id(21000 + n),
+    selectedMeetings: [{ slotId: meeting.slotId, offeringId: id(21) }] });
+  await assert.rejects(save(), (error) => error.status === 409 && error.code === 'CAPACITY_EXCEEDED');
+  assert.equal(rows(f, Declaration).length, 0); assert.equal(rows(f, Record).length, 0);
+});
 const rows = (f, Model) => f.store.get(Model);
 const progress = (f, extra = {}) => calculateElectiveProgress({ student: f.student, major: f.major, courses: f.courses,
   records: rows(f, Record), terms: rows(f, Term), asOf, ...extra });
@@ -255,6 +267,7 @@ async function routeRequest(router, { role = 'normal_student', method = 'GET', u
 }
 test('HTTP routes enforce authentication, roles, semester guards, body validation and declaration revisions', async (t) => {
   const f = await prepared(t); const old = process.env.JWT_SECRET; t.after(() => { if (old === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = old; });
+  t.mock.timers.enable({ apis: ['Date'], now: asOf.getTime() });
   assert.equal((await routeRequest(declarationRoutes, { token: false })).status, 401);
   assert.equal((await routeRequest(declarationRoutes, { method: 'PUT', body: { selections: choices } })).status, 400);
   assert.equal((await routeRequest(declarationRoutes, { method: 'PUT', body: { revision: 0, selections: choices } })).status, 200);
@@ -351,7 +364,7 @@ test('only available blocks are required and semesters beyond ten allow a single
 });
 
 test('read-only verification confirms samples and detects broken references without writing', async (t) => {
-  const { verifyElectives } = await import('../verifyElectives.js');
+  const { verifyElectives } = await import('../seeds/verifyElectives.js');
   const f = electiveFixture(t); f.courses.forEach((course) => { course.code = `TEST${course.code}`; });
   rows(f, Major).push({ _id: id(200), name: 'Digital Media Engineering and Technology', faculty: id(90) });
   for (const offering of f.offerings) for (const instructor of offering.instructors) rows(f, User).push({ _id: instructor.userId, role: 'staff' });

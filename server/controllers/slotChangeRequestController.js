@@ -58,6 +58,7 @@ function toDecisionResponse(response) {
     decidedAt: response.decidedAt,
     decidedBy: decidedBy?.fullName ? { fullName: decidedBy.fullName, role: decidedBy.role } : null,
     replacementGroup: response.replacementGroup ?? null,
+    ...(response.replacementSlots ? { replacementSlots: response.replacementSlots } : {}),
   };
 }
 
@@ -70,6 +71,7 @@ export function toSlotChangeResponse(request, student, advisor) {
     course: { id: request.course, code: request.courseCode, name: request.courseName },
     componentType: request.componentType,
     currentGroup: request.currentGroup,
+    ...(request.currentSlots ? { currentSlots: request.currentSlots } : {}),
     note: request.note,
     submittedAt: request.submittedAt,
     withdrawnAt: request.withdrawnAt ?? null,
@@ -104,7 +106,9 @@ export async function getMySlotChangeOptions(req, res, next) {
           code: course.code,
           name: course.name,
           components: COMPONENT_TYPES.filter((type) => type in (course.components ?? {}))
-            .map((type) => ({ type, group: course.components[type] ?? null })),
+            .map((type) => ({ type,
+              group: course.components[type]?.groupId ? course.components[type] : null,
+              slots: course.components[type]?.slots ?? null })),
         }))
         : [],
     });
@@ -131,7 +135,7 @@ export async function createSlotChangeRequest(req, res, next) {
 
       const course = schedule.courses.find((entry) => String(entry.courseId) === value.courseId);
       const group = course?.components?.[value.componentType];
-      if (!group) {
+      if (!group || (Array.isArray(group.slots) && !group.slots.length)) {
         throw refusal(400, 'NO_CURRENT_SLOT', 'Pick a course component that is in your schedule.',
           { fieldErrors: { componentType: 'Pick a component that is in your schedule.' } });
       }
@@ -153,7 +157,9 @@ export async function createSlotChangeRequest(req, res, next) {
         courseCode: course.code,
         courseName: course.name,
         componentType: value.componentType,
-        currentGroup: { groupId: group.groupId, groupNumber: group.groupNumber, meetings: group.meetings ?? [] },
+        ...(group.slots ? { currentSlots: group.slots } : {
+          currentGroup: { groupId: group.groupId, groupNumber: group.groupNumber, meetings: group.meetings ?? [] },
+        }),
         note: value.note,
         submittedAt: now,
       }], { session });

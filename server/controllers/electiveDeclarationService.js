@@ -13,6 +13,7 @@ import { lockStudentForAcademicRecords, validateEnrollment, enrollmentOrigin } f
 import { readStandingContext, recalculateLockedStudentStanding } from './studentStandingService.js';
 import { dependencyBlocks } from '../config/studentStanding.js';
 import { readTemplateSessions, readAssignedSchedule, scheduleSlots } from './generatedScheduleReadService.js';
+import { assertNormalSeatCapacity } from '../config/advisingSeats.js';
 
 async function activeTerm(session = null) {
   const term = await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).session(session).lean();
@@ -133,6 +134,7 @@ export async function saveElectiveDeclaration(studentId, { selections, revision 
     const declaration = saved ?? new ElectiveDeclaration({ student: studentId, academicTerm: term._id });
     declaration.selections = final; declaration.revision += 1;
     await declaration.save({ session });
+    await assertNormalSeatCapacity(term._id, session);
     await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'ELECTIVE_DECLARATION' });
   }, { lockCurriculum: true });
   return getElectiveDeclaration(studentId, { asOf });

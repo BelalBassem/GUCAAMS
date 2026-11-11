@@ -1,0 +1,292 @@
+import mongoose from 'mongoose';
+import DraftSchedule from '../models/draftScheduleModel.js';
+import User from '../models/userModel.js';
+import AcademicTerm from '../models/termModel.js';
+import Preference from '../models/preferenceModel.js';
+import { idOf, HOUR_FIELDS } from '../config/generatedTimetable.js';
+import { meetingsOverlap, meetingTimes } from '../config/teachingTimetable.js';
+import { readSeatState, seatOccupants, capacityIssues } from '../config/advisingSeats.js';
+import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { courseEligibility, courseOptions, readAdvisingEligibility, creditSummary, isMandatory } from '../config/advisingEligibility.js';
+import { creditHours } from '../config/graduationPlanning.js';
+import { isElective } from '../config/electiveProgress.js';
+
+export const DRAFT = 'DRAFT';
+export const READY_FOR_STUDENT_REVIEW = 'READY_FOR_STUDENT_REVIEW';
+export const advisingError = (status, code, message, details = {}) => Object.assign(new Error(message), { status, code, ...details });
+export const normalizeDraft = (draft) => ({ ...draft, status: draft.status ?? DRAFT, revision: draft.revision ?? 0,
+  selectedMeetings: draft.selectedMeetings ?? [] });
+const selectedIds = (draft) => [...new Set([...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? []),
+  ...(draft.selectedMeetings ?? []).map((row) => row.offeringId)].map(idOf))];
+
+export async function readBuilderContext(draftId, actor, session = null) {
+  const saved = await DraftSchedule.findById(draftId).session(session).lean();
+  if (!saved) throw advisingError(404, 'DRAFT_NOT_FOUND', 'Draft schedule not found');
+  const student = await User.findById(saved.student).session(session).lean();
+  if (!student) throw advisingError(404, 'STUDENT_NOT_FOUND', 'Student not found');
+  if (!['advisor', 'coordinator'].includes(actor.role)
+    || (actor.role === 'advisor' && idOf(student.assignedAdvisor) !== idOf(actor))) {
+    throw advisingError(403, 'NOT_ASSIGNED_ADVISOR', 'Only the currently assigned Advisor or a Coordinator can access this draft');
+  }
+  if (!student.isActive || student.role !== 'advising_student' || !mongoose.isObjectIdOrHexString(student.major)) {
+    throw advisingError(409, 'INVALID_ADVISING_STUDENT', 'An active advising student with a major is required');
+  }
+  const term = await AcademicTerm.findById(saved.academicTerm).session(session).lean();
+  if (!term || term.termStart == null || !Number.isFinite(new Date(term.termStart).getTime())) throw advisingError(409, 'INVALID_DRAFT_TERM', 'The draft academic term is unavailable');
+  return { draft: normalizeDraft(saved), student, term };
+}
+
+export async function readBuilderState(context, session = null) {
+  const academic = await readAdvisingEligibility(context, session);
+  const seats = await readSeatState(context.draft.academicTerm, session);
+  return { academic, seats, options: courseOptions(context, academic, seats.offerings) };
+}
+
+export function serializeSelectedMeeting(meeting) {
+  return { slotId: meeting.slotId, sourceTemplateId: meeting.sourceTemplateId, sourceKind: meeting.sourceKind,
+    offeringId: idOf(meeting.courseOffering), componentType: meeting.componentType,
+    day: meeting.day, slot: meeting.slot, weekPattern: meeting.weekPattern, ...meetingTimes(meeting),
+    room: idOf(meeting.room), roomLocation: meeting.roomLocation ?? null,
+    instructor: meeting.instructor ?? null, groupNumber: meeting.groupNumber,
+    tutorialNumber: meeting.tutorialNumber ?? null, blockNumber: meeting.blockNumber ?? null };
+}
+
+export function validateBuilder(context, state) {
+  const { draft, student, term } = context;
+  const { academic, seats, options } = state;
+  const credits = creditSummary(draft, student, seats.offerings);
+  const issues = [];
+  const add = (code, message, fields = {}, severity = 'ERROR') => issues.push({ code, severity, message, ...fields });
+  const ids = selectedIds(draft);
+  const selected = seats.offerings.filter((offering) => ids.includes(idOf(offering)));
+  const selectedCourses = new Set(selected.filter((offering) => offering.course).map((offering) => idOf(offering.course)));
+  const selectedMeetings = [];
+  const seen = new Set();
+  const offeringLists = [...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? [])].map(idOf);
+  if (new Set(offeringLists).size !== offeringLists.length) add('DUPLICATE_COURSE', 'A course offering may only appear once in the selected course lists.');
+  if (!ids.length) add('EMPTY_SCHEDULE', 'Select at least one course before sharing.');
+  if (term.isArchived) add('DRAFT_TERM_ARCHIVED', 'The draft term is archived.');
+  if (credits.allowed === null) add('CREDIT_ALLOWANCE_UNCONFIGURED', 'The credit allowance for semesters 1–2 is not configured.');
+  else if (credits.selected > credits.allowed) add('CREDIT_LIMIT_EXCEEDED', 'The selected courses exceed the currently usable allowance.');
+  for (const offeringId of ids) {
+    const offering = selected.find((row) => idOf(row) === offeringId);
+    if (!offering?.course) { add('OFFERING_UNAVAILABLE', 'The selected course offering is missing.', { offeringId }); continue; }
+    const course = offering.course;
+    const fields = { courseId: idOf(course), offeringId };
+    if (offering.publicationStatus !== 'published' || idOf(offering.term) !== idOf(draft.academicTerm)) {
+      add('OFFERING_UNPUBLISHED', 'The selected offering must be published for the draft term.', fields);
+    }
+    const eligibility = courseEligibility(course, context, academic);
+    if (eligibility) add(eligibility, 'The selected course is no longer academically eligible.', fields);
+    for (const corequisite of course.corequisites ?? []) if (!academic.passed.has(idOf(corequisite)) && !selectedCourses.has(idOf(corequisite))
+      && !academic.approvals.some((approval) => idOf(approval.course) === idOf(course) && idOf(approval.prerequisite) === idOf(corequisite))) {
+      add('COREQUISITE_UNMET', 'Select the required concurrent course or establish completion/exemption.', { ...fields, corequisiteId: idOf(corequisite) });
+    }
+    if (Object.values(HOUR_FIELDS).some((field) => !Number.isSafeInteger(course[field]) || course[field] < 0) || creditHours(course) <= 0) {
+      add('INVALID_COURSE_HOURS', 'Course component hours must be valid positive-total integers.', fields);
+      continue;
+    }
+    const meetings = [];
+    for (const reference of draft.selectedMeetings.filter((row) => idOf(row.offeringId) === offeringId)) {
+      if (seen.has(reference.slotId)) { add('DUPLICATE_SLOT', 'A meeting may only be selected once.', { ...fields, slotId: reference.slotId }); continue; }
+      seen.add(reference.slotId);
+      const meeting = seats.meetings.find((row) => row.slotId === reference.slotId && idOf(row.courseOffering) === offeringId);
+      if (!meeting || meeting.publicationStatus !== 'published') {
+        add('SLOT_UNAVAILABLE', 'A selected meeting is missing or unpublished.', { ...fields, slotId: reference.slotId }); continue;
+      }
+      if (!meeting.roomValid) add('SLOT_ROOM_UNAVAILABLE', 'A selected meeting needs an existing room of the correct type.', { ...fields, slotId: reference.slotId });
+      meetings.push(meeting); selectedMeetings.push(meeting);
+    }
+    for (const [componentType, field] of Object.entries(HOUR_FIELDS)) {
+      const components = meetings.filter((meeting) => meeting.componentType === componentType);
+      const weekly = components.filter((meeting) => meeting.weekPattern === 'EVERY_WEEK').length;
+      const alternating = components.length - weekly;
+      const expectedWeekly = Math.floor(course[field] / 2); const expectedAlternating = course[field] % 2;
+      if (weekly < expectedWeekly || alternating < expectedAlternating) add('MISSING_REQUIRED_SLOTS',
+        `${course.code}: ${componentType} needs ${expectedWeekly} weekly and ${expectedAlternating} alternating meetings.`, { ...fields, componentType });
+      if (weekly > expectedWeekly || alternating > expectedAlternating) add('EXCESS_COMPONENT_SLOTS',
+        `${course.code}: too many ${componentType} meetings.`, { ...fields, componentType });
+    }
+  }
+  for (let i = 0; i < selectedMeetings.length; i++) for (let j = i + 1; j < selectedMeetings.length; j++) {
+    if (meetingsOverlap(selectedMeetings[i], selectedMeetings[j])) add('TIMETABLE_CLASH', 'Selected meetings overlap in a teaching week.',
+      { slotId: selectedMeetings[i].slotId, conflictingSlotId: selectedMeetings[j].slotId });
+  }
+  const projectedDrafts = [...seats.drafts.filter((row) => idOf(row) !== idOf(draft)), draft];
+  issues.push(...capacityIssues(seats, { drafts: projectedDrafts }).filter((issue) => seen.has(issue.slotId)));
+
+  // Optional hours cannot manufacture a reason to omit a fitting mandatory course.
+  const selectedMandatoryHours = selected.filter((row) => row.course && isMandatory(row.course, context, academic))
+    .reduce((sum, row) => sum + creditHours(row.course), 0);
+  const electiveSelections = selected.filter((row) => isElective(row.course));
+  const overdueQuota = Math.min(academic.electiveProgress?.overdueCount ?? 0, academic.electiveLimit);
+  const selectedMandatoryElectives = electiveSelections.slice().sort((a, b) => creditHours(a.course) - creditHours(b.course)).slice(0, overdueQuota);
+  const mandatoryHours = selectedMandatoryHours + selectedMandatoryElectives.reduce((sum, row) => sum + creditHours(row.course), 0);
+  const mandatoryRemaining = credits.allowed === null ? null : credits.allowed - mandatoryHours;
+  for (const course of options.mandatory.filter((row) => !ids.includes(row.offeringId))) {
+    const fits = mandatoryRemaining !== null && course.creditHours <= mandatoryRemaining;
+    add(fits ? 'MISSING_MANDATORY_COURSE' : 'MANDATORY_OVER_ALLOWANCE', fits
+      ? 'This mandatory course fits before optional courses; select it or obtain approved removal.'
+      : 'This mandatory course remains outstanding beyond the mandatory credit allowance.',
+    { courseId: course.courseId, offeringId: course.offeringId }, fits ? 'ERROR' : 'WARNING');
+  }
+  if (draft.semesterNumber >= 9) {
+    if (!academic.electiveProgress?.configured) add('ELECTIVE_REQUIREMENTS_UNCONFIGURED', 'Configure the major elective quotas.');
+    for (const message of academic.electiveProgress?.configurationIssues ?? []) add('ELECTIVE_CALENDAR_UNCONFIGURED', message);
+    if (electiveSelections.length > academic.electiveLimit) add('ELECTIVE_QUOTA_EXCEEDED', 'The elective selection exceeds the remaining requirement or term limit.');
+    if (academic.electiveProgress?.overdueCount > academic.electiveLimit) add('MANDATORY_ELECTIVE_TERM_LIMIT',
+      'Additional overdue elective obligations remain outstanding beyond this term’s selection limit.',
+      { remainingQuota: academic.electiveProgress.overdueCount - academic.electiveLimit }, 'WARNING');
+    const blocks = electiveSelections.map((row) => row.electiveBlock);
+    if (blocks.some((block) => !Number.isSafeInteger(block) || block < 1) || new Set(blocks).size !== blocks.length) {
+      add('ELECTIVE_BLOCK_CONFLICT', 'Choose at most one eligible elective per choice block.');
+    }
+    const uncovered = Math.max(0, overdueQuota - electiveSelections.length);
+    if (uncovered && options.elective.some((row) => !ids.includes(row.offeringId) && !blocks.includes(row.blockNumber))) {
+      const fits = options.elective.some((row) => !ids.includes(row.offeringId) && !blocks.includes(row.blockNumber)
+        && mandatoryRemaining !== null && row.creditHours <= mandatoryRemaining);
+      add(fits ? 'MISSING_MANDATORY_ELECTIVE' : 'MANDATORY_ELECTIVE_OVER_ALLOWANCE',
+        'An overdue elective quota remains outstanding; any eligible substitute may fill it.', { remainingQuota: uncovered }, fits ? 'ERROR' : 'WARNING');
+    }
+  }
+  return { valid: !issues.some((issue) => issue.severity === 'ERROR'), issues, creditHours: credits, revision: draft.revision };
+}
+
+export function builderResponse(context, state, validation = validateBuilder(context, state)) {
+  const { draft } = context;
+  const courses = selectedIds(draft).map((offeringId) => {
+    const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
+    const course = offering?.course;
+    return { offeringId, courseId: course ? idOf(course) : null, code: course?.code ?? null, name: course?.name ?? null,
+      creditHours: course ? creditHours(course) : null,
+      mandatory: course ? isMandatory(course, context, state.academic) : false,
+      slots: draft.selectedMeetings.filter((row) => idOf(row.offeringId) === offeringId).map((reference) => {
+        const meeting = state.seats.meetings.find((row) => row.slotId === reference.slotId);
+        return meeting ? serializeSelectedMeeting(meeting) : { slotId: reference.slotId, unavailable: true };
+      }) };
+  });
+  return { schedule: { ...draft, courses }, creditHours: validation.creditHours, validation };
+}
+
+export async function getBuilder(draftId, actor) {
+  const context = await readBuilderContext(draftId, actor);
+  const state = await readBuilderState(context);
+  const preferences = await Preference.findOne({ student: context.draft.student, term: context.draft.academicTerm }).lean();
+  return { ...builderResponse(context, state), preferences: preferences?.preferences ?? null };
+}
+
+export function availableSlots(context, state, offeringId) {
+  const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
+  if (!offering) throw advisingError(404, 'OFFERING_NOT_FOUND', 'Course offering not found in this draft term');
+  const occupied = seatOccupants(state.seats);
+  const current = new Set(context.draft.selectedMeetings.map((row) => row.slotId));
+  const otherMeetings = state.seats.meetings.filter((row) => idOf(row.courseOffering) !== offeringId && current.has(row.slotId));
+  const eligibility = courseEligibility(offering.course, context, state.academic);
+  return { offeringId, eligible: !eligibility && offering.publicationStatus === 'published',
+    slots: state.seats.meetings.filter((row) => idOf(row.courseOffering) === offeringId && row.publicationStatus === 'published'
+      && offering.publicationStatus === 'published').map((meeting) => ({ ...serializeSelectedMeeting(meeting),
+      capacity: meeting.capacity, remainingCapacity: Math.max(0, meeting.capacity - occupied.get(meeting.slotId).size),
+      selected: current.has(meeting.slotId), clashes: otherMeetings.filter((other) => meetingsOverlap(meeting, other)).map((other) => other.slotId) })) };
+}
+
+function assertEditable(context) {
+  if (context.term.isArchived) throw advisingError(409, 'DRAFT_TERM_ARCHIVED', 'The draft term is archived');
+  if (![DRAFT, READY_FOR_STUDENT_REVIEW].includes(context.draft.status)) throw advisingError(409, 'SCHEDULE_NOT_EDITABLE', 'This schedule cannot be edited');
+}
+function assertRevision(draft, expected) {
+  if (draft.revision !== expected) throw advisingError(409, 'SCHEDULE_CHANGED', 'The schedule changed; reload before saving');
+}
+export async function persistBuilderDraft(before, after, session) {
+  const result = await DraftSchedule.updateOne({ _id: before._id,
+    $or: [{ revision: before.revision }, ...(before.revision === 0 ? [{ revision: { $exists: false } }] : [])] },
+  { $set: { mandatoryOfferingIds: after.mandatoryOfferingIds ?? [], nonMandatoryOfferingIds: after.nonMandatoryOfferingIds ?? [],
+    selectedMeetings: after.selectedMeetings, status: after.status, revision: before.revision + 1 } }, { runValidators: true, session });
+  if (result.matchedCount !== 1) throw advisingError(409, 'SCHEDULE_CHANGED', 'The schedule changed; reload before saving');
+  return normalizeDraft(await DraftSchedule.findById(before._id).session(session).lean());
+}
+
+async function editBuilder(draftId, actor, expectedRevision, edit) {
+  const initial = await DraftSchedule.findById(draftId).select('academicTerm').lean();
+  if (!initial) throw advisingError(404, 'DRAFT_NOT_FOUND', 'Draft schedule not found');
+  return withOfferingTermTransaction(initial.academicTerm, async (session) => {
+    const context = await readBuilderContext(draftId, actor, session);
+    assertEditable(context); assertRevision(context.draft, expectedRevision);
+    const state = await readBuilderState(context, session);
+    return edit(context, state, session);
+  }, { lockCurriculum: true });
+}
+
+export async function saveCourseSlots(draftId, actor, offeringId, slotIds, expectedRevision) {
+  return editBuilder(draftId, actor, expectedRevision, async (context, state, session) => {
+    const before = context.draft;
+    const previous = before.selectedMeetings.filter((row) => idOf(row.offeringId) === offeringId).map((row) => row.slotId).sort();
+    const incoming = [...slotIds].sort();
+    const removingOnly = incoming.every((slotId) => previous.includes(slotId));
+    if (!removingOnly) {
+      const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
+      if (!offering) throw advisingError(404, 'OFFERING_NOT_FOUND', 'Course offering not found');
+      if (offering.publicationStatus !== 'published' || courseEligibility(offering.course, context, state.academic)) {
+        throw advisingError(409, 'COURSE_INELIGIBLE', 'Choose an eligible published course for this draft');
+      }
+      if (incoming.some((slotId) => !state.seats.meetings.some((row) => row.slotId === slotId
+        && idOf(row.courseOffering) === offeringId && row.publicationStatus === 'published'))) {
+        throw advisingError(409, 'SLOT_UNAVAILABLE', 'A meeting does not belong to this published course offering');
+      }
+    }
+    const after = { ...before, selectedMeetings: [...before.selectedMeetings.filter((row) => idOf(row.offeringId) !== offeringId),
+      ...incoming.map((slotId) => ({ slotId, offeringId }))] };
+    const mandatory = new Set((before.mandatoryOfferingIds ?? []).map(idOf));
+    const other = new Set((before.nonMandatoryOfferingIds ?? []).map(idOf));
+    mandatory.delete(offeringId); other.delete(offeringId);
+    if (incoming.length) {
+      const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
+      (offering?.course && isMandatory(offering.course, context, state.academic) ? mandatory : other).add(offeringId);
+    }
+    after.mandatoryOfferingIds = [...mandatory].sort(); after.nonMandatoryOfferingIds = [...other].sort();
+    const nextContext = { ...context, draft: after };
+    const validation = validateBuilder(nextContext, state);
+    // Removing references is always possible even if unrelated stale data is invalid.
+    const deferred = new Set(['EMPTY_SCHEDULE', 'MISSING_REQUIRED_SLOTS', 'MISSING_MANDATORY_COURSE', 'MISSING_MANDATORY_ELECTIVE', 'COREQUISITE_UNMET']);
+    const blocking = validation.issues.filter((issue) => issue.severity === 'ERROR' && !deferred.has(issue.code));
+    if (!removingOnly && blocking.length) throw advisingError(409, blocking[0].code, blocking[0].message, { issues: blocking });
+    const unchanged = previous.length === incoming.length && previous.every((slotId, index) => slotId === incoming[index])
+      && JSON.stringify((before.mandatoryOfferingIds ?? []).map(idOf).sort()) === JSON.stringify(after.mandatoryOfferingIds)
+      && JSON.stringify((before.nonMandatoryOfferingIds ?? []).map(idOf).sort()) === JSON.stringify(after.nonMandatoryOfferingIds);
+    if (!unchanged) nextContext.draft = await persistBuilderDraft(before, after, session);
+    return { ...builderResponse(nextContext, state), unchanged };
+  });
+}
+
+export async function saveLegacyMandatorySelection(draftId, actor, ids, expectedRevision) {
+  return editBuilder(draftId, actor, expectedRevision, async (context, state, session) => {
+    const before = context.draft;
+    const previous = (before.mandatoryOfferingIds ?? []).map(idOf);
+    if (ids.some((id) => !previous.includes(id))) throw advisingError(409, 'SLOT_SELECTION_REQUIRED', 'Add courses by selecting their individual meetings');
+    const removed = previous.filter((id) => !ids.includes(id));
+    if (!removed.length) return { ...builderResponse(context, state), unchanged: true };
+    const after = { ...before, mandatoryOfferingIds: [...ids].sort(),
+      selectedMeetings: before.selectedMeetings.filter((row) => !removed.includes(idOf(row.offeringId))) };
+    context.draft = await persistBuilderDraft(before, after, session);
+    return { ...builderResponse(context, state), unchanged: false };
+  });
+}
+
+export async function markBuilderReady(draftId, actor, expectedRevision) {
+  return editBuilder(draftId, actor, expectedRevision, async (context, state, session) => {
+    const validation = validateBuilder(context, state);
+    if (!validation.valid) throw advisingError(409, 'SCHEDULE_INVALID', 'Correct the blocking validation issues before sharing', { issues: validation.issues });
+    if (context.draft.status === READY_FOR_STUDENT_REVIEW) return { ...builderResponse(context, state), unchanged: true };
+    context.draft = await persistBuilderDraft(context.draft, { ...context.draft, status: READY_FOR_STUDENT_REVIEW }, session);
+    return { ...builderResponse(context, state), unchanged: false };
+  });
+}
+
+// Called by #69 under the same term transaction as the Coordinator decision.
+export async function releaseRemovedCourse(draft, offeringIds, session) {
+  const before = normalizeDraft(draft); const removed = new Set(offeringIds.map(idOf));
+  const after = { ...before, mandatoryOfferingIds: (before.mandatoryOfferingIds ?? []).filter((id) => !removed.has(idOf(id))),
+    nonMandatoryOfferingIds: (before.nonMandatoryOfferingIds ?? []).filter((id) => !removed.has(idOf(id))),
+    selectedMeetings: before.selectedMeetings.filter((row) => !removed.has(idOf(row.offeringId))) };
+  if (selectedIds(before).some((id) => removed.has(id))) return persistBuilderDraft(before, after, session);
+  return before;
+}

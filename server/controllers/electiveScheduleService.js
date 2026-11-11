@@ -9,6 +9,7 @@ import { electiveTermCount, electiveRequirements } from '../config/electiveProgr
 import { placeElectiveSchedules, validateElectiveSchedules, sameTutorial } from '../config/electiveTimetable.js';
 import { termState } from './generatedScheduleTemplateService.js';
 import { readTemplateSessions, scheduleSlots } from './generatedScheduleReadService.js';
+import { assertNoDraftTemplateReferences } from '../config/advisingSeats.js';
 
 const plain = (row) => row.toObject ? row.toObject() : row;
 async function available(cohort, session) {
@@ -57,6 +58,7 @@ export async function editElectives(id, { blocks, revision }) {
     const document = await ElectiveSchedule.findById(id).session(session);
     if (!document) throw scheduleError('Elective schedule not found', 'NOT_FOUND', 404);
     await available(document, session);
+    await assertNoDraftTemplateReferences(document.academicTerm, [document._id], session);
     if (document.publicationStatus === 'published') throw scheduleError('Published elective schedules cannot be edited', 'SCHEDULE_PUBLISHED');
     if (document.__v !== revision) throw scheduleError('Elective schedule changed; reload and try again', 'SCHEDULE_CHANGED');
     const state = await termState(document.academicTerm, session);
@@ -85,6 +87,8 @@ export async function publishElectives(cohort) {
 export async function deleteElectives(cohort) {
   return withOfferingTermTransaction(cohort.academicTerm, async (session) => {
     await available(cohort, session);
+    const sources = await ElectiveSchedule.find(cohort).select('_id').session(session).lean();
+    await assertNoDraftTemplateReferences(cohort.academicTerm, sources.map((row) => row._id), session);
     const assignments = await StudentSchedule.find(cohort).session(session).lean();
     if (assignments.length && await ElectiveDeclaration.exists({ academicTerm: cohort.academicTerm,
       student: { $in: assignments.map((row) => row.student) }, 'selections.0': { $exists: true } }).session(session)) {
