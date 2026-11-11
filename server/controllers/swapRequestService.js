@@ -36,8 +36,12 @@ export function assertSwapWindow(term, receivedAt) {
   if (receivedAt >= end) throw swapError(403, 'SWAP_WINDOW_CLOSED', SWAP_CLOSE_REASON_MESSAGES.SWAP_WINDOW_CLOSED);
 }
 
-// #38: why an OPEN request is no longer valid, or null. Only these two cases expire a request;
-// eligibility changes (electives, destinations) are re-checked live by #36/#37 instead.
+// A legacy lecture-only entry: tutorialNumber missing or null. Callers that did not read
+// preferences pass undefined, which is never treated as legacy.
+const hasLegacyPreference = (preferences) => (preferences ?? []).some((entry) => entry?.tutorialNumber == null);
+
+// #38: why an OPEN request is no longer valid, or null. Only these three cases expire a request, in
+// this priority order; eligibility changes (electives, destinations) are re-checked live by #36/#37 instead.
 export function staleReason(request, { activeTerm, liveAssignment, asOf }) {
   if (!activeTerm || idOf(request.academicTerm) !== idOf(activeTerm)) return 'SWAP_WINDOW_CLOSED';
   const end = new Date(activeTerm.scheduleSwapEnd);
@@ -48,13 +52,14 @@ export function staleReason(request, { activeTerm, liveAssignment, asOf }) {
     || liveAssignment.groupNumber !== original.groupNumber || liveAssignment.tutorialNumber !== original.tutorialNumber) {
     return 'ASSIGNMENT_CHANGED';
   }
+  if (hasLegacyPreference(request.preferences)) return 'TUTORIAL_SELECTION_REQUIRED';
   return null;
 }
 
 // Reads are sequential because operations sharing one transaction session must not run in parallel.
 async function findStaleOpenRequests(studentId, asOf, session = null) {
   const open = await SwapRequest.find({ student: studentId, status: 'OPEN' })
-    .select('_id academicTerm major semesterNumber originalAssignment __v').session(session).lean();
+    .select('_id academicTerm major semesterNumber originalAssignment preferences __v').session(session).lean();
   if (!open.length) return { activeTerm: null, stale: [] };
   const activeTerm = await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).session(session).lean();
   const liveAssignment = activeTerm ? await StudentSchedule.findOne({ student: studentId, academicTerm: activeTerm._id })
@@ -92,6 +97,9 @@ export async function expireStaleOpenRequests(studentId, asOf) {
 // reachable inside the PATCH transaction; earlier checks keep their original responses.
 function expiredRequestError(reason) {
   if (reason === 'ASSIGNMENT_CHANGED') return swapError(409, 'SWAP_REQUEST_STALE', SWAP_CLOSE_REASON_MESSAGES.ASSIGNMENT_CHANGED);
+  if (reason === 'TUTORIAL_SELECTION_REQUIRED') {
+    return swapError(409, 'SWAP_REQUEST_NOT_OPEN', SWAP_CLOSE_REASON_MESSAGES.TUTORIAL_SELECTION_REQUIRED, { closeReason: reason });
+  }
   return swapError(409, 'SWAP_REQUEST_NOT_OPEN', 'This swap request is for a term that is no longer active');
 }
 
@@ -148,9 +156,12 @@ async function loadSwapContext(studentId, receivedAt) {
 }
 
 export function resolvePreferences(rawPreferences, { assignment, pairs, courseCodes }) {
-  // Checked on the raw input so an overlapping "any tutorial" entry cannot hide it.
-  if (rawPreferences.some((entry) => entry.tutorialNumber != null
-    && entry.groupNumber === assignment.groupNumber && entry.tutorialNumber === assignment.tutorialNumber)) {
+  // Backstop for the controller's validation: every preference is an exact lecture group and tutorial.
+  if (rawPreferences.some((entry) => entry.tutorialNumber == null)) {
+    throw swapError(400, 'INVALID_REQUEST', 'Every desired group must include a tutorial');
+  }
+  if (rawPreferences.some((entry) => entry.groupNumber === assignment.groupNumber
+    && entry.tutorialNumber === assignment.tutorialNumber)) {
     throw swapError(400, 'CURRENT_ASSIGNMENT_SELECTED', 'You cannot select your current group and tutorial');
   }
   if (!pairs.length || !courseCodes.length) {
@@ -162,7 +173,7 @@ export function resolvePreferences(rawPreferences, { assignment, pairs, courseCo
   for (const preference of preferences) {
     // eligibleSchedulePairs already excludes the student's own group/tutorial pair.
     const matches = pairs.filter((pair) => pair.groupNumber === preference.groupNumber
-      && (preference.tutorialNumber === null || pair.tutorialNumber === preference.tutorialNumber));
+      && pair.tutorialNumber === preference.tutorialNumber);
     if (!matches.length) ineligible.push(preference);
     else resolved.push({ ...preference, eligibleTutorials: matches.map(({ tutorialNumber, schedule }) => ({ tutorialNumber, schedule })) });
   }
@@ -336,9 +347,10 @@ export async function withdrawSwapRequest(studentId, requestId, receivedAt) {
 // #36: anonymous visibility of other students' OPEN requests. Read-only; completion (#37)
 // must validate permissions and eligibility again under its own transaction.
 
-// A null tutorialNumber accepts any tutorial in the group.
+// Exact pair only: a preference matches only when both its lecture group and tutorial equal the
+// viewer's current ones. The requester's current groups are not compared.
 export const acceptsAssignment = (preferences, { groupNumber, tutorialNumber }) => preferences.some((entry) =>
-  entry.groupNumber === groupNumber && (entry.tutorialNumber == null || entry.tutorialNumber === tutorialNumber));
+  entry.groupNumber === groupNumber && entry.tutorialNumber === tutorialNumber);
 
 const sameCodeSet = (first, second) => first.size === second.size && [...first].every((code) => second.has(code));
 
@@ -359,6 +371,9 @@ function pairSessions({ groupNumber, tutorialNumber }, selections, { lectures, t
 // Rules on the request and its owner's live StudentSchedule, before any session reads.
 export function filterCurrentRequests(requests, { viewerId, cohort, assignment, liveAssignments, activeStudentIds }) {
   return requests.filter((request) => {
+    // A request with any legacy lecture-only preference is never shown (#36) or completable (#37),
+    // even before its owner's next action expires it with TUTORIAL_SELECTION_REQUIRED.
+    if (!Array.isArray(request.preferences) || hasLegacyPreference(request.preferences)) return false;
     const owner = idOf(request.student);
     if (owner === idOf(viewerId) || !activeStudentIds.has(owner)) return false;
     if (!acceptsAssignment(request.preferences, assignment)) return false;
@@ -438,8 +453,9 @@ export async function listVisibleSwapRequests(studentId, receivedAt) {
     currentAssignment: { groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber },
     requests, slots: scheduleSlots,
   });
+  // Requests desiring the viewer's exact current pair; the viewer's own request is not needed.
   const candidates = await SwapRequest.find({ ...cohort, status: 'OPEN', student: { $ne: studentId },
-    'preferences.groupNumber': assignment.groupNumber })
+    preferences: { $elemMatch: { groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber } } })
     .select('_id student originalAssignment preferences submittedAt').lean();
   const visible = await evaluateVisibleRequests(studentId, context, candidates);
   return result(visible.map(({ request, sessions }) => serializeVisibleRequest(request, sessions)));

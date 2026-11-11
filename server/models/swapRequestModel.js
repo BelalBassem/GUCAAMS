@@ -3,17 +3,21 @@ import mongoose from 'mongoose';
 // Whole-schedule swap requests (#35). Viewing, completion, history and
 // withdrawal (#36-#39) build on these fields; #35 only creates and edits OPEN requests.
 export const SWAP_REQUEST_STATUSES = Object.freeze(['OPEN', 'COMPLETED', 'WITHDRAWN', 'EXPIRED']);
-export const SWAP_CLOSE_REASONS = Object.freeze(['ASSIGNMENT_CHANGED', 'SWAP_WINDOW_CLOSED']);
+export const SWAP_CLOSE_REASONS = Object.freeze(['ASSIGNMENT_CHANGED', 'SWAP_WINDOW_CLOSED', 'TUTORIAL_SELECTION_REQUIRED']);
 export const SWAP_CLOSE_REASON_MESSAGES = Object.freeze({
   ASSIGNMENT_CHANGED: 'Your assigned schedule has changed, so this swap request is no longer valid.',
   SWAP_WINDOW_CLOSED: 'The swap request deadline has passed.',
+  TUTORIAL_SELECTION_REQUIRED: 'This request was closed because every desired group must now include a tutorial. Please submit a new request with exact lecture and tutorial groups.',
 });
 const CLOSED_STATUSES = SWAP_REQUEST_STATUSES.filter((status) => status !== 'OPEN');
 const LIFECYCLE_PATHS = ['status', 'preferences', 'lastEditedAt', 'closedAt', 'closeReason', 'completion'];
 
 const positiveInteger = { type: Number, required: true, min: 1, validate: Number.isInteger };
 
-// A null tutorialNumber means any eligible tutorial in the lecture group.
+// tutorialNumber is required for every new or edited preference (enforced in pre('validate')).
+// A stored null is a legacy lecture-only preference. An OPEN request holding one is never shown (#36)
+// or completable (#37); the #38 expiry pass closes it as EXPIRED with TUTORIAL_SELECTION_REQUIRED
+// when it is encountered. The record is kept, so it stays readable in history (#38).
 const preferenceSchema = new mongoose.Schema({
   groupNumber: positiveInteger,
   tutorialNumber: { type: Number, default: null, min: 1,
@@ -41,6 +45,7 @@ const completionSchema = new mongoose.Schema({
 
 // Removes exact duplicates, lets "any tutorial" override specific tutorials of the
 // same group, and sorts the result so stored lists can be compared directly.
+// The "any tutorial" step only affects legacy lecture-only records, which #38 still displays.
 export function normalizePreferences(preferences = []) {
   const anyGroups = new Set();
   const specific = new Map();
@@ -92,6 +97,13 @@ swapRequestSchema.post('init', function () { this.$locals.storedStatus = this.st
 swapRequestSchema.pre('validate', function () {
   if (this.isModified('preferences')) {
     this.preferences = normalizePreferences(this.preferences.map((entry) => entry.toObject?.() ?? entry));
+  }
+  // New and edited requests need an exact lecture group and tutorial for every preference.
+  // Status changes use updateOne, which skips this hook, so legacy lecture-only requests can
+  // still be closed (the #38 expiry pass).
+  if ((this.isNew || this.isModified('preferences'))
+    && this.preferences.some((entry) => entry.tutorialNumber == null)) {
+    this.invalidate('preferences', 'Every desired group must include a tutorial');
   }
   const current = this.originalAssignment;
   if (current && this.preferences.some((entry) => entry.groupNumber === current.groupNumber && entry.tutorialNumber === current.tutorialNumber)) {

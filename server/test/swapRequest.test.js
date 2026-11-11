@@ -17,6 +17,7 @@ import User, { ROLES } from '../models/userModel.js';
 import { CURRICULUM_LOCK_ID } from '../config/offeringTransactions.js';
 import { emptyDays } from '../config/generatedTimetable.js';
 import { createSwapRequest, updateSwapRequest } from '../controllers/swapRequestController.js';
+import { resolvePreferences } from '../controllers/swapRequestService.js';
 import swapRequestRoutes from '../routes/swapRequestRoutes.js';
 
 // Captured before any mock: the real query hooks check every swap request update the service makes.
@@ -24,6 +25,7 @@ const realSwapUpdateOne = SwapRequest.updateOne.bind(SwapRequest);
 
 const oid =(number) => new mongoose.Types.ObjectId(number.toString(16).padStart(24, '0'));
 const same = (a, b) => String(a?._id ?? a) === String(b?._id ?? b);
+// pref(g) without a tutorial builds a legacy lecture-only entry; new and edited preferences pass both.
 const pref = (groupNumber, tutorialNumber = null) => ({ groupNumber, tutorialNumber });
 
 const COURSE_A = { _id: oid(1), code: 'CSEN 101', name: 'Introduction to Computer Science', lectureHours: 2, tutorialHours: 2, labHours: 0, courseType: 'CORE' };
@@ -199,7 +201,7 @@ function storedRequest(state, overrides = {}) {
   const document = new SwapRequest({
     student: STUDENT, academicTerm: TERM_ID, major: MAJOR._id, semesterNumber: 1,
     originalAssignment: { studentSchedule: ASSIGNMENT_ID, groupNumber: 1, tutorialNumber: 1 },
-    courseCodes: ['CSEN 101'], preferences: [pref(2), pref(3)], submittedAt: OPEN_AT,
+    courseCodes: ['CSEN 101'], preferences: [pref(2, 1), pref(3, 1)], submittedAt: OPEN_AT,
   });
   const updated = new Date('2020-01-02T00:00:00.000Z');
   const row = { ...document.toObject(), __v: 0, createdAt: updated, updatedAt: updated, ...overrides };
@@ -236,17 +238,17 @@ test('normalizePreferences removes duplicates, lets "any tutorial" override its 
 test('the model stores only normalized preferences and rejects invalid documents', async () => {
   const valid = () => ({ student: STUDENT, academicTerm: TERM_ID, major: MAJOR._id, semesterNumber: 1,
     originalAssignment: { studentSchedule: ASSIGNMENT_ID, groupNumber: 1, tutorialNumber: 1 },
-    courseCodes: ['CSEN 101'], preferences: [pref(2, 1), pref(2), pref(3, 2), pref(3, 2)], submittedAt: RECEIVED });
+    courseCodes: ['CSEN 101'], preferences: [pref(2, 1), pref(2, 2), pref(3, 2), pref(3, 2)], submittedAt: RECEIVED });
   const document = new SwapRequest(valid());
   await document.validate();
-  assert.deepEqual(document.toObject().preferences, [pref(2), pref(3, 2)]);
+  assert.deepEqual(document.toObject().preferences, [pref(2, 1), pref(2, 2), pref(3, 2)]);
   assert.equal(document.status, 'OPEN');
   assert.equal(document.lastEditedAt, null);
   assert.throws(() => new SwapRequest({ ...valid(), extra: true }), /not in schema/);
   for (const courseCodes of [[], [''], ['   '], ['CSEN 101', 'CSEN 101'], ['CSEN 101', ' CSEN 101 ']]) {
     await assert.rejects(new SwapRequest({ ...valid(), courseCodes }).validate(), JSON.stringify(courseCodes));
   }
-  for (const preferences of [[], [pref(1, 1)], [pref(0)], [pref(2, 1.5)], [{ tutorialNumber: 1 }]]) {
+  for (const preferences of [[], [pref(1, 1)], [pref(0)], [pref(2, 1.5)], [{ tutorialNumber: 1 }], [pref(2)], [pref(2, 1), pref(3)]]) {
     await assert.rejects(new SwapRequest({ ...valid(), preferences }).validate(), JSON.stringify(preferences));
   }
   await assert.rejects(new SwapRequest({ ...valid(), status: 'COMPLETED', closedAt: RECEIVED }).validate(), /must be open/);
@@ -265,7 +267,7 @@ test('closed requests are final when saved as documents, and identity fields are
     await assert.rejects(document.validate(), /cannot be changed|closing details/);
   }
   const preferenceEdit = closed('COMPLETED');
-  preferenceEdit.preferences = [pref(3)];
+  preferenceEdit.preferences = [pref(3, 1)];
   await assert.rejects(preferenceEdit.validate(), /cannot be changed/);
   await assert.rejects(closed('EXPIRED').validate(), /requires a reason/);
   await assert.rejects(closed('COMPLETED', { closeReason: 'ASSIGNMENT_CHANGED' }).validate(), /Only expired/);
@@ -327,16 +329,41 @@ test('query updates may only close OPEN requests, and replace/bulk/delete operat
     (error) => isLifecycleViolation(error) || /pipeline/i.test(error.message));
 });
 
+test('new and edited lecture-only preferences are rejected, while unchanged legacy records stay valid', async () => {
+  const fields = { student: STUDENT, academicTerm: TERM_ID, major: MAJOR._id, semesterNumber: 1,
+    originalAssignment: { studentSchedule: ASSIGNMENT_ID, groupNumber: 1, tutorialNumber: 1 },
+    courseCodes: ['CSEN 101'], submittedAt: RECEIVED };
+  for (const preferences of [[pref(2)], [{ groupNumber: 2 }], [pref(2, 1), pref(3)]]) {
+    await assert.rejects(new SwapRequest({ ...fields, preferences }).validate(), /must include a tutorial/, JSON.stringify(preferences));
+  }
+  // A stored legacy row, built without validation and loaded as an existing document.
+  const legacyRow = { ...new SwapRequest({ ...fields, preferences: [pref(2), pref(3)] }).toObject(), __v: 0 };
+  const unchanged = SwapRequest.hydrate({ ...legacyRow });
+  await unchanged.validate();
+  assert.equal(unchanged.isModified('preferences'), false);
+  assert.deepEqual(unchanged.toObject().preferences, [pref(2), pref(3)]);
+  const fixed = SwapRequest.hydrate({ ...legacyRow });
+  fixed.preferences = [pref(2, 1)];
+  await fixed.validate();
+  assert.deepEqual(fixed.toObject().preferences, [pref(2, 1)]);
+  const stillLegacy = SwapRequest.hydrate({ ...legacyRow });
+  stillLegacy.preferences = [pref(3)];
+  await assert.rejects(stillLegacy.validate(), /must include a tutorial/);
+  // Status changes use updateOne, which never runs pre('validate'): only the missing connection fails it.
+  const closing = SwapRequest.updateOne({ _id: legacyRow._id, status: 'OPEN' }, { $set: { status: 'WITHDRAWN', closedAt: RECEIVED } });
+  await assert.rejects(closing.exec(), (error) => !isLifecycleViolation(error) && error?.name !== 'ValidationError');
+});
+
 // ---------------------------------------------------------------- POST: valid requests
 
-test('a group-only preference creates an OPEN request from the student\'s real assignment', async (t) => {
+test('an exact group and tutorial preference creates an OPEN request from the student\'s real assignment', async (t) => {
   const { state, locks, session } = fixture(t);
-  const res = await submit({ preferences: [{ groupNumber: 3 }] });
+  const res = await submit({ preferences: [pref(3, 1)] });
   assert.equal(res.statusCode, 201, JSON.stringify(res.body));
   const { request } = res.body;
   assert.equal(request.status, 'OPEN');
   assert.deepEqual(request.originalAssignment, { groupNumber: 1, tutorialNumber: 1 });
-  assert.deepEqual(summary(request.preferences), [[3, null, [1]]]);
+  assert.deepEqual(summary(request.preferences), [[3, 1, [1]]]);
   assert.equal(request.preferences[0].eligibleTutorials[0].schedule.length, 1);
   assert.deepEqual(request.term, { _id: String(TERM_ID), name: 'Winter 2019' });
   assert.deepEqual(request.currentSchedule.map((row) => row.courseCode), ['CSEN 101']);
@@ -351,23 +378,23 @@ test('a group-only preference creates an OPEN request from the student\'s real a
   assert.ok(same(stored.student, STUDENT) && same(stored.academicTerm, TERM_ID) && same(stored.major, MAJOR._id));
   assert.ok(same(stored.originalAssignment.studentSchedule, ASSIGNMENT_ID));
   assert.deepEqual(stored.courseCodes, ['CSEN 101']);
-  assert.deepEqual(stored.preferences, [pref(3)]);
+  assert.deepEqual(stored.preferences, [pref(3, 1)]);
   const lockIds = new Set(locks.mock.calls.map(({ arguments: args }) => String(args[0]._id)));
   assert.ok(lockIds.has(String(TERM_ID)) && lockIds.has(CURRICULUM_LOCK_ID));
   assert.equal(session.endSession.mock.callCount(), session.withTransaction.mock.callCount());
 });
 
-test('specific, multiple, overlapping and duplicate preferences are validated and stored normalized', async (t) => {
+test('specific, multiple and duplicate preferences are validated and stored normalized', async (t) => {
   const { state } = fixture(t);
   const specific = await submit({ preferences: [pref(2, 2)] });
   assert.equal(specific.statusCode, 201);
   assert.deepEqual(summary(specific.body.request.preferences), [[2, 2, [2]]]);
   state.requests.clear();
 
-  const mixed = await submit({ preferences: [{ groupNumber: 3 }, pref(2, 2), pref(2), pref(2, 2), pref(1, 3)] });
+  const mixed = await submit({ preferences: [pref(3, 1), pref(2, 2), pref(2, 1), pref(2, 2), pref(1, 3)] });
   assert.equal(mixed.statusCode, 201, JSON.stringify(mixed.body));
-  assert.deepEqual(summary(mixed.body.request.preferences), [[1, 3, [3]], [2, null, [1, 2]], [3, null, [1]]]);
-  assert.deepEqual(storedRows(state)[0].preferences, [pref(1, 3), pref(2), pref(3)]);
+  assert.deepEqual(summary(mixed.body.request.preferences), [[1, 3, [3]], [2, 1, [1]], [2, 2, [2]], [3, 1, [1]]]);
+  assert.deepEqual(storedRows(state)[0].preferences, [pref(1, 3), pref(2, 1), pref(2, 2), pref(3, 1)]);
   state.requests.clear();
 
   const multipleSpecific = await submit({ preferences: [pref(2, 2), pref(2, 1)] });
@@ -376,16 +403,16 @@ test('specific, multiple, overlapping and duplicate preferences are validated an
   state.requests.clear();
 
   // No business limit: 100 entries are accepted and collapse to one stored preference.
-  const many = await submit({ preferences: Array.from({ length: 100 }, () => pref(2)) });
+  const many = await submit({ preferences: Array.from({ length: 100 }, () => pref(2, 1)) });
   assert.equal(many.statusCode, 201);
-  assert.deepEqual(storedRows(state)[0].preferences, [pref(2)]);
+  assert.deepEqual(storedRows(state)[0].preferences, [pref(2, 1)]);
 });
 
 test('same-lecture-group swaps allow other tutorials and exclude the current one', async (t) => {
   const { state } = fixture(t);
-  const anyTutorial = await submit({ preferences: [pref(1)] });
-  assert.equal(anyTutorial.statusCode, 201);
-  assert.deepEqual(summary(anyTutorial.body.request.preferences), [[1, null, [2, 3]]]);
+  const several = await submit({ preferences: [pref(1, 2), pref(1, 3)] });
+  assert.equal(several.statusCode, 201);
+  assert.deepEqual(summary(several.body.request.preferences), [[1, 2, [2]], [1, 3, [3]]]);
   state.requests.clear();
   const specific = await submit({ preferences: [pref(1, 2)] });
   assert.equal(specific.statusCode, 201);
@@ -394,9 +421,9 @@ test('same-lecture-group swaps allow other tutorials and exclude the current one
 
 // ---------------------------------------------------------------- POST: rejections
 
-test('selecting the exact current group and tutorial returns 400, even beside an overlapping "any tutorial"', async (t) => {
+test('selecting the exact current group and tutorial returns 400, alone or beside other pairs', async (t) => {
   const { state, saves } = fixture(t);
-  for (const preferences of [[pref(1, 1)], [pref(1), pref(1, 1)], [pref(2), pref(1, 1)]]) {
+  for (const preferences of [[pref(1, 1)], [pref(1, 2), pref(1, 1)], [pref(2, 1), pref(1, 1)]]) {
     const res = await submit({ preferences });
     assert.equal(res.statusCode, 400, JSON.stringify(preferences));
     assert.equal(res.body.code, 'CURRENT_ASSIGNMENT_SELECTED');
@@ -410,8 +437,8 @@ test('ineligible destinations return 400 listing only the ineligible preferences
   for (const [preferences, ineligible] of [
     [[pref(2, 3)], [pref(2, 3)]], // different course set
     [[pref(3, 2)], [pref(3, 2)]], // unpublished tutorial
-    [[pref(9)], [pref(9)]], // group does not exist
-    [[pref(2, 1), pref(2, 3), pref(9)], [pref(2, 3), pref(9)]],
+    [[pref(9, 1)], [pref(9, 1)]], // group does not exist
+    [[pref(2, 1), pref(2, 3), pref(9, 1)], [pref(2, 3), pref(9, 1)]],
   ]) {
     const res = await submit({ preferences });
     assert.equal(res.statusCode, 400, JSON.stringify(preferences));
@@ -422,15 +449,18 @@ test('ineligible destinations return 400 listing only the ineligible preferences
   assert.equal(state.requests.size, 0);
 });
 
-test('malformed, empty, oversized and protected-field bodies return 400 before any database work', async (t) => {
-  const { init, termReads } = fixture(t);
-  const valid = [pref(2)];
+test('malformed, lecture-only, empty, oversized and protected-field bodies return 400 before any database work', async (t) => {
+  const { state, init, termReads, saves, swapUpdates } = fixture(t);
+  const valid = [pref(2, 1)];
   for (const body of [
     undefined, {}, { preferences: [] }, { preferences: {} }, { preferences: [null] },
-    { preferences: [{ groupNumber: '2' }] }, { preferences: [{ groupNumber: 0 }] }, { preferences: [{ groupNumber: -1 }] },
-    { preferences: [{ groupNumber: 1.5 }] }, { preferences: [{ tutorialNumber: 1 }] }, { preferences: [{ groupNumber: 2, tutorialNumber: 0 }] },
-    { preferences: [{ groupNumber: 2, tutorialNumber: '1' }] }, { preferences: [{ groupNumber: 2, extra: true }] },
-    { preferences: Array.from({ length: 101 }, () => pref(2)) },
+    { preferences: [{ groupNumber: '2', tutorialNumber: 1 }] }, { preferences: [{ groupNumber: 0, tutorialNumber: 1 }] },
+    { preferences: [{ groupNumber: -1, tutorialNumber: 1 }] }, { preferences: [{ groupNumber: 1.5, tutorialNumber: 1 }] },
+    { preferences: [{ tutorialNumber: 1 }] }, { preferences: [{ groupNumber: 2, tutorialNumber: 0 }] },
+    { preferences: [{ groupNumber: 2, tutorialNumber: '1' }] }, { preferences: [{ groupNumber: 2, tutorialNumber: 1, extra: true }] },
+    // Lecture-only preferences: tutorial missing, null, or missing from one entry of a list.
+    { preferences: [{ groupNumber: 2 }] }, { preferences: [pref(2)] }, { preferences: [pref(2, 1), { groupNumber: 3 }] },
+    { preferences: Array.from({ length: 101 }, () => pref(2, 1)) },
     { preferences: valid, status: 'OPEN' }, { preferences: valid, originalAssignment: { groupNumber: 2, tutorialNumber: 1 } },
     { preferences: valid, student: String(OTHER_STUDENT) }, { preferences: valid, academicTerm: String(TERM_ID) },
     { preferences: valid, submittedAt: RECEIVED.toISOString() }, { preferences: valid, courseCodes: ['CSEN 101'] },
@@ -441,35 +471,48 @@ test('malformed, empty, oversized and protected-field bodies return 400 before a
   }
   assert.equal(init.mock.callCount(), 0);
   assert.equal(termReads.mock.callCount(), 0);
+  assert.equal(saves.mock.callCount(), 0);
+  assert.equal(swapUpdates.mock.callCount(), 0);
+  assert.equal(state.requests.size, 0);
+});
+
+test('the service also rejects a preference without a tutorial when called directly', () => {
+  const context = { assignment: { groupNumber: 1, tutorialNumber: 1 },
+    pairs: [{ groupNumber: 2, tutorialNumber: 1, schedule: [] }], courseCodes: ['CSEN 101'] };
+  for (const preferences of [[pref(2)], [{ groupNumber: 2 }], [pref(2, 1), pref(3)]]) {
+    assert.throws(() => resolvePreferences(preferences, context),
+      (error) => error.status === 400 && error.code === 'INVALID_REQUEST', JSON.stringify(preferences));
+  }
+  assert.deepEqual(resolvePreferences([pref(2, 1)], context).preferences, [pref(2, 1)]);
 });
 
 test('missing term, assignment, processed schedule or eligible destinations are reported', async (t) => {
   const { state, saves } = fixture(t);
   state.terms[0].isActive = false;
-  let res = await submit({ preferences: [pref(2)] });
+  let res = await submit({ preferences: [pref(2, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [404, 'NO_ACTIVE_TERM']);
   state.terms[0].isActive = true;
 
   const assignments = state.assignments;
   state.assignments = [];
-  res = await submit({ preferences: [pref(2)] });
+  res = await submit({ preferences: [pref(2, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [404, 'NO_ASSIGNED_SCHEDULE']);
   state.assignments = assignments;
 
   state.tutorials[0].publicationStatus = 'draft';
-  res = await submit({ preferences: [pref(2)] });
+  res = await submit({ preferences: [pref(2, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [409, 'SCHEDULE_NOT_PROCESSED']);
   state.tutorials[0].publicationStatus = 'published';
 
   const lectures = state.lectures;
   state.lectures = lectures.filter((row) => row.groupNumber !== 1);
-  res = await submit({ preferences: [pref(2)] });
+  res = await submit({ preferences: [pref(2, 1)] });
   assert.equal(res.statusCode, 409); // incomplete assigned template (readAssignedSchedule)
   state.lectures = lectures;
 
   state.lectures = lectures.filter((row) => row.groupNumber === 1);
   state.tutorials = state.tutorials.filter((row) => row.groupNumber === 1 && row.tutorialNumber === 1);
-  res = await submit({ preferences: [pref(2)] });
+  res = await submit({ preferences: [pref(2, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [409, 'NO_ELIGIBLE_DESTINATIONS']);
   assert.equal(saves.mock.callCount(), 0);
 });
@@ -485,7 +528,7 @@ test('the swap window opens inclusively and closes exclusively, using only the s
     [CLOSE_AT, 403, 'SWAP_WINDOW_CLOSED'],
   ]) {
     state.requests.clear();
-    const res = await submit({ preferences: [pref(2)] }, { receivedAt });
+    const res = await submit({ preferences: [pref(2, 1)] }, { receivedAt });
     assert.equal(res.statusCode, status, receivedAt.toISOString());
     assert.equal(res.body.code, code);
     if (status === 201) assert.equal(res.body.request.submittedAt.getTime(), receivedAt.getTime());
@@ -498,7 +541,7 @@ test('a request received before the deadline succeeds even though it is saved la
   const receivedAt = new Date(CLOSE_AT.getTime() - 1);
   // Saving takes place in the mocked future (state.clock is after the window).
   state.transientOnce = true;
-  const res = await submit({ preferences: [pref(2)] }, { receivedAt });
+  const res = await submit({ preferences: [pref(2, 1)] }, { receivedAt });
   assert.equal(res.statusCode, 201);
   assert.equal(storedRows(state)[0].submittedAt.getTime(), receivedAt.getTime());
   assert.ok(storedRows(state)[0].updatedAt > CLOSE_AT);
@@ -507,18 +550,18 @@ test('a request received before the deadline succeeds even though it is saved la
 test('the receipt time is checked against the window configured when the transaction runs', async (t) => {
   const { state, saves } = fixture(t);
   state.onTransaction = () => { state.terms[0] = { ...state.terms[0], scheduleSwapEnd: new Date(RECEIVED.getTime() - 1) }; };
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [403, 'SWAP_WINDOW_CLOSED']);
   assert.equal(saves.mock.callCount(), 0);
 });
 
 test('client timestamps are never used, and a missing server receipt time is a server error', async (t) => {
   const { state } = fixture(t);
-  const res = await submit({ preferences: [pref(2)] }, { headers: { 'x-received-at': '2019-12-01T00:00:00.000Z', date: 'Sun, 01 Dec 2019 00:00:00 GMT' } });
+  const res = await submit({ preferences: [pref(2, 1)] }, { headers: { 'x-received-at': '2019-12-01T00:00:00.000Z', date: 'Sun, 01 Dec 2019 00:00:00 GMT' } });
   assert.equal(res.statusCode, 201);
   assert.equal(storedRows(state)[0].submittedAt.getTime(), RECEIVED.getTime());
   for (const handler of [createSwapRequest, updateSwapRequest]) {
-    const missing = await callController(handler, { user: { _id: STUDENT }, params: { id: String(oid(50)) }, body: { preferences: [pref(2)] } });
+    const missing = await callController(handler, { user: { _id: STUDENT }, params: { id: String(oid(50)) }, body: { preferences: [pref(2, 1)] } });
     assert.ok(missing.forwarded instanceof Error);
     assert.equal(missing.body, undefined);
   }
@@ -528,9 +571,9 @@ test('client timestamps are never used, and a missing server receipt time is a s
 
 test('a second submission while an OPEN request exists returns 409 with the existing request ID', async (t) => {
   const { state, saves } = fixture(t);
-  const first = await submit({ preferences: [pref(2)] });
+  const first = await submit({ preferences: [pref(2, 1)] });
   assert.equal(first.statusCode, 201);
-  const second = await submit({ preferences: [pref(3)] });
+  const second = await submit({ preferences: [pref(3, 1)] });
   assert.deepEqual([second.statusCode, second.body.code], [409, 'ACTIVE_SWAP_REQUEST_EXISTS']);
   assert.equal(second.body.requestId, first.body.request._id);
   assert.equal(saves.mock.callCount(), 1);
@@ -543,7 +586,7 @@ test('closed requests and OPEN requests in other terms do not block a new submis
   storedRequest(state, { status: 'COMPLETED', closedAt: OPEN_AT });
   storedRequest(state, { status: 'EXPIRED', closedAt: OPEN_AT, closeReason: 'ASSIGNMENT_CHANGED' });
   const oldTerm = storedRequest(state, { academicTerm: OTHER_TERM_ID });
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.equal(res.statusCode, 201);
   assert.equal(state.requests.size, 5);
   // #38: the old-term request is persisted as EXPIRED; the closed ones are untouched.
@@ -556,7 +599,7 @@ test('a concurrent duplicate caught by the unique index aborts the transaction a
   const { state, session } = fixture(t);
   let competing;
   state.beforeSave = () => { if (!competing) competing = storedRequest(state); };
-  const res = await submit({ preferences: [pref(3)] });
+  const res = await submit({ preferences: [pref(3, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [409, 'ACTIVE_SWAP_REQUEST_EXISTS']);
   assert.deepEqual(storedRows(state).map((row) => String(row._id)), [String(competing._id)]);
   assert.equal(session.endSession.mock.callCount(), session.withTransaction.mock.callCount());
@@ -565,7 +608,7 @@ test('a concurrent duplicate caught by the unique index aborts the transaction a
 test('an unexpected save failure is forwarded without a success response', async (t) => {
   const { state, session } = fixture(t);
   state.saveError = new Error('simulated write failure');
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.equal(res.forwarded, state.saveError);
   assert.equal(res.body, undefined);
   assert.equal(state.requests.size, 0);
@@ -597,7 +640,7 @@ test('elective declaration and template changes trigger a retry with the same re
   state.onTransaction = (attempt) => {
     if (attempt === 1) state.declarations.push({ _id: oid(60), student: STUDENT, academicTerm: TERM_ID, selections: [], revision: 0, __v: 0 });
   };
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.equal(res.statusCode, 201);
   assert.equal(session.withTransaction.mock.callCount(), 2);
   assert.equal(res.body.request.submittedAt.getTime(), RECEIVED.getTime());
@@ -606,7 +649,7 @@ test('elective declaration and template changes trigger a retry with the same re
 test('eligibility that keeps changing fails with 409 after three attempts and saves nothing', async (t) => {
   const { state, session, saves } = fixture(t);
   state.onTransaction = () => { state.tutorials[3].__v += 1; };
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [409, 'SCHEDULE_CHANGED']);
   assert.equal(session.withTransaction.mock.callCount(), 3);
   assert.equal(saves.mock.callCount(), 0);
@@ -615,14 +658,14 @@ test('eligibility that keeps changing fails with 409 after three attempts and sa
 test('a term deactivated during processing is re-read and reported', async (t) => {
   const { state } = fixture(t);
   state.onTransaction = () => { state.terms[0].isActive = false; };
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [404, 'NO_ACTIVE_TERM']);
 });
 
 test('a transient transaction retry stores exactly one request', async (t) => {
   const { state } = fixture(t);
   state.transientOnce = true;
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.equal(res.statusCode, 201);
   assert.equal(state.requests.size, 1);
   assert.equal(String(storedRows(state)[0]._id), res.body.request._id);
@@ -635,7 +678,7 @@ const staleAssignment = { studentSchedule: ASSIGNMENT_ID, groupNumber: 1, tutori
 test('a stale OPEN request is expired and committed, then a new request is created', async (t) => {
   const { state, session } = fixture(t);
   const stale = storedRequest(state, { originalAssignment: staleAssignment });
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.equal(res.statusCode, 201, JSON.stringify(res.body));
   const old = state.requests.get(String(stale._id));
   assert.deepEqual([old.status, old.closeReason, old.closedAt.getTime()], ['EXPIRED', 'ASSIGNMENT_CHANGED', RECEIVED.getTime()]);
@@ -646,7 +689,7 @@ test('a stale OPEN request is expired and committed, then a new request is creat
 test('a valid OPEN request still blocks a new submission with 409 and is not expired', async (t) => {
   const { state, swapUpdates } = fixture(t);
   const valid = storedRequest(state);
-  const res = await submit({ preferences: [pref(3)] });
+  const res = await submit({ preferences: [pref(3, 1)] });
   assert.deepEqual([res.statusCode, res.body.code, res.body.requestId], [409, 'ACTIVE_SWAP_REQUEST_EXISTS', String(valid._id)]);
   assert.equal(state.requests.get(String(valid._id)), valid);
   assert.equal(swapUpdates.mock.callCount(), 0);
@@ -660,7 +703,7 @@ test('an expiry committed by POST survives a later failed submission', async (t)
   assert.equal(state.requests.get(String(stale._id)).status, 'EXPIRED');
   // A failure inside the submission transaction rolls back only that transaction.
   state.saveError = new Error('simulated write failure');
-  const failed = await submit({ preferences: [pref(2)] });
+  const failed = await submit({ preferences: [pref(2, 1)] });
   assert.equal(failed.forwarded, state.saveError);
   assert.equal(state.requests.get(String(stale._id)).status, 'EXPIRED');
   assert.equal(state.requests.size, 1);
@@ -669,7 +712,7 @@ test('an expiry committed by POST survives a later failed submission', async (t)
 test('a POST after the deadline expires the OPEN request but still creates nothing', async (t) => {
   const { state, saves } = fixture(t);
   const open = storedRequest(state);
-  const res = await submit({ preferences: [pref(2)] }, { receivedAt: CLOSE_AT });
+  const res = await submit({ preferences: [pref(2, 1)] }, { receivedAt: CLOSE_AT });
   assert.deepEqual([res.statusCode, res.body.code], [403, 'SWAP_WINDOW_CLOSED']);
   const expired = state.requests.get(String(open._id));
   assert.deepEqual([expired.status, expired.closeReason], ['EXPIRED', 'SWAP_WINDOW_CLOSED']);
@@ -681,7 +724,7 @@ test('a request that becomes stale during a POST is expired on the retry before 
   const { state } = fixture(t);
   const open = storedRequest(state);
   state.onTransaction = (attempt) => { if (attempt === 1) state.assignments[0].tutorialNumber = 2; };
-  const res = await submit({ preferences: [pref(2)] });
+  const res = await submit({ preferences: [pref(2, 1)] });
   assert.equal(res.statusCode, 201, JSON.stringify(res.body));
   assert.deepEqual(res.body.request.originalAssignment, { groupNumber: 1, tutorialNumber: 2 });
   const old = state.requests.get(String(open._id));
@@ -709,7 +752,7 @@ test('PATCH replaces the whole preference list and records the edit time only', 
 test('an identical PATCH succeeds without saving or changing updatedAt', async (t) => {
   const { state, saves } = fixture(t);
   const stored = storedRequest(state);
-  const res = await edit(stored._id, { preferences: [pref(3), pref(2), pref(2, 1)] });
+  const res = await edit(stored._id, { preferences: [pref(3, 1), pref(2, 1), pref(2, 1)] });
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.unchanged, true);
   assert.equal(saves.mock.callCount(), 0);
@@ -725,12 +768,12 @@ test('PATCH returns 404 for another student\'s or a missing request, before any 
   const { state, termReads } = fixture(t);
   const others = storedRequest(state, { student: OTHER_STUDENT });
   for (const id of [others._id, oid(77)]) {
-    const res = await edit(id, { preferences: [pref(3)] });
+    const res = await edit(id, { preferences: [pref(3, 1)] });
     assert.deepEqual([res.statusCode, res.body.code], [404, 'SWAP_REQUEST_NOT_FOUND']);
   }
   assert.equal(termReads.mock.callCount(), 0);
-  assert.deepEqual(state.requests.get(String(others._id)).preferences, [pref(2), pref(3)]);
-  const invalid = await edit('not-an-id', { preferences: [pref(3)] });
+  assert.deepEqual(state.requests.get(String(others._id)).preferences, [pref(2, 1), pref(3, 1)]);
+  const invalid = await edit('not-an-id', { preferences: [pref(3, 1)] });
   assert.deepEqual([invalid.statusCode, invalid.body.code], [400, 'INVALID_ID']);
 });
 
@@ -744,7 +787,7 @@ test('PATCH refuses closed, other-term and stale requests', async (t) => {
   ]) {
     state.requests.clear();
     const stored = storedRequest(state, overrides);
-    const res = await edit(stored._id, { preferences: [pref(3)] });
+    const res = await edit(stored._id, { preferences: [pref(3, 1)] });
     assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_NOT_OPEN'], JSON.stringify(overrides));
     const after = state.requests.get(String(stored._id));
     if (overrides.status) assert.equal(after, stored); // closed requests are never rewritten
@@ -757,7 +800,7 @@ test('PATCH refuses closed, other-term and stale requests', async (t) => {
   ]) {
     state.requests.clear();
     const stored = storedRequest(state, { originalAssignment });
-    const res = await edit(stored._id, { preferences: [pref(3)] });
+    const res = await edit(stored._id, { preferences: [pref(3, 1)] });
     assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_STALE']);
     assert.equal(res.body.error, SWAP_CLOSE_REASON_MESSAGES.ASSIGNMENT_CHANGED);
     const after = state.requests.get(String(stored._id));
@@ -773,18 +816,19 @@ test('PATCH outside the window or with ineligible preferences leaves the request
   assert.deepEqual([ineligible.statusCode, ineligible.body.code], [400, 'INELIGIBLE_PREFERENCE']);
   const current = await edit(stored._id, { preferences: [pref(1, 1)] });
   assert.deepEqual([current.statusCode, current.body.code], [400, 'CURRENT_ASSIGNMENT_SELECTED']);
-  for (const body of [{ preferences: [pref(3)], status: 'COMPLETED' }, { preferences: [pref(3)], originalAssignment: {} }, { preferences: [] }]) {
+  for (const body of [{ preferences: [pref(3, 1)], status: 'COMPLETED' }, { preferences: [pref(3, 1)], originalAssignment: {} },
+    { preferences: [] }, { preferences: [pref(3)] }]) {
     const res = await edit(stored._id, body);
     assert.deepEqual([res.statusCode, res.body.code], [400, 'INVALID_REQUEST']);
   }
   assert.equal(saves.mock.callCount(), 0);
   assert.equal(state.requests.get(String(stored._id)), stored);
-  assert.deepEqual(stored.preferences, [pref(2), pref(3)]);
+  assert.deepEqual(stored.preferences, [pref(2, 1), pref(3, 1)]);
   // #38: a PATCH after the deadline keeps its 403 and persists the expiry.
   const late = await edit(stored._id, { preferences: [pref(1, 2)] }, { receivedAt: CLOSE_AT });
   assert.deepEqual([late.statusCode, late.body.code], [403, 'SWAP_WINDOW_CLOSED']);
   const expired = state.requests.get(String(stored._id));
-  assert.deepEqual([expired.status, expired.closeReason, expired.preferences], ['EXPIRED', 'SWAP_WINDOW_CLOSED', [pref(2), pref(3)]]);
+  assert.deepEqual([expired.status, expired.closeReason, expired.preferences], ['EXPIRED', 'SWAP_WINDOW_CLOSED', [pref(2, 1), pref(3, 1)]]);
 });
 
 test('a request closed concurrently during an edit is not overwritten', async (t) => {
@@ -798,14 +842,14 @@ test('a request closed concurrently during an edit is not overwritten', async (t
   assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_CHANGED']);
   const saved = state.requests.get(String(stored._id));
   assert.equal(saved.status, 'COMPLETED');
-  assert.deepEqual(saved.preferences, [pref(2), pref(3)]);
+  assert.deepEqual(saved.preferences, [pref(2, 1), pref(3, 1)]);
 });
 
 test('PATCH also recomputes eligibility when the assignment changes during processing', async (t) => {
   const { state } = fixture(t);
   const stored = storedRequest(state);
   state.onTransaction = (attempt) => { if (attempt === 1) state.assignments[0].tutorialNumber = 2; };
-  const res = await edit(stored._id, { preferences: [pref(3)] });
+  const res = await edit(stored._id, { preferences: [pref(3, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_STALE']);
 });
 
@@ -813,11 +857,76 @@ test('PATCH with no active term keeps 404 NO_ACTIVE_TERM and persists the expiry
   const { state, locks } = fixture(t);
   const open = storedRequest(state);
   state.terms[0].isActive = false;
-  const res = await edit(open._id, { preferences: [pref(3)] });
+  const res = await edit(open._id, { preferences: [pref(3, 1)] });
   assert.deepEqual([res.statusCode, res.body.code], [404, 'NO_ACTIVE_TERM']);
   const expired = state.requests.get(String(open._id));
   assert.deepEqual([expired.status, expired.closeReason], ['EXPIRED', 'SWAP_WINDOW_CLOSED']);
   assert.ok(locks.mock.calls.every(({ arguments: [filter] }) => String(filter._id) === CURRICULUM_LOCK_ID));
+});
+
+test('PATCH requires a tutorial in every preference and writes nothing otherwise', async (t) => {
+  const { state, saves, swapUpdates, termReads } = fixture(t);
+  const stored = storedRequest(state);
+  for (const body of [{ preferences: [{ groupNumber: 3 }] }, { preferences: [pref(3)] }, { preferences: [pref(3, 1), pref(2)] }]) {
+    const res = await edit(stored._id, body);
+    assert.deepEqual([res.statusCode, res.body.code], [400, 'INVALID_REQUEST'], JSON.stringify(body));
+  }
+  assert.equal(termReads.mock.callCount(), 0);
+  assert.equal(saves.mock.callCount(), 0);
+  assert.equal(swapUpdates.mock.callCount(), 0);
+  assert.equal(state.requests.get(String(stored._id)), stored);
+});
+
+// ---------------------------------------------------------------- Legacy lecture-only requests
+
+// Lecture-only only, and mixed: one entry without a tutorial expires the whole request.
+const LEGACY_PREFERENCES = [[pref(2), pref(3)], [pref(2), pref(3, 1)]];
+
+test('PATCH on a legacy lecture-only or mixed OPEN request expires it and returns 409 with the reason', async (t) => {
+  const { state, saves } = fixture(t);
+  for (const preferences of LEGACY_PREFERENCES) {
+    state.requests.clear();
+    const legacy = storedRequest(state, { preferences });
+    // A lecture-only body is still refused by validation first, before any expiry or write.
+    const lectureOnly = await edit(legacy._id, { preferences: [pref(3)] });
+    assert.deepEqual([lectureOnly.statusCode, lectureOnly.body.code], [400, 'INVALID_REQUEST']);
+    assert.equal(state.requests.get(String(legacy._id)), legacy);
+
+    const res = await edit(legacy._id, { preferences: [pref(2, 2)] });
+    assert.deepEqual([res.statusCode, res.body.code, res.body.closeReason], [409, 'SWAP_REQUEST_NOT_OPEN', 'TUTORIAL_SELECTION_REQUIRED'],
+      JSON.stringify(preferences));
+    assert.equal(res.body.error, SWAP_CLOSE_REASON_MESSAGES.TUTORIAL_SELECTION_REQUIRED);
+    const after = state.requests.get(String(legacy._id));
+    assert.deepEqual([after.status, after.closeReason, after.closedAt.getTime()], ['EXPIRED', 'TUTORIAL_SELECTION_REQUIRED', RECEIVED.getTime()]);
+    // Kept for history, with its original preferences; the edit itself was never saved.
+    assert.deepEqual(after.preferences, preferences);
+    assert.equal(after.lastEditedAt, null);
+    assert.deepEqual(after.originalAssignment, legacy.originalAssignment);
+    assert.equal(after.__v, 1); // the single conditional expiry update
+  }
+  assert.equal(saves.mock.callCount(), 0);
+});
+
+test('POST expires a legacy lecture-only or mixed request and creates the new exact-pair request', async (t) => {
+  const { state, session } = fixture(t);
+  for (const preferences of LEGACY_PREFERENCES) {
+    state.requests.clear();
+    const transactionsBefore = session.withTransaction.mock.callCount();
+    const legacy = storedRequest(state, { preferences });
+    const res = await submit({ preferences: [pref(3, 1)] });
+    assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+    assert.deepEqual(res.body.request.originalAssignment, { groupNumber: 1, tutorialNumber: 1 });
+    // The legacy record is kept for history, closed with the new reason and its original preferences.
+    const old = state.requests.get(String(legacy._id));
+    assert.deepEqual([old.status, old.closeReason, old.closedAt.getTime()], ['EXPIRED', 'TUTORIAL_SELECTION_REQUIRED', RECEIVED.getTime()]);
+    assert.deepEqual(old.preferences, preferences);
+    // Exactly one OPEN request remains: the new one, with exact pairs.
+    const open = storedRows(state).filter((row) => row.status === 'OPEN');
+    assert.deepEqual(open.map((row) => String(row._id)), [res.body.request._id]);
+    assert.deepEqual(open[0].preferences, [pref(3, 1)]);
+    assert.equal(state.requests.size, 2);
+    assert.equal(session.withTransaction.mock.callCount() - transactionsBefore, 2); // the expiry pass, then the submission
+  }
 });
 
 // ---------------------------------------------------------------- Routes and authorization
@@ -853,7 +962,7 @@ test('only authenticated, active normal students reach the swap request handlers
     const allowed = await request(method, url, { role: 'normal_student' });
     assert.deepEqual([allowed.res.statusCode, allowed.res.body.code], [400, 'INVALID_REQUEST']);
   }
-  const badId = await request('PATCH', '/not-an-id', { role: 'normal_student', body: { preferences: [pref(2)] } });
+  const badId = await request('PATCH', '/not-an-id', { role: 'normal_student', body: { preferences: [pref(2, 1)] } });
   assert.deepEqual([badId.res.statusCode, badId.res.body.code], [400, 'INVALID_ID']);
 });
 

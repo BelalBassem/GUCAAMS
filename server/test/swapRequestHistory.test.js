@@ -68,7 +68,7 @@ let nextId = 100;
 function swapRequest(overrides = {}) {
   return { _id: oid(nextId++), student: STUDENT, academicTerm: TERM_ID, major: MAJOR_ID, semesterNumber: 1,
     originalAssignment: { studentSchedule: STUDENT_SCHEDULE, groupNumber: 1, tutorialNumber: 1 },
-    courseCodes: ['CSEN 101'], preferences: [pref(2), pref(3, 1)], status: 'OPEN', submittedAt: day('2020-01-02'),
+    courseCodes: ['CSEN 101'], preferences: [pref(2, 1), pref(3, 1)], status: 'OPEN', submittedAt: day('2020-01-02'),
     lastEditedAt: null, closedAt: null, closeReason: null, completion: null, __v: 0, ...overrides };
 }
 const completion = (completedBy, groupNumber, tutorialNumber) => ({ completedBy, requesterNewAssignment: { groupNumber, tutorialNumber } });
@@ -174,7 +174,7 @@ test('requester history shows all four statuses with groups, dates and closure m
   const byId = new Map(res.body.requests.map((row) => [row.requestId, row]));
   assert.deepEqual(byId.get(String(open._id)), {
     requestId: String(open._id), status: 'OPEN', term: { _id: String(TERM_ID), name: 'Winter 2019' }, role: 'REQUESTER',
-    originalAssignment: { groupNumber: 1, tutorialNumber: 1 }, preferences: [pref(2), pref(3, 1)], newAssignment: null,
+    originalAssignment: { groupNumber: 1, tutorialNumber: 1 }, preferences: [pref(2, 1), pref(3, 1)], newAssignment: null,
     submittedAt: open.submittedAt, lastEditedAt: null, closedAt: null, closeReason: null, closeMessage: null,
   });
   const done = byId.get(String(completed._id));
@@ -292,10 +292,11 @@ test('a valid OPEN request is left untouched, with no transaction', async (t) =>
 });
 
 test('COMPLETED, WITHDRAWN and EXPIRED requests are never modified by the expiry pass', async (t) => {
+  // Closed records keep legacy lecture-only preferences: the tutorial rule never reopens or rewrites them.
   const closed = [
-    swapRequest({ status: 'COMPLETED', closedAt: day('2020-01-05'), completion: completion(OTHER, 2, 1) }),
-    swapRequest({ status: 'WITHDRAWN', closedAt: day('2020-01-06') }),
-    swapRequest({ status: 'EXPIRED', closedAt: day('2020-01-07'), closeReason: 'ASSIGNMENT_CHANGED' }),
+    swapRequest({ status: 'COMPLETED', closedAt: day('2020-01-05'), completion: completion(OTHER, 2, 1), preferences: [pref(2)] }),
+    swapRequest({ status: 'WITHDRAWN', closedAt: day('2020-01-06'), preferences: [pref(2), pref(3, 1)] }),
+    swapRequest({ status: 'EXPIRED', closedAt: day('2020-01-07'), closeReason: 'ASSIGNMENT_CHANGED', preferences: [pref(3)] }),
   ];
   const stale = swapRequest();
   const { state, updates } = fixture(t, { requests: [...closed, stale] });
@@ -315,6 +316,49 @@ test('with no active term, OPEN requests expire under the curriculum lock alone'
   assert.deepEqual([storedOf(state, open).status, storedOf(state, open).closeReason], ['EXPIRED', 'SWAP_WINDOW_CLOSED']);
   assert.deepEqual(lockIds(locks), [CURRICULUM_LOCK_ID]);
   assertStoredStatuses(state, res);
+});
+
+test('GET /me expires legacy lecture-only and mixed OPEN requests with TUTORIAL_SELECTION_REQUIRED', async (t) => {
+  for (const [name, preferences] of [['lecture-only', [pref(2), pref(3)]], ['mixed', [pref(2), pref(3, 1)]]]) {
+    await t.test(name, async (st) => {
+      const legacy = swapRequest({ preferences });
+      const { state, locks, updates } = fixture(st, { requests: [legacy] });
+      const original = copy(legacy);
+      const res = await history();
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      const stored = storedOf(state, legacy);
+      assert.deepEqual([stored.status, stored.closeReason, stored.closedAt.getTime(), stored.__v],
+        ['EXPIRED', 'TUTORIAL_SELECTION_REQUIRED', RECEIVED.getTime(), 1]);
+      // Kept for history: original preferences and assignment are unchanged.
+      assert.deepEqual(stored.preferences, original.preferences);
+      assert.deepEqual(stored.originalAssignment, original.originalAssignment);
+      assert.equal(updates.mock.callCount(), 1);
+      const [entry] = res.body.requests;
+      assert.deepEqual([entry.requestId, entry.status, entry.closeReason, entry.closeMessage, entry.closedAt.getTime()],
+        [String(legacy._id), 'EXPIRED', 'TUTORIAL_SELECTION_REQUIRED', SWAP_CLOSE_REASON_MESSAGES.TUTORIAL_SELECTION_REQUIRED, RECEIVED.getTime()]);
+      assert.deepEqual(entry.preferences, original.preferences);
+      assert.deepEqual(entry.originalAssignment, { groupNumber: 1, tutorialNumber: 1 });
+      assert.deepEqual(lockIds(locks), [CURRICULUM_LOCK_ID, String(TERM_ID)].sort());
+      assertStoredStatuses(state, res);
+    });
+  }
+});
+
+test('a closed window or changed assignment keeps priority over a missing tutorial', async (t) => {
+  for (const [name, asOf, change, reason] of [
+    ['deadline passed', CLOSE_AT, () => {}, 'SWAP_WINDOW_CLOSED'],
+    ['assignment changed', RECEIVED, (state) => { state.assignments[0].tutorialNumber = 2; }, 'ASSIGNMENT_CHANGED'],
+  ]) {
+    await t.test(name, async (st) => {
+      const legacy = swapRequest({ preferences: [pref(2), pref(3)] });
+      const { state } = fixture(st, { requests: [legacy] });
+      change(state);
+      const res = await history(asOf);
+      const stored = storedOf(state, legacy);
+      assert.deepEqual([stored.status, stored.closeReason, stored.closedAt.getTime()], ['EXPIRED', reason, asOf.getTime()]);
+      assert.deepEqual([res.body.requests[0].closeReason, res.body.requests[0].closeMessage], [reason, SWAP_CLOSE_REASON_MESSAGES[reason]]);
+    });
+  }
 });
 
 // ---------------------------------------------------------------- Concurrency
@@ -355,9 +399,35 @@ test('a still-OPEN request that changed concurrently returns 409 and the aborted
   assert.deepEqual([storedOf(state, old).status, storedOf(state, old).__v], ['OPEN', 0]);
 });
 
+test('a legacy request edited to exact pairs is never expired by a stale read', async (t) => {
+  // 1. The edit commits after the preview but before the expiry transaction: the re-read finds it valid.
+  const legacy = swapRequest({ preferences: [pref(2), pref(3)] });
+  const { state, updates } = fixture(t, { requests: [legacy] });
+  state.onTransaction = () => { Object.assign(storedOf(state, legacy), { preferences: [pref(2, 1)], lastEditedAt: day('2020-01-09'), __v: 1 }); };
+  let res = await history();
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.equal(updates.mock.callCount(), 0);
+  const edited = storedOf(state, legacy);
+  assert.deepEqual([edited.status, edited.closeReason, edited.closedAt, edited.preferences, edited.__v], ['OPEN', null, null, [pref(2, 1)], 1]);
+  assert.deepEqual([res.body.requests[0].status, res.body.requests[0].preferences], ['OPEN', [pref(2, 1)]]);
+
+  // 2. The edit lands between the re-read and the conditional update: the version no longer matches, so the
+  // update writes nothing and the still-OPEN request aborts the pass with 409. (The fake transaction also
+  // rolls back the simulated edit; what matters here is that EXPIRED is never written over it.)
+  state.onTransaction = null;
+  state.requests.splice(0, state.requests.length);
+  const racing = swapRequest({ preferences: [pref(2), pref(3)] });
+  state.requests.push(racing);
+  state.beforeUpdate = () => { Object.assign(storedOf(state, racing), { preferences: [pref(3, 1)], __v: 1 }); };
+  res = await history();
+  assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_CHANGED']);
+  const after = storedOf(state, racing);
+  assert.deepEqual([after.status, after.closeReason, after.closedAt], ['OPEN', null, null]);
+});
+
 // ---------------------------------------------------------------- Stale rule, controller and routes
 
-test('staleReason expires only for a closed window or a changed assignment', () => {
+test('staleReason expires for a closed window, a changed assignment or a missing tutorial, in that priority order', () => {
   const active = { _id: TERM_ID, scheduleSwapEnd: CLOSE_AT };
   const live = { _id: STUDENT_SCHEDULE, major: MAJOR_ID, semesterNumber: 1, groupNumber: 1, tutorialNumber: 1 };
   const open = swapRequest();
@@ -369,6 +439,18 @@ test('staleReason expires only for a closed window or a changed assignment', () 
   assert.equal(staleReason(open, { activeTerm: { _id: TERM_ID }, liveAssignment: live, asOf: RECEIVED }), null);
   assert.equal(staleReason(open, { activeTerm: active, liveAssignment: { ...live, tutorialNumber: 2 }, asOf: RECEIVED }), 'ASSIGNMENT_CHANGED');
   assert.equal(staleReason(open, { activeTerm: active, liveAssignment: null, asOf: RECEIVED }), 'ASSIGNMENT_CHANGED');
+
+  // A missing tutorial (lecture-only or mixed) expires the request, after the two reasons above.
+  const valid = { activeTerm: active, liveAssignment: live, asOf: RECEIVED };
+  for (const preferences of [[pref(2), pref(3)], [pref(2), pref(3, 1)], [{ groupNumber: 2 }]]) {
+    const legacy = swapRequest({ preferences });
+    assert.equal(staleReason(legacy, valid), 'TUTORIAL_SELECTION_REQUIRED', JSON.stringify(preferences));
+    assert.equal(staleReason(legacy, { ...valid, asOf: CLOSE_AT }), 'SWAP_WINDOW_CLOSED');
+    assert.equal(staleReason(legacy, { ...valid, activeTerm: null }), 'SWAP_WINDOW_CLOSED');
+    assert.equal(staleReason(legacy, { ...valid, liveAssignment: { ...live, tutorialNumber: 2 } }), 'ASSIGNMENT_CHANGED');
+  }
+  // Callers that did not read preferences never trigger the legacy reason.
+  assert.equal(staleReason(swapRequest({ preferences: undefined }), valid), null);
 });
 
 test('a missing server receipt time is a server error with no response body', async (t) => {
