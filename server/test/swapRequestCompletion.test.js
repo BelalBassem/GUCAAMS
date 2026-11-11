@@ -15,11 +15,13 @@ import Room from '../models/roomModel.js';
 import Major from '../models/majorModel.js';
 import OfferingTermLock from '../models/offeringTermLockModel.js';
 import User, { ROLES } from '../models/userModel.js';
+import DraftSchedule from '../models/draftScheduleModel.js';
 import { CURRICULUM_LOCK_ID } from '../config/offeringTransactions.js';
 import { emptyDays } from '../config/generatedTimetable.js';
 import { completeSwapRequestHandler } from '../controllers/swapRequestController.js';
 import { readAssignedSchedule } from '../controllers/generatedScheduleReadService.js';
 import swapRequestRoutes from '../routes/swapRequestRoutes.js';
+import { templateMeetings } from '../config/advisingSeats.js';
 
 // Captured before any mock: the real query hooks check every swap request update the service makes.
 const realSwapUpdateOne = SwapRequest.updateOne.bind(SwapRequest);
@@ -108,6 +110,7 @@ function fixture(t) {
       template(23, 2, 3, { offering: OFFERING_B }), template(31, 3, 1), template(32, 3, 2, { publicationStatus: 'draft' })],
     electives: [],
     declarations: [],
+    drafts: [],
     offerings: [OFFERING_A, OFFERING_B, OFFERING_E1, OFFERING_E2],
     requests: [],
     transactions: 0,
@@ -125,6 +128,9 @@ function fixture(t) {
   t.mock.method(StudentSchedule, 'findOne', findFirst('assignments'));
   t.mock.method(ElectiveDeclaration, 'find', findAll('declarations'));
   t.mock.method(ElectiveDeclaration, 'findOne', findFirst('declarations'));
+  t.mock.method(DraftSchedule, 'find', findAll('drafts'));
+  t.mock.method(DraftSchedule, 'exists', (filter) => query(() => state.drafts.find((row) => same(row.academicTerm, filter.academicTerm)
+    && row.selectedMeetings?.length) ?? null));
   for (const [Model, key] of [[Lecture, 'lectures'], [Tutorial, 'tutorials'], [ElectiveSchedule, 'electives']]) {
     t.mock.method(Model, 'find', findAll(key));
     t.mock.method(Model, 'findOne', findFirst(key));
@@ -387,6 +393,20 @@ test('electives: a compatible swap succeeds and leaves declarations unchanged', 
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
   assert.deepEqual(res.body.schedule.map((row) => row.courseCode), ['CSEN 101', 'ELCT 901']);
   assert.equal(JSON.stringify(state.declarations), declarations);
+});
+
+test('a swap rolls back both assignments when retained advising seats would overfill its destination', async (t) => {
+  const { state } = fixture(t); const request = addRequester(state, 2, 1, [pref(1)]);
+  const meeting = templateMeetings(state).find((row) => row.sourceKind === 'LECTURE' && row.groupNumber === 1);
+  // A retained draft and an assignment for one student count once before the swap.
+  state.drafts.push({ _id: oid(20000), academicTerm: TERM_ID, student: VIEWER,
+    selectedMeetings: [{ slotId: meeting.slotId, offeringId: OFFERING_A._id }] });
+  for (let n = 0; n < 19; n++) state.drafts.push({ _id: oid(20100 + n), academicTerm: TERM_ID, student: oid(20200 + n),
+    selectedMeetings: [{ slotId: meeting.slotId, offeringId: OFFERING_A._id }] });
+  const before = snapshotOf(state);
+  const res = await complete(request._id);
+  assert.deepEqual([res.statusCode, res.body.code], [409, 'CAPACITY_EXCEEDED']);
+  assert.equal(snapshotOf(state), before, 'request completion and both assignment moves must roll back');
 });
 
 test('electives: the completer\'s declared alternatives must exist at the requester\'s pair', async (t) => {

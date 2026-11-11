@@ -21,12 +21,25 @@ const groupSnapshotSchema = new mongoose.Schema({
   meetings: { type: [meetingSchema], default: [] },
 }, { _id: false });
 
+const individualSlotSchema = new mongoose.Schema({
+  slotId: { type: String, required: true },
+  sourceTemplateId: { type: mongoose.Schema.Types.ObjectId, required: true },
+  sourceKind: { type: String, enum: ['LECTURE', 'TUTORIAL', 'ELECTIVE'], required: true },
+  offeringId: { type: mongoose.Schema.Types.ObjectId, required: true },
+  componentType: { type: String, enum: COMPONENT_TYPES, required: true },
+  day: { type: String, required: true }, slot: { type: Number, required: true },
+  weekPattern: { type: String, required: true }, startTime: String, endTime: String,
+  room: String, roomLocation: { type: String, default: null }, instructor: { type: mongoose.Schema.Types.Mixed }, groupNumber: Number,
+  tutorialNumber: { type: Number, default: null }, blockNumber: { type: Number, default: null },
+}, { _id: false, strict: 'throw' });
+
 // Filled by #48 when an Advisor or Coordinator decides.
 const responseSchema = new mongoose.Schema({
   note: { type: String, trim: true, default: '' },
   decidedAt: { type: Date, required: true },
   decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   replacementGroup: { type: groupSnapshotSchema, default: null },
+  replacementSlots: { type: [individualSlotSchema], default: undefined },
 }, { _id: false });
 
 const slotChangeRequestSchema = new mongoose.Schema({
@@ -40,7 +53,9 @@ const slotChangeRequestSchema = new mongoose.Schema({
   courseCode: { type: String, required: true, trim: true, immutable: true },
   courseName: { type: String, required: true, trim: true, immutable: true },
   componentType: { type: String, enum: COMPONENT_TYPES, required: true, immutable: true },
-  currentGroup: { type: groupSnapshotSchema, required: true, immutable: true },
+  currentGroup: { type: groupSnapshotSchema, required() { return !this.currentSlots?.length; }, immutable: true },
+  currentSlots: { type: [individualSlotSchema], default: undefined, immutable: true,
+    validate: { validator: (slots) => slots == null || slots.length > 0, message: 'A slot snapshot must not be empty' } },
   note: { type: String, trim: true, maxlength: NOTE_MAX_LENGTH, default: '', immutable: true },
   status: { type: String, enum: SLOT_CHANGE_STATUSES, default: 'PENDING', required: true },
   submittedAt: { type: Date, required: true, immutable: true },

@@ -8,6 +8,9 @@ import MandatoryCourseRemovalRequest, {
   MANDATORY_REMOVAL_STATUSES,
 } from '../models/mandatoryCourseRemovalRequestModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { releaseRemovedCourse } from './advisingScheduleService.js';
+import { readAdvisingEligibility, removalEvidence } from '../config/advisingEligibility.js';
+import AcademicTerm from '../models/termModel.js';
 
 const objectId = Joi.string().trim().hex().length(24);
 const dateOnly = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value, helpers) => {
@@ -108,9 +111,15 @@ async function readRequestDetail(id) {
     .select(`${summaryFields} reason responseNote decidedBy decidedAt`).populate(detailReferences).lean();
   if (!request) return null;
   const { decidedBy } = request;
+  const draft = await DraftSchedule.findById(request.draft).lean();
+  const student = draft ? await User.findById(draft.student).lean() : null;
+  const term = draft ? await AcademicTerm.findById(draft.academicTerm).lean() : null;
+  const academicEvidence = draft && student && term
+    ? removalEvidence(request.course?._id ?? request.course, await readAdvisingEligibility({ draft, student, term })) : null;
   return {
     ...summarizeRequest(request),
     explanation: request.reason,
+    academicEvidence,
     decision: request.decidedAt ? {
       note: request.responseNote,
       decidedAt: request.decidedAt,
@@ -125,14 +134,13 @@ async function removeFromDraft(request, session) {
   const filter = { _id: request.draft, student: request.student, academicTerm: request.academicTerm };
   const draft = await DraftSchedule.findOne(filter).session(session).lean();
   if (!draft) fail(409, 'REMOVAL_DRAFT_UNAVAILABLE', 'The request’s matching draft is unavailable');
-  if (String(draft.status).toUpperCase() === 'PROCESSED' || !draft.mandatoryOfferingIds?.length) return;
+  if (String(draft.status).toUpperCase() === 'PROCESSED') return;
+  const term = await AcademicTerm.findById(request.academicTerm).session(session).lean();
+  if (!term || term.isArchived) fail(409, 'DRAFT_TERM_ARCHIVED', 'A non-archived draft term is required to apply removal');
 
-  const offering = await CourseOffering.findOne({
-    _id: { $in: draft.mandatoryOfferingIds }, course: request.course, term: request.academicTerm,
-  }).select('_id').session(session).lean();
-  if (offering) {
-    await DraftSchedule.updateOne(filter, { $pull: { mandatoryOfferingIds: offering._id } }, { session });
-  }
+  const offerings = await CourseOffering.find({ course: request.course, term: request.academicTerm })
+    .select('_id').session(session).lean();
+  await releaseRemovedCourse(draft, offerings.map((offering) => offering._id), session);
 }
 
 export function decideMandatoryCourseRemovalRequest(status) {

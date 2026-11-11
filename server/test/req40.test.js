@@ -5,6 +5,7 @@ import User from '../models/userModel.js';
 import AcademicTerm from '../models/termModel.js';
 import Notification from '../models/notificationModel.js';
 import SlotChangeRequest from '../models/slotChangeRequestModel.js';
+import DraftSchedule from '../models/draftScheduleModel.js';
 import { advisingScheduleReader } from '../config/slotChangeSchedule.js';
 import { createSlotChangeRequest, getMySlotChangeOptions } from '../controllers/slotChangeRequestController.js';
 
@@ -213,10 +214,11 @@ test('options hide the courses and give the reason when a request is not allowed
   assert.deepEqual(res.body.courses, []);
 });
 
-test('until Belal delivers the advising schedule, the real reader says there is no schedule', async (t) => {
+test('the real advising reader returns no schedule when no draft exists', async (t) => {
   setup(t);
   t.mock.restoreAll();
   t.mock.method(AcademicTerm, 'findOne', () => query(activeTerm()));
+  t.mock.method(DraftSchedule, 'findOne', () => query(null));
   assert.equal(await advisingScheduleReader.read(STUDENT, TERM), null);
   const res = await options();
   assert.equal(res.body.lockedCode, 'NOT_IN_REVIEW');

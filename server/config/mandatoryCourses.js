@@ -53,14 +53,14 @@ export function mandatoryOutcome(record, course) {
 export function mandatoryCurriculumSemester(course, major, semesterNumber) {
   const semester = course.recommendedSemesters?.find((entry) => idOf(entry.major) === idOf(major))?.semester;
   if (course.isArchived || isElective(course)) return null;
-  return Number.isInteger(semester) && semester > 0 && semester <= semesterNumber - 2 ? semester : null;
+  return Number.isInteger(semester) && semester > 0 && semester < semesterNumber ? semester : null;
 }
 
-// #63 and #64 use the TA-confirmed backlog rule. #61 still shows all failures.
+// Failed and never-attended required courses remain obligations until passed.
 export function isMandatoryBacklogCourse(course, priorCompletedAttempts) {
   if (priorCompletedAttempts.some((record) => MANDATORY_PASSING_GRADES.has(normalizeGermanGrade(record.grade)))) {
     return false;
   }
   const outcome = mandatoryOutcome(latestMandatoryAttempt(priorCompletedAttempts, course), course);
-  return outcome.type === 'unattended' || outcome.grade === 'ABS';
+  return outcome.type === 'unattended' || outcome.type === 'failed';
 }

@@ -1,23 +1,31 @@
-// The only place the slot-change requests (#40-48) read an advising student's schedule.
-//
-// BLOCKED - dependency: the advising draft schedule is Belal's Sprint 2 work (#62, #74, #80) and
-// does not exist yet. Until it is delivered, read() returns null ("no schedule"), so every request
-// is refused with NOT_IN_REVIEW. When Belal's model is available, replace the body of read() with
-// a read of his model, mapped to the shape below. Nothing else changes.
-//
-// Returned shape (null when the student has no schedule in the term):
-//   { id, status,                     status as Belal stores it, e.g. 'READY_FOR_STUDENT_REVIEW'
-//     courses: [{ courseId, code, name,
-//                 components: { LECTURE?: group | null, TUTORIAL?: group | null, LAB?: group | null } }] }
-//   group: { groupId, groupNumber, meetings: [{ day, slot, room, weekPattern }] }
-//   A component the course does not have is absent; one without an assigned slot is null.
+import DraftSchedule from '../models/draftScheduleModel.js';
+import { readSeatState } from './advisingSeats.js';
+import { idOf, HOUR_FIELDS } from './generatedTimetable.js';
+import { normalizeDraft, serializeSelectedMeeting } from '../controllers/advisingScheduleService.js';
+import { creditHours } from './graduationPlanning.js';
 
 export const READY_FOR_STUDENT_REVIEW = 'READY_FOR_STUDENT_REVIEW';
 
-// An object, so tests can replace read() with a fake schedule.
+// Shared by student timetable access and #40–42. Components can mix groups.
 export const advisingScheduleReader = {
-  // eslint-disable-next-line no-unused-vars
   async read(studentId, academicTermId, session = null) {
-    return null;
+    const saved = await DraftSchedule.findOne({ student: studentId, academicTerm: academicTermId }).session(session).lean();
+    if (!saved) return null;
+    const draft = normalizeDraft(saved);
+    const result = { id: idOf(draft), status: draft.status, revision: draft.revision,
+      semesterNumber: draft.semesterNumber, updatedAt: draft.updatedAt, courses: [] };
+    if (draft.status !== READY_FOR_STUDENT_REVIEW) return result;
+    const state = await readSeatState(academicTermId, session);
+    const ids = new Set([...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? []),
+      ...draft.selectedMeetings.map((row) => row.offeringId)].map(idOf));
+    result.courses = state.offerings.filter((offering) => ids.has(idOf(offering)) && offering.course).map((offering) => {
+      const meetings = draft.selectedMeetings.filter((row) => idOf(row.offeringId) === idOf(offering))
+        .flatMap((reference) => state.meetings.filter((row) => row.slotId === reference.slotId).map(serializeSelectedMeeting));
+      return { courseId: idOf(offering.course), offeringId: idOf(offering), code: offering.course.code, name: offering.course.name,
+        type: offering.course.courseType, creditHours: creditHours(offering.course),
+        components: Object.fromEntries(Object.entries(HOUR_FIELDS).filter(([, field]) => offering.course[field] > 0)
+          .map(([type]) => [type, { slots: meetings.filter((row) => row.componentType === type) }])) };
+    });
+    return result;
   },
 };

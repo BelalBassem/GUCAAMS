@@ -314,13 +314,13 @@ test('Req #61 isolated mandatory-course candidates', async (t) => {
       ['never taken', [], listsOf({ unattendedCourses: [unattended(doc)] })],
       ['an empty unattended placeholder', [rec(doc, 'unattended')], listsOf({ unattendedCourses: [unattended(doc)] })],
       ['an F', [rec(doc, 'completed', 'F')], listsOf({ failedCourses: [failed(doc, 'F')] })],
-    ]) await t.test(`semester ${semester}, ${name}, requires a two-semester gap`, async (t) => {
-      assert.deepEqual(await mandatory(t, { courses: [doc], records }), semester <= 5 ? expected : NONE);
+    ]) await t.test(`semester ${semester}, ${name}, is mandatory only before the current semester`, async (t) => {
+      assert.deepEqual(await mandatory(t, { courses: [doc], records }), semester < 7 ? expected : NONE);
     });
   }
   const acl = course(704, 7);
   for (const semester of [7, 8, 9]) await t.test(`ACL semester 7 for a semester ${semester} student`, async (t) => {
-    assert.deepEqual(await mandatory(t, { semester, courses: [acl] }), semester === 9 ? listsOf({ unattendedCourses: [unattended(acl)] }) : NONE);
+    assert.deepEqual(await mandatory(t, { semester, courses: [acl] }), semester > 7 ? listsOf({ unattendedCourses: [unattended(acl)] }) : NONE);
   });
   for (const [previous, latest, expected] of [['F', 'FF', listsOf({ failedCourses: [failed(theory, 'FF')] })],
     ['F', 'D', NONE], ['D', 'F', listsOf({ failedCourses: [failed(theory, 'F')] })]]) {

@@ -18,6 +18,7 @@ import OfferingTermLock from '../models/offeringTermLockModel.js';
 import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js';
 import Schedule from '../models/scheduleModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
+import DraftSchedule from '../models/draftScheduleModel.js';
 import { registerOfferingReferenceModels, offeringReferenceBlocker } from '../config/offeringReferences.js';
 import { assertScheduledCourseChangeAllowed } from '../config/generatedScheduleReferences.js';
 import { generateTemplates, editTemplate, getTemplate, listTemplates, deleteCohortTemplates } from '../controllers/generatedScheduleTemplateService.js';
@@ -31,6 +32,7 @@ import { setOfferingPublication } from '../controllers/courseOfferingPublication
 import { updateCourseOffering } from '../controllers/courseOfferingController.js';
 import { DAY_FIELDS, INSTRUCTOR_CATEGORY, flattenTemplate, validateTimetables, idOf, emptyDays } from '../config/generatedTimetable.js';
 import { CURRICULUM_LOCK_ID } from '../config/offeringTransactions.js';
+import { templateMeetings } from '../config/advisingSeats.js';
 
 registerOfferingReferenceModels({ scheduleModel: Schedule, templateModel: StandardScheduleTemplate });
 const id = () => String(new mongoose.Types.ObjectId());
@@ -53,6 +55,8 @@ function matches(document, filter) {
 }
 
 function fixture(t, studentCount = 25) {
+  t.mock.method(DraftSchedule, 'find', () => query(state.drafts));
+  t.mock.method(DraftSchedule, 'exists', () => query(state.drafts.find((row) => row.selectedMeetings?.length) ?? null));
   t.mock.method(ElectiveSchedule, 'find', () => query([]));
   t.mock.method(ElectiveSchedule, 'exists', () => query(null));
   t.mock.method(ElectiveSchedule, 'deleteMany', async () => ({ deletedCount: 0 }));
@@ -71,7 +75,7 @@ function fixture(t, studentCount = 25) {
     role: 'normal_student', gpa: null, academicStanding: 'Good Standing', isActive: true, major: cohort.major, currentSemester: 1 }));
   const majors = [major];
   const lectures = new Map(); const tutorials = new Map();
-  const state = { failOnWrite: 0, writes: 0, failOnDelete: null, failOnPublish: null, publicationWrites: 0, assignments: [] };
+  const state = { failOnWrite: 0, writes: 0, failOnDelete: null, failOnPublish: null, publicationWrites: 0, assignments: [], drafts: [] };
   const session = { endSession: t.mock.fn(async () => {}), withTransaction: t.mock.fn(async (work, options) => {
     assert.equal(options.readConcern.level, 'snapshot');
     assert.equal(options.writeConcern.w, 'majority');
@@ -181,6 +185,18 @@ function fixture(t, studentCount = 25) {
   });
   return { cohort, term, major, course, offerings, rooms, users, majors, lectures, tutorials, state, session, locks, count };
 }
+
+test('normal cohort assignment respects physical seats already reserved by advising drafts', async (t) => {
+  const f = fixture(t, 2);
+  await generateTemplates('LECTURE', f.cohort); await generateTemplates('TUTORIAL', f.cohort);
+  const [meeting] = templateMeetings({ lectures: [...f.lectures.values()], tutorials: [...f.tutorials.values()], offerings: f.offerings });
+  for (let n = 0; n < 20; n++) f.state.drafts.push({ _id: id(), academicTerm: f.cohort.academicTerm, student: id(),
+    selectedMeetings: [{ slotId: meeting.slotId, offeringId: f.offerings[0]._id }] });
+  await assert.rejects(assignCohort(f.cohort), (error) => error.status === 409);
+  assert.equal(f.state.assignments.length, 0, 'the entire cohort transaction rolls back when no physical seats remain');
+  f.state.drafts.splice(0, 2);
+  assert.equal((await assignCohort(f.cohort)).assignedCount, 2);
+});
 
 test('generation counts both active student roles and balances lecture/tutorial/lab sizes', async (t) => {
   const f = fixture(t, 20);
