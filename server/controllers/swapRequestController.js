@@ -5,10 +5,10 @@ import { submitSwapRequest, editSwapRequest, listVisibleSwapRequests, completeSw
 // Technical input-size safeguard only; stored preferences are normalized and eligibility-checked.
 const MAX_PREFERENCE_INPUT = 100;
 const positiveInteger = Joi.number().integer().min(1).strict();
-// A null or omitted tutorialNumber means any eligible tutorial in the lecture group.
+// Every preference is an exact lecture group and tutorial; a missing or null tutorialNumber is rejected.
 const preference = Joi.object({
   groupNumber: positiveInteger.required(),
-  tutorialNumber: positiveInteger.allow(null).default(null),
+  tutorialNumber: positiveInteger.required(),
 }).unknown(false);
 const preferencesSchema = Joi.object({
   preferences: Joi.array().items(preference.required()).min(1).max(MAX_PREFERENCE_INPUT).required(),

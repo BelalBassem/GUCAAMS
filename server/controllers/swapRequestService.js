@@ -148,9 +148,12 @@ async function loadSwapContext(studentId, receivedAt) {
 }
 
 export function resolvePreferences(rawPreferences, { assignment, pairs, courseCodes }) {
-  // Checked on the raw input so an overlapping "any tutorial" entry cannot hide it.
-  if (rawPreferences.some((entry) => entry.tutorialNumber != null
-    && entry.groupNumber === assignment.groupNumber && entry.tutorialNumber === assignment.tutorialNumber)) {
+  // Backstop for the controller's validation: every preference is an exact lecture group and tutorial.
+  if (rawPreferences.some((entry) => entry.tutorialNumber == null)) {
+    throw swapError(400, 'INVALID_REQUEST', 'Every desired group must include a tutorial');
+  }
+  if (rawPreferences.some((entry) => entry.groupNumber === assignment.groupNumber
+    && entry.tutorialNumber === assignment.tutorialNumber)) {
     throw swapError(400, 'CURRENT_ASSIGNMENT_SELECTED', 'You cannot select your current group and tutorial');
   }
   if (!pairs.length || !courseCodes.length) {
@@ -162,7 +165,7 @@ export function resolvePreferences(rawPreferences, { assignment, pairs, courseCo
   for (const preference of preferences) {
     // eligibleSchedulePairs already excludes the student's own group/tutorial pair.
     const matches = pairs.filter((pair) => pair.groupNumber === preference.groupNumber
-      && (preference.tutorialNumber === null || pair.tutorialNumber === preference.tutorialNumber));
+      && pair.tutorialNumber === preference.tutorialNumber);
     if (!matches.length) ineligible.push(preference);
     else resolved.push({ ...preference, eligibleTutorials: matches.map(({ tutorialNumber, schedule }) => ({ tutorialNumber, schedule })) });
   }
@@ -337,8 +340,10 @@ export async function withdrawSwapRequest(studentId, requestId, receivedAt) {
 // must validate permissions and eligibility again under its own transaction.
 
 // A null tutorialNumber accepts any tutorial in the group.
+// Exact pair only: legacy lecture-only preferences (null tutorial) never match, so they are
+// neither visible (#36) nor completable (#37). The requester's current groups are not compared.
 export const acceptsAssignment = (preferences, { groupNumber, tutorialNumber }) => preferences.some((entry) =>
-  entry.groupNumber === groupNumber && (entry.tutorialNumber == null || entry.tutorialNumber === tutorialNumber));
+  entry.groupNumber === groupNumber && entry.tutorialNumber === tutorialNumber);
 
 const sameCodeSet = (first, second) => first.size === second.size && [...first].every((code) => second.has(code));
 
@@ -438,8 +443,9 @@ export async function listVisibleSwapRequests(studentId, receivedAt) {
     currentAssignment: { groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber },
     requests, slots: scheduleSlots,
   });
+  // Requests desiring the viewer's exact current pair; the viewer's own request is not needed.
   const candidates = await SwapRequest.find({ ...cohort, status: 'OPEN', student: { $ne: studentId },
-    'preferences.groupNumber': assignment.groupNumber })
+    preferences: { $elemMatch: { groupNumber: assignment.groupNumber, tutorialNumber: assignment.tutorialNumber } } })
     .select('_id student originalAssignment preferences submittedAt').lean();
   const visible = await evaluateVisibleRequests(studentId, context, candidates);
   return result(visible.map(({ request, sessions }) => serializeVisibleRequest(request, sessions)));
