@@ -38,10 +38,14 @@ const OPEN_AT = new Date('2020-01-01T00:00:00.000Z');
 const CLOSE_AT = new Date('2020-01-15T00:00:00.000Z');
 const RECEIVED = new Date('2020-01-10T12:00:00.000Z');
 
-// Supports equality, $in, $ne and dotted paths into arrays (preferences.groupNumber).
+// Supports equality, $in, $ne, $elemMatch (every condition on the same array entry) and dotted
+// paths into arrays (preferences.groupNumber).
 const valueAt = (row, path) => path.split('.').reduce((value, key) =>
   (Array.isArray(value) ? value.map((entry) => entry?.[key]) : value?.[key]), row);
 function matchValue(actual, expected) {
+  if (expected && typeof expected === 'object' && '$elemMatch' in expected) {
+    return Array.isArray(actual) && actual.some((entry) => entry && typeof entry === 'object' && matches(entry, expected.$elemMatch));
+  }
   if (expected && typeof expected === 'object' && '$in' in expected) return expected.$in.some((value) => matchValue(actual, value));
   if (expected && typeof expected === 'object' && '$ne' in expected) return !matchValue(actual, expected.$ne);
   if (Array.isArray(actual)) return actual.some((value) => same(value, expected));
@@ -116,7 +120,7 @@ function fixture(t) {
     t.mock.method(Model, 'find', findAll(key));
     t.mock.method(Model, 'findOne', findFirst(key));
   }
-  t.mock.method(SwapRequest, 'find', findAll('requests'));
+  const swapFinds = t.mock.method(SwapRequest, 'find', findAll('requests'));
   t.mock.method(CourseOffering, 'find', findAll('offerings'));
   t.mock.method(Room, 'find', () => query(() => [ROOM]));
   t.mock.method(Major, 'find', () => query(() => [MAJOR]));
@@ -130,7 +134,7 @@ function fixture(t) {
     forbidden.push(t.mock.method(Model.prototype, 'save', async () => { throw new Error(`${Model.modelName}.save must not be called by #36`); }));
   }
   t.after(() => assert.ok(forbidden.every((method) => method.mock.callCount() === 0), 'Data was written during #36'));
-  return { state };
+  return { state, swapFinds };
 }
 
 let sequence = 0;
@@ -178,26 +182,27 @@ function assertAnonymous(body, state) {
 
 // ---------------------------------------------------------------- Matching
 
-test('acceptsAssignment honours group-only and specific tutorial preferences', () => {
+test('acceptsAssignment matches only the exact lecture and tutorial pair', () => {
   const at = { groupNumber: 1, tutorialNumber: 2 };
-  assert.equal(acceptsAssignment([pref(1)], at), true);
-  assert.equal(acceptsAssignment([{ groupNumber: 1 }], at), true);
+  assert.equal(acceptsAssignment([pref(1)], at), false); // legacy lecture-only
+  assert.equal(acceptsAssignment([{ groupNumber: 1 }], at), false);
   assert.equal(acceptsAssignment([pref(1, 2)], at), true);
   assert.equal(acceptsAssignment([pref(1, 3)], at), false);
+  assert.equal(acceptsAssignment([pref(2, 2)], at), false); // same tutorial number, other lecture group
   assert.equal(acceptsAssignment([pref(2)], at), false);
   assert.equal(acceptsAssignment([pref(2), pref(1, 3), pref(1, 2)], at), true);
 });
 
 test('a viewer with no request of their own sees matching requests anonymously, oldest first', async (t) => {
   const { state } = fixture(t);
-  const groupOnly = addRequester(state, 2, 1, [pref(1), pref(3)], { submittedAt: new Date('2020-01-05T00:00:00.000Z') });
+  const several = addRequester(state, 2, 1, [pref(1, 1), pref(3, 1)], { submittedAt: new Date('2020-01-05T00:00:00.000Z') });
   const specific = addRequester(state, 2, 2, [pref(1, 1)], { submittedAt: new Date('2020-01-03T00:00:00.000Z') });
-  const sameGroup = addRequester(state, 1, 2, [pref(1)], { submittedAt: new Date('2020-01-04T00:00:00.000Z') });
+  const sameGroup = addRequester(state, 1, 2, [pref(1, 1)], { submittedAt: new Date('2020-01-04T00:00:00.000Z') });
   addRequester(state, 3, 1, [pref(1, 2)]); // another tutorial of the viewer's group
-  addRequester(state, 2, 1, [pref(3)]); // the viewer's group is not desired
+  addRequester(state, 2, 1, [pref(3, 1)]); // the viewer's pair is not desired
   const res = await list();
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-  assert.deepEqual(ids(res), [specific, sameGroup, groupOnly].map((row) => String(row._id)));
+  assert.deepEqual(ids(res), [specific, sameGroup, several].map((row) => String(row._id)));
   assert.deepEqual(Object.keys(res.body).sort(), ['currentAssignment', 'requests', 'slots', 'term']);
   assert.deepEqual(res.body.term, { _id: String(TERM_ID), name: 'Winter 2019' });
   assert.deepEqual(res.body.currentAssignment, { groupNumber: 1, tutorialNumber: 1 });
@@ -206,7 +211,7 @@ test('a viewer with no request of their own sees matching requests anonymously, 
   assert.deepEqual(Object.keys(first).sort(), ['desiredGroups', 'requestId', 'requesterGroup', 'requesterSchedule']);
   assert.deepEqual(first.requesterGroup, { groupNumber: 2, tutorialNumber: 2 });
   assert.deepEqual(first.desiredGroups, [pref(1, 1)]);
-  assert.deepEqual(last.desiredGroups, [pref(1), pref(3)]);
+  assert.deepEqual(last.desiredGroups, [pref(1, 1), pref(3, 1)]);
   // The complete schedule is the requester's own lecture group and tutorial.
   assert.deepEqual(last.requesterSchedule.map((row) => row.courseCode), ['CSEN 101']);
   assert.deepEqual(meetingsOf(last).map((row) => [row.type, row.groupNumber, row.tutorialNumber]).sort(),
@@ -216,26 +221,26 @@ test('a viewer with no request of their own sees matching requests anonymously, 
 
 test('own, other-term, other-cohort and closed requests are never shown', async (t) => {
   const { state } = fixture(t);
-  addRequester(state, 1, 1, [pref(1)], { request: { student: VIEWER } });
-  addRequester(state, 2, 1, [pref(1)], { request: { academicTerm: OTHER_TERM_ID } });
-  addRequester(state, 2, 1, [pref(1)], { request: { semesterNumber: 2 }, live: { semesterNumber: 2 } });
-  for (const status of ['COMPLETED', 'WITHDRAWN', 'EXPIRED']) addRequester(state, 2, 1, [pref(1)], { request: { status, closedAt: OPEN_AT } });
+  addRequester(state, 1, 1, [pref(1, 1)], { request: { student: VIEWER } });
+  addRequester(state, 2, 1, [pref(1, 1)], { request: { academicTerm: OTHER_TERM_ID } });
+  addRequester(state, 2, 1, [pref(1, 1)], { request: { semesterNumber: 2 }, live: { semesterNumber: 2 } });
+  for (const status of ['COMPLETED', 'WITHDRAWN', 'EXPIRED']) addRequester(state, 2, 1, [pref(1, 1)], { request: { status, closedAt: OPEN_AT } });
   assert.deepEqual((await list()).body.requests, []);
-  const visible = addRequester(state, 2, 1, [pref(1)]);
+  const visible = addRequester(state, 2, 1, [pref(1, 1)]);
   assert.deepEqual(ids(await list()), [String(visible._id)]);
 });
 
 test('stale assignments and inactive, advising or missing requesters are hidden without closing requests', async (t) => {
   const { state } = fixture(t);
-  const visible = addRequester(state, 2, 1, [pref(1)]);
-  addRequester(state, 2, 1, [pref(1)], { live: { groupNumber: 3 } });
-  addRequester(state, 2, 1, [pref(1)], { live: { tutorialNumber: 2 } });
-  addRequester(state, 2, 1, [pref(1)], { live: { _id: oid(399) } });
-  addRequester(state, 2, 1, [pref(1)], { live: { semesterNumber: 2 } });
-  addRequester(state, 2, 1, [pref(1)], { live: null });
-  addRequester(state, 2, 1, [pref(1)], { user: { isActive: false } });
-  addRequester(state, 2, 1, [pref(1)], { user: { role: 'advising_student' } });
-  addRequester(state, 2, 1, [pref(1)], { user: null });
+  const visible = addRequester(state, 2, 1, [pref(1, 1)]);
+  addRequester(state, 2, 1, [pref(1, 1)], { live: { groupNumber: 3 } });
+  addRequester(state, 2, 1, [pref(1, 1)], { live: { tutorialNumber: 2 } });
+  addRequester(state, 2, 1, [pref(1, 1)], { live: { _id: oid(399) } });
+  addRequester(state, 2, 1, [pref(1, 1)], { live: { semesterNumber: 2 } });
+  addRequester(state, 2, 1, [pref(1, 1)], { live: null });
+  addRequester(state, 2, 1, [pref(1, 1)], { user: { isActive: false } });
+  addRequester(state, 2, 1, [pref(1, 1)], { user: { role: 'advising_student' } });
+  addRequester(state, 2, 1, [pref(1, 1)], { user: null });
   const res = await list();
   assert.deepEqual(ids(res), [String(visible._id)]);
   assert.ok(state.requests.every((row) => row.status === 'OPEN'));
@@ -245,11 +250,11 @@ test('requesters with a different course set or an unprocessed schedule are hidd
   const { state } = fixture(t);
   state.lectures.push(template(50, 5, null, { publicationStatus: 'draft' }));
   state.tutorials.push(template(51, 5, 1));
-  const visible = addRequester(state, 3, 1, [pref(1)]);
-  addRequester(state, 2, 3, [pref(1)]); // CSEN 102 instead of CSEN 101
-  addRequester(state, 3, 2, [pref(1)]); // draft tutorial template
-  addRequester(state, 5, 1, [pref(1)]); // draft lecture template
-  addRequester(state, 4, 1, [pref(1)]); // no templates
+  const visible = addRequester(state, 3, 1, [pref(1, 1)]);
+  addRequester(state, 2, 3, [pref(1, 1)]); // CSEN 102 instead of CSEN 101
+  addRequester(state, 3, 2, [pref(1, 1)]); // draft tutorial template
+  addRequester(state, 5, 1, [pref(1, 1)]); // draft lecture template
+  addRequester(state, 4, 1, [pref(1, 1)]); // no templates
   assert.deepEqual(ids(await list()), [String(visible._id)]);
 });
 
@@ -257,21 +262,86 @@ test('electives: each requester\'s declared alternatives belong to the compared 
   const { state } = fixture(t);
   state.electives.push(electiveSchedule(60, 1, 1, [OFFERING_E1]), electiveSchedule(61, 2, 1, [OFFERING_E1, OFFERING_E2]));
   state.declarations.push({ _id: oid(62), student: VIEWER, academicTerm: TERM_ID, selections: [choose(OFFERING_E1)], revision: 0, __v: 0 });
-  const visible = addRequester(state, 2, 1, [pref(1)], { selections: [choose(OFFERING_E1)] });
-  addRequester(state, 2, 1, [pref(1)], { selections: [choose(OFFERING_E2)] }); // a different elective
-  addRequester(state, 2, 1, [pref(1)]); // no declaration, so the elective is missing
-  addRequester(state, 2, 2, [pref(1)], { selections: [choose(OFFERING_E1)] }); // G2/T2 has no elective schedule
+  const visible = addRequester(state, 2, 1, [pref(1, 1)], { selections: [choose(OFFERING_E1)] });
+  addRequester(state, 2, 1, [pref(1, 1)], { selections: [choose(OFFERING_E2)] }); // a different elective
+  addRequester(state, 2, 1, [pref(1, 1)]); // no declaration, so the elective is missing
+  addRequester(state, 2, 2, [pref(1, 1)], { selections: [choose(OFFERING_E1)] }); // G2/T2 has no elective schedule
   const res = await list();
   assert.deepEqual(ids(res), [String(visible._id)]);
   assert.deepEqual(res.body.requests[0].requesterSchedule.map((row) => row.courseCode), ['CSEN 101', 'ELCT 901']);
   assertAnonymous(res.body, state);
 });
 
+test('requests wanting the viewer\'s exact current pair are visible whatever the requesters\' current groups', async (t) => {
+  const { state } = fixture(t);
+  // Student A: the viewer moves to lecture 1, tutorial 2, still without a swap request of their own.
+  state.assignments[0].tutorialNumber = 2;
+  // Every requester below shares CSEN 101 and a processed schedule, so only the desired pair decides.
+  state.lectures.push(template(46, 4));
+  state.tutorials.push(template(47, 4, 2));
+  state.tutorials = state.tutorials.map((row) => (row.groupNumber === 2 && row.tutorialNumber === 3 ? template(23, 2, 3) : row));
+  const at = (day) => ({ submittedAt: new Date(`2020-01-0${day}T00:00:00.000Z`) });
+  const b = addRequester(state, 3, 1, [pref(1, 2)], at(2));
+  const c = addRequester(state, 4, 2, [pref(1, 2)], at(3));
+  const d = addRequester(state, 2, 3, [pref(1, 2)], at(4));
+  addRequester(state, 3, 1, [pref(1, 3)], at(5)); // E: another tutorial of the viewer's lecture group
+  const g = addRequester(state, 2, 1, [pref(3, 1), pref(1, 2)], at(6)); // several pairs, one exact match
+  const expected = [b, c, d, g].map((row) => String(row._id));
+
+  const res = await list();
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body.currentAssignment, { groupNumber: 1, tutorialNumber: 2 });
+  assert.deepEqual(ids(res), expected);
+  // Each result shows the requester's current pair and their desired pairs, and nothing identifying.
+  assert.deepEqual(res.body.requests.map((row) => [row.requesterGroup, row.desiredGroups]), [
+    [{ groupNumber: 3, tutorialNumber: 1 }, [pref(1, 2)]],
+    [{ groupNumber: 4, tutorialNumber: 2 }, [pref(1, 2)]],
+    [{ groupNumber: 2, tutorialNumber: 3 }, [pref(1, 2)]],
+    [{ groupNumber: 2, tutorialNumber: 1 }, [pref(1, 2), pref(3, 1)]],
+  ]);
+  assertAnonymous(res.body, state);
+
+  // The viewer's own OPEN request, wanting a pair none of them holds, changes nothing: no reciprocal matching.
+  addRequester(state, 1, 2, [pref(4, 1)], { request: { student: VIEWER }, live: null, user: null });
+  assert.deepEqual(ids(await list()), expected);
+});
+
+test('legacy lecture-only and mixed requests are hidden before expiry, and #36 never closes them', async (t) => {
+  const { state } = fixture(t);
+  const visible = addRequester(state, 2, 1, [pref(1, 1)]);
+  const lectureOnly = addRequester(state, 2, 2, [pref(1)]);
+  const mixed = addRequester(state, 3, 1, [pref(1, 1), pref(3)]); // includes the viewer's exact pair
+  const res = await list();
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.deepEqual(ids(res), [String(visible._id)]);
+  assertAnonymous(res.body, state);
+  // Read-only: both stay OPEN with their preferences (the fixture's write guard also fails on any write).
+  assert.deepEqual([lectureOnly.status, mixed.status], ['OPEN', 'OPEN']);
+  assert.deepEqual(mixed.preferences, [pref(1, 1), pref(3)]);
+});
+
+test('the candidate query asks the database for the viewer\'s exact current pair', async (t) => {
+  const { state, swapFinds } = fixture(t);
+  addRequester(state, 2, 1, [pref(1, 1)]);
+  assert.equal((await list()).statusCode, 200);
+  const [filter] = swapFinds.mock.calls.at(-1).arguments;
+  assert.deepEqual(filter.preferences, { $elemMatch: { groupNumber: 1, tutorialNumber: 1 } });
+  assert.equal('preferences.groupNumber' in filter, false);
+  assert.equal(filter.status, 'OPEN');
+  assert.ok(same(filter.academicTerm, TERM_ID) && same(filter.major, MAJOR._id));
+  assert.equal(filter.semesterNumber, 1);
+  assert.ok(same(filter.student.$ne, VIEWER));
+  // The fake evaluates both conditions on one entry, as MongoDB does.
+  assert.equal(matches({ preferences: [pref(1, 2), pref(2, 1)] }, { preferences: filter.preferences }), false);
+  assert.equal(matches({ preferences: [pref(2, 1), pref(1, 1)] }, { preferences: filter.preferences }), true);
+  assert.equal(matches({ preferences: [pref(1)] }, { preferences: filter.preferences }), false);
+});
+
 // ---------------------------------------------------------------- Errors and window
 
 test('window, term, assignment and processing errors match #35', async (t) => {
   const { state } = fixture(t);
-  addRequester(state, 2, 1, [pref(1)]);
+  addRequester(state, 2, 1, [pref(1, 1)]);
   for (const [receivedAt, status, code] of [
     [new Date(OPEN_AT.getTime() - 1), 403, 'SWAP_WINDOW_NOT_OPEN'],
     [OPEN_AT, 200, undefined],
@@ -307,7 +377,7 @@ test('an assignment change while loading is retried, then reported as SCHEDULE_C
   // Semester-2 templates let readAssignedSchedule succeed, so the cohort comparison detects the change.
   state.lectures.push(template(80, 1, null, { semesterNumber: 2 }));
   state.tutorials.push(template(81, 1, 1, { semesterNumber: 2 }));
-  const visible = addRequester(state, 2, 1, [pref(1)]);
+  const visible = addRequester(state, 2, 1, [pref(1, 1)]);
   state.changeViewerAssignment = 1;
   let res = await list();
   assert.deepEqual([res.statusCode, ids(res)], [200, [String(visible._id)]]);

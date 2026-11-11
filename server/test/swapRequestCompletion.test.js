@@ -314,7 +314,7 @@ test('documents hold a completion record only when COMPLETED, and a closed recor
 
 test('completing swaps both assignments, completes the request with a completion record, and answers anonymously', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   const res = await complete(request._id);
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
   assert.deepEqual(Object.keys(res.body).sort(),
@@ -344,9 +344,9 @@ test('completing swaps both assignments, completes the request with a completion
 
 test('the completer\'s own OPEN request expires in the same transaction', async (t) => {
   const { state } = fixture(t);
-  const own = addRequester(state, 1, 1, [pref(3)], { user: null, live: null,
+  const own = addRequester(state, 1, 1, [pref(3, 1)], { user: null, live: null,
     request: { student: VIEWER, originalAssignment: { studentSchedule: VIEWER_SCHEDULE, groupNumber: 1, tutorialNumber: 1 } } });
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   const res = await complete(request._id);
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
   assert.equal(res.body.expiredRequestId, String(own._id));
@@ -357,21 +357,65 @@ test('the completer\'s own OPEN request expires in the same transaction', async 
   assert.equal(state.transactions, 1);
 });
 
+test('a completer may take a request outside their own desired pairs; lecture and tutorial are exchanged atomically', async (t) => {
+  const { state, swapUpdates } = fixture(t);
+  // Student A (the completer, G1/T1) wants G3/T1, but completes C's request: C is at G2/T2 and wants G1/T1.
+  const own = addRequester(state, 1, 1, [pref(3, 1)], { user: null, live: null,
+    request: { student: VIEWER, originalAssignment: { studentSchedule: VIEWER_SCHEDULE, groupNumber: 1, tutorialNumber: 1 } } });
+  const request = addRequester(state, 2, 2, [pref(1, 1)]);
+  const res = await complete(request._id);
+  assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+  assert.deepEqual([res.body.previousAssignment, res.body.newAssignment],
+    [{ groupNumber: 1, tutorialNumber: 1 }, { groupNumber: 2, tutorialNumber: 2 }]);
+  assert.equal(res.body.expiredRequestId, String(own._id));
+  assertAnonymous(res.body, state);
+  // Both students' lecture group AND tutorial changed, on the same StudentSchedule records.
+  assert.deepEqual(pairOf(rowById(state, 'assignments', VIEWER_SCHEDULE)), { groupNumber: 2, tutorialNumber: 2 });
+  assert.deepEqual(pairOf(rowById(state, 'assignments', request.originalAssignment.studentSchedule)), { groupNumber: 1, tutorialNumber: 1 });
+  const stored = rowById(state, 'requests', request._id);
+  assert.deepEqual([stored.status, stored.completion.requesterNewAssignment], ['COMPLETED', { groupNumber: 1, tutorialNumber: 1 }]);
+  assert.ok(same(stored.completion.completedBy, VIEWER));
+  const expired = rowById(state, 'requests', own._id);
+  assert.deepEqual([expired.status, expired.closeReason, expired.preferences], ['EXPIRED', 'ASSIGNMENT_CHANGED', [pref(3, 1)]]);
+  // One transaction: the completion, both moves and the own-request expiry commit together.
+  assert.equal(state.transactions, 1);
+  assert.equal(swapUpdates.mock.callCount(), 2);
+});
+
+test('legacy lecture-only and mixed requests are refused with 404 before any lock, transaction or write', async (t) => {
+  const { state, swapUpdates } = fixture(t);
+  const lectureOnly = addRequester(state, 2, 1, [pref(1)]);
+  const mixed = addRequester(state, 2, 2, [pref(1, 1), pref(3)]); // includes the completer's exact pair
+  for (const row of [lectureOnly, mixed]) {
+    const before = snapshotOf(state);
+    const res = await complete(row._id);
+    assert.deepEqual([res.statusCode, res.body.code], [404, 'SWAP_REQUEST_NOT_FOUND'], JSON.stringify(row.preferences));
+    assert.equal(snapshotOf(state), before);
+  }
+  assert.equal(state.transactions, 0);
+  assert.deepEqual(state.lockIds, []);
+  assert.deepEqual(state.lockedStudents, []);
+  assert.equal(swapUpdates.mock.callCount(), 0);
+  // Completion never expires another student's request; both stay OPEN until their owner's next action.
+  assert.deepEqual([rowById(state, 'requests', lectureOnly._id).status, rowById(state, 'requests', mixed._id).status], ['OPEN', 'OPEN']);
+  assert.deepEqual(pairOf(assignmentOf(state, VIEWER)), { groupNumber: 1, tutorialNumber: 1 });
+});
+
 test('the request ID alone authorizes nothing: every visibility rule is re-applied before any transaction', async (t) => {
   const { state } = fixture(t);
   const cases = [
     [() => ({ _id: oid(999) }), 404],
-    [() => addRequester(state, 1, 2, [pref(1)], { request: { student: VIEWER } }), 404],
-    [() => addRequester(state, 2, 1, [pref(1)], { request: { academicTerm: OTHER_TERM_ID } }), 404],
-    [() => addRequester(state, 2, 1, [pref(1)], { request: { semesterNumber: 2 }, live: { semesterNumber: 2 } }), 404],
-    [() => addRequester(state, 2, 1, [pref(3)]), 404],
+    [() => addRequester(state, 1, 2, [pref(1, 1)], { request: { student: VIEWER } }), 404],
+    [() => addRequester(state, 2, 1, [pref(1, 1)], { request: { academicTerm: OTHER_TERM_ID } }), 404],
+    [() => addRequester(state, 2, 1, [pref(1, 1)], { request: { semesterNumber: 2 }, live: { semesterNumber: 2 } }), 404],
+    [() => addRequester(state, 2, 1, [pref(3, 1)]), 404],
     [() => addRequester(state, 2, 1, [pref(1, 2)]), 404],
-    [() => addRequester(state, 2, 1, [pref(1)], { live: { groupNumber: 3 } }), 404],
-    [() => addRequester(state, 2, 1, [pref(1)], { user: { isActive: false } }), 404],
-    [() => addRequester(state, 2, 1, [pref(1)], { user: { role: 'advising_student' } }), 404],
-    [() => addRequester(state, 2, 3, [pref(1)]), 404],
-    [() => addRequester(state, 3, 2, [pref(1)]), 404],
-    [() => addRequester(state, 2, 1, [pref(1)], { request: { status: 'WITHDRAWN', closedAt: OPEN_AT } }), 409, 'SWAP_REQUEST_NOT_OPEN'],
+    [() => addRequester(state, 2, 1, [pref(1, 1)], { live: { groupNumber: 3 } }), 404],
+    [() => addRequester(state, 2, 1, [pref(1, 1)], { user: { isActive: false } }), 404],
+    [() => addRequester(state, 2, 1, [pref(1, 1)], { user: { role: 'advising_student' } }), 404],
+    [() => addRequester(state, 2, 3, [pref(1, 1)]), 404],
+    [() => addRequester(state, 3, 2, [pref(1, 1)]), 404],
+    [() => addRequester(state, 2, 1, [pref(1, 1)], { request: { status: 'WITHDRAWN', closedAt: OPEN_AT } }), 409, 'SWAP_REQUEST_NOT_OPEN'],
   ];
   for (const [index, [make, status, code = 'SWAP_REQUEST_NOT_FOUND']] of cases.entries()) {
     const row = make();
@@ -387,7 +431,7 @@ test('electives: a compatible swap succeeds and leaves declarations unchanged', 
   const { state } = fixture(t);
   state.electives.push(electiveSchedule(70, 1, 1, [[1, [OFFERING_E1]]]), electiveSchedule(71, 2, 1, [[1, [OFFERING_E1, OFFERING_E2]]]));
   declareForViewer(state, [choose(OFFERING_E1)]);
-  const request = addRequester(state, 2, 1, [pref(1)], { selections: [choose(OFFERING_E1)] });
+  const request = addRequester(state, 2, 1, [pref(1, 1)], { selections: [choose(OFFERING_E1)] });
   const declarations = JSON.stringify(state.declarations);
   const res = await complete(request._id);
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
@@ -396,7 +440,7 @@ test('electives: a compatible swap succeeds and leaves declarations unchanged', 
 });
 
 test('a swap rolls back both assignments when retained advising seats would overfill its destination', async (t) => {
-  const { state } = fixture(t); const request = addRequester(state, 2, 1, [pref(1)]);
+  const { state } = fixture(t); const request = addRequester(state, 2, 1, [pref(1, 1)]);
   const meeting = templateMeetings(state).find((row) => row.sourceKind === 'LECTURE' && row.groupNumber === 1);
   // A retained draft and an assignment for one student count once before the swap.
   state.drafts.push({ _id: oid(20000), academicTerm: TERM_ID, student: VIEWER,
@@ -413,7 +457,7 @@ test('electives: the completer\'s declared alternatives must exist at the reques
   const { state } = fixture(t);
   state.electives.push(electiveSchedule(70, 1, 1, [[1, [OFFERING_E1]], [2, [OFFERING_E1]]]), electiveSchedule(71, 2, 1, [[2, [OFFERING_E1]]]));
   declareForViewer(state, [choose(OFFERING_E1, 1)]);
-  const request = addRequester(state, 2, 1, [pref(1)], { selections: [choose(OFFERING_E1, 2)] });
+  const request = addRequester(state, 2, 1, [pref(1, 1)], { selections: [choose(OFFERING_E1, 2)] });
   const res = await complete(request._id);
   assert.deepEqual([res.statusCode, res.body.code], [404, 'SWAP_REQUEST_NOT_FOUND']);
   assert.equal(state.transactions, 0);
@@ -423,7 +467,7 @@ test('electives: the requester\'s declared alternatives must exist at the comple
   const { state } = fixture(t);
   state.electives.push(electiveSchedule(70, 1, 1, [[1, [OFFERING_E1]]]), electiveSchedule(71, 2, 1, [[1, [OFFERING_E1]], [2, [OFFERING_E1]]]));
   declareForViewer(state, [choose(OFFERING_E1, 1)]);
-  const request = addRequester(state, 2, 1, [pref(1)], { selections: [choose(OFFERING_E1, 2)] });
+  const request = addRequester(state, 2, 1, [pref(1, 1)], { selections: [choose(OFFERING_E1, 2)] });
   const res = await complete(request._id);
   assert.deepEqual([res.statusCode, res.body.code], [404, 'SWAP_REQUEST_NOT_FOUND']);
   assert.equal(state.transactions, 0);
@@ -433,7 +477,7 @@ test('electives: the requester\'s declared alternatives must exist at the comple
 
 test('a change during the transaction is rolled back and retried with fresh eligibility', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   state.onTransaction = once(() => { state.tutorials[3].__v += 1; });
   const res = await complete(request._id);
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
@@ -443,7 +487,7 @@ test('a change during the transaction is rolled back and retried with fresh elig
 
 test('eligibility that keeps changing fails with SCHEDULE_CHANGED after three attempts and changes nothing', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   state.onTransaction = () => { state.tutorials[3].__v += 1; };
   const before = snapshotOf(state);
   const res = await complete(request._id);
@@ -454,13 +498,13 @@ test('eligibility that keeps changing fails with SCHEDULE_CHANGED after three at
 
 test('a request edited or a requester moved during processing is re-evaluated and refused', async (t) => {
   const { state } = fixture(t);
-  const edited = addRequester(state, 2, 1, [pref(1)]);
-  state.onTransaction = once(() => Object.assign(rowById(state, 'requests', edited._id), { preferences: [pref(3)], __v: 1 }));
+  const edited = addRequester(state, 2, 1, [pref(1, 1)]);
+  state.onTransaction = once(() => Object.assign(rowById(state, 'requests', edited._id), { preferences: [pref(3, 1)], __v: 1 }));
   let res = await complete(edited._id);
   assert.deepEqual([res.statusCode, res.body.code], [404, 'SWAP_REQUEST_NOT_FOUND']);
   assert.equal(rowById(state, 'requests', edited._id).status, 'OPEN');
 
-  const moved = addRequester(state, 2, 2, [pref(1)]);
+  const moved = addRequester(state, 2, 2, [pref(1, 1)]);
   state.onTransaction = once(() => { assignmentOf(state, moved.student).tutorialNumber = 1; });
   res = await complete(moved._id);
   assert.deepEqual([res.statusCode, res.body.code], [404, 'SWAP_REQUEST_NOT_FOUND']);
@@ -470,7 +514,7 @@ test('a request edited or a requester moved during processing is re-evaluated an
 
 test('a requester who stops being an active normal student during processing is not swapped', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   state.onTransaction = once(() => { state.users.find((row) => same(row._id, request.student)).role = 'advising_student'; });
   const res = await complete(request._id);
   assert.deepEqual([res.statusCode, res.body.code], [404, 'SWAP_REQUEST_NOT_FOUND']);
@@ -480,7 +524,7 @@ test('a requester who stops being an active normal student during processing is 
 
 test('a request completed concurrently is refused, and it cannot be completed twice', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   state.onTransaction = once(() => Object.assign(rowById(state, 'requests', request._id), { status: 'COMPLETED', closedAt: OPEN_AT, __v: 1 }));
   let res = await complete(request._id);
   assert.deepEqual([res.statusCode, res.body.code], [409, 'SWAP_REQUEST_NOT_OPEN']);
@@ -488,7 +532,7 @@ test('a request completed concurrently is refused, and it cannot be completed tw
   assert.deepEqual(pairOf(assignmentOf(state, request.student)), { groupNumber: 2, tutorialNumber: 1 });
 
   // Sequential completions: the first succeeds, a second eligible completer finds the request closed.
-  const next = addRequester(state, 2, 2, [pref(1)]);
+  const next = addRequester(state, 2, 2, [pref(1, 1)]);
   state.users.push({ _id: SECOND, role: 'normal_student', isActive: true, __v: 0 });
   state.assignments.push({ _id: oid(151), student: SECOND, academicTerm: TERM_ID, major: MAJOR._id, semesterNumber: 1, groupNumber: 1, tutorialNumber: 2 });
   assert.equal((await complete(next._id)).statusCode, 200);
@@ -499,7 +543,7 @@ test('a request completed concurrently is refused, and it cannot be completed tw
 
 test('a failed write rolls back the whole swap: request, completion record and both assignments', async (t) => {
   const { state, swapUpdates } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   state.failMoveFor = VIEWER; // the completer's StudentSchedule no longer matches
   const before = snapshotOf(state);
   const res = await complete(request._id);
@@ -525,7 +569,7 @@ test('after a swap each student\'s complete timetable has the new pair\'s lectur
     ? template(Number.parseInt(String(row._id), 16), row.groupNumber, row.tutorialNumber, { lab: true }) : row));
   state.electives.push(electiveSchedule(70, 1, 1, [[1, [OFFERING_E1]]]), electiveSchedule(71, 2, 1, [[1, [OFFERING_E1, OFFERING_E2]]]));
   declareForViewer(state, [choose(OFFERING_E1)]);
-  const request = addRequester(state, 2, 1, [pref(1)], { selections: [choose(OFFERING_E1)] });
+  const request = addRequester(state, 2, 1, [pref(1, 1)], { selections: [choose(OFFERING_E1)] });
   assert.deepEqual(summarize((await readAssignedSchedule(VIEWER)).sessions), expectedAt(1));
   assert.deepEqual(summarize((await readAssignedSchedule(request.student)).sessions), expectedAt(2));
 
@@ -548,8 +592,8 @@ const occupancy = (state) => state.assignments.map((row) => `${row.groupNumber}/
 
 test('two competing completions by the same student: only one succeeds and no partial change remains', async (t) => {
   const { state } = fixture(t);
-  const first = addRequester(state, 2, 1, [pref(1)]);
-  const second = addRequester(state, 3, 1, [pref(1)]);
+  const first = addRequester(state, 2, 1, [pref(1, 1)]);
+  const second = addRequester(state, 3, 1, [pref(1, 1)]);
   const before = occupancy(state);
   const results = await Promise.all([complete(first._id), complete(second._id)]);
   assert.deepEqual(results.map((res) => res.statusCode).sort(), [200, 404], JSON.stringify(results.map((res) => res.body)));
@@ -568,7 +612,8 @@ test('two competing completions by the same student: only one succeeds and no pa
 
 test('two competing completers for the same request: only the first valid completion succeeds', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  // The request accepts both completers' exact pairs: G1/T1 (the viewer) and G1/T2 (SECOND).
+  const request = addRequester(state, 2, 1, [pref(1, 1), pref(1, 2)]);
   state.users.push({ _id: SECOND, role: 'normal_student', isActive: true, __v: 0 });
   state.assignments.push({ _id: oid(151), student: SECOND, academicTerm: TERM_ID, major: MAJOR._id, semesterNumber: 1, groupNumber: 1, tutorialNumber: 2 });
   const before = occupancy(state);
@@ -590,7 +635,7 @@ test('two competing completers for the same request: only the first valid comple
 
 test('the window and term are checked before and inside the transaction', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   let res = await complete(request._id, { receivedAt: CLOSE_AT });
   assert.deepEqual([res.statusCode, res.body.code], [403, 'SWAP_WINDOW_CLOSED']);
   assert.equal(state.transactions, 0);
@@ -613,7 +658,7 @@ test('the window and term are checked before and inside the transaction', async 
 
 test('an invalid ID or any request body is rejected before any database work', async (t) => {
   const { state, termReads } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   let res = await complete('not-an-id');
   assert.deepEqual([res.statusCode, res.body.code], [400, 'INVALID_ID']);
   for (const body of [{ extra: true }, { preferences: [pref(1)] }, { requestId: String(request._id) }]) {

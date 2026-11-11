@@ -283,7 +283,7 @@ const HISTORY_KEYS = ['closeMessage', 'closeReason', 'closedAt', 'lastEditedAt',
 test('withdrawing an OPEN request persists WITHDRAWN, closedAt and a null closeReason, and changes nothing else', async (t) => {
   const fx = fixture(t);
   const { state } = fx;
-  const own = addOwnRequest(state, [pref(2), pref(3)]);
+  const own = addOwnRequest(state, [pref(2, 1), pref(3, 1)]);
   const assignments = JSON.stringify(state.assignments);
   const res = await withdraw(own._id);
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
@@ -293,14 +293,14 @@ test('withdrawing an OPEN request persists WITHDRAWN, closedAt and a null closeR
   assert.deepEqual([request.requestId, request.status, request.role], [String(own._id), 'WITHDRAWN', 'REQUESTER']);
   assert.deepEqual(request.term, { _id: String(TERM_ID), name: 'Winter 2019' });
   assert.deepEqual(request.originalAssignment, { groupNumber: 1, tutorialNumber: 1 });
-  assert.deepEqual(request.preferences, [pref(2), pref(3)]);
+  assert.deepEqual(request.preferences, [pref(2, 1), pref(3, 1)]);
   assert.deepEqual([request.newAssignment, request.closeReason, request.closeMessage, request.lastEditedAt], [null, null, null, null]);
   assert.equal(request.closedAt.getTime(), RECEIVED.getTime());
 
   const stored = rowById(state, own._id);
   assert.deepEqual([stored.status, stored.closeReason, stored.completion, stored.__v], ['WITHDRAWN', null, null, 1]);
   assert.equal(stored.closedAt.getTime(), RECEIVED.getTime());
-  assert.deepEqual(stored.preferences, [pref(2), pref(3)]);
+  assert.deepEqual(stored.preferences, [pref(2, 1), pref(3, 1)]);
   assert.deepEqual(stored.originalAssignment, own.originalAssignment);
   // One transaction under the term and curriculum locks; index setup before it.
   assert.deepEqual(state.order, ['init', 'transaction']);
@@ -313,7 +313,7 @@ test('hardening: closeReason is written as null, and a request carrying a comple
   const fx = fixture(t);
   const { state, swapUpdates } = fx;
   // A stored OPEN request with a leftover reason (only possible through writes that bypass Mongoose).
-  const leftoverReason = addOwnRequest(state, [pref(2)], { closeReason: 'ASSIGNMENT_CHANGED' });
+  const leftoverReason = addOwnRequest(state, [pref(2, 1)], { closeReason: 'ASSIGNMENT_CHANGED' });
   let res = await withdraw(leftoverReason._id);
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
   const [, update] = swapUpdates.mock.calls[0].arguments;
@@ -321,7 +321,7 @@ test('hardening: closeReason is written as null, and a request carrying a comple
   assert.deepEqual([rowById(state, leftoverReason._id).status, rowById(state, leftoverReason._id).closeReason], ['WITHDRAWN', null]);
 
   // A stored OPEN request with a completion record: the update matches nothing and nothing is written.
-  const withCompletion = addOwnRequest(state, [pref(2)],
+  const withCompletion = addOwnRequest(state, [pref(2, 1)],
     { completion: { completedBy: SECOND, requesterNewAssignment: { groupNumber: 2, tutorialNumber: 1 } } });
   const before = snapshotOf(state);
   res = await withdraw(withCompletion._id);
@@ -334,7 +334,7 @@ test('hardening: closeReason is written as null, and a request carrying a comple
 test('another student\'s request and a missing request give the same 404, with no work and no identity', async (t) => {
   const fx = fixture(t);
   const { state } = fx;
-  const others = addRequester(state, 2, 1, [pref(1)]);
+  const others = addRequester(state, 2, 1, [pref(1, 1)]);
   const before = snapshotOf(state);
   const foreign = await withdraw(others._id);
   const missing = await withdraw(oid(999));
@@ -367,7 +367,7 @@ test('COMPLETED, WITHDRAWN and EXPIRED requests are refused with 409 and left un
   assert.equal(snapshotOf(state), before);
   assert.equal(state.transactions, 0);
 
-  const open = addOwnRequest(state, [pref(2)]);
+  const open = addOwnRequest(state, [pref(2, 1)]);
   assert.equal((await withdraw(open._id)).statusCode, 200);
   const again = await withdraw(open._id);
   assert.deepEqual([again.statusCode, again.body], [409, notOpen('WITHDRAWN')]);
@@ -380,12 +380,12 @@ test('COMPLETED, WITHDRAWN and EXPIRED requests are refused with 409 and left un
 test('the deadline uses the server receipt time: just before succeeds, at the deadline the request is expired and refused', async (t) => {
   const fx = fixture(t);
   const { state } = fx;
-  const early = addOwnRequest(state, [pref(2)]);
+  const early = addOwnRequest(state, [pref(2, 1)]);
   const ok = await withdraw(early._id, { receivedAt: new Date(CLOSE_AT.getTime() - 1) });
   assert.equal(ok.statusCode, 200, JSON.stringify(ok.body));
   assert.equal(rowById(state, early._id).status, 'WITHDRAWN');
 
-  const late = addOwnRequest(state, [pref(2)]);
+  const late = addOwnRequest(state, [pref(2, 1)]);
   const res = await withdraw(late._id, { receivedAt: CLOSE_AT });
   assert.deepEqual([res.statusCode, res.body], [409, notOpen('EXPIRED', 'SWAP_WINDOW_CLOSED')]);
   const stored = rowById(state, late._id);
@@ -397,6 +397,8 @@ test('the deadline uses the server receipt time: just before succeeds, at the de
 test('older-term and assignment-changed requests are persisted as EXPIRED with their reason and refused', async (t) => {
   const fx = fixture(t);
   const { state } = fx;
+  // Legacy lecture-only preferences on purpose: the window and assignment reasons keep priority over
+  // TUTORIAL_SELECTION_REQUIRED.
   const olderTerm = addOwnRequest(state, [pref(2)], { academicTerm: OTHER_TERM_ID });
   const moved = addOwnRequest(state, [pref(2)],
     { originalAssignment: { studentSchedule: VIEWER_SCHEDULE, groupNumber: 1, tutorialNumber: 2 } });
@@ -410,17 +412,48 @@ test('older-term and assignment-changed requests are persisted as EXPIRED with t
   assertOnlyRequestWritten(fx);
 });
 
+test('a legacy lecture-only or mixed OPEN request is expired first and withdrawal is refused', async (t) => {
+  const fx = fixture(t);
+  const { state, swapUpdates } = fx;
+  const assignments = JSON.stringify(state.assignments);
+  for (const preferences of [[pref(2), pref(3)], [pref(2), pref(3, 1)]]) {
+    const legacy = addOwnRequest(state, preferences);
+    const original = copy(legacy);
+    const updatesBefore = swapUpdates.mock.callCount();
+    const res = await withdraw(legacy._id);
+    assert.deepEqual([res.statusCode, res.body], [409, notOpen('EXPIRED', 'TUTORIAL_SELECTION_REQUIRED')], JSON.stringify(preferences));
+    assert.equal(res.body.closeMessage, SWAP_CLOSE_REASON_MESSAGES.TUTORIAL_SELECTION_REQUIRED);
+    // The whole request was expired by the #38 pass, never withdrawn, and kept with its original preferences.
+    const stored = rowById(state, legacy._id);
+    assert.deepEqual([stored.status, stored.closeReason, stored.completion, stored.__v], ['EXPIRED', 'TUTORIAL_SELECTION_REQUIRED', null, 1]);
+    assert.equal(stored.closedAt.getTime(), RECEIVED.getTime());
+    assert.deepEqual(stored.preferences, original.preferences);
+    assert.deepEqual(stored.originalAssignment, original.originalAssignment);
+    assert.equal(swapUpdates.mock.callCount() - updatesBefore, 1); // the expiry only; no withdrawal update
+    // #38: the owner still sees it in history, with the same reason and message.
+    const list = await history();
+    assert.equal(list.statusCode, 200, JSON.stringify(list.body));
+    const entry = list.body.requests.find((row) => row.requestId === String(legacy._id));
+    assert.deepEqual([entry.status, entry.closeReason, entry.closeMessage, entry.preferences],
+      ['EXPIRED', 'TUTORIAL_SELECTION_REQUIRED', SWAP_CLOSE_REASON_MESSAGES.TUTORIAL_SELECTION_REQUIRED, original.preferences]);
+    assert.equal(entry.closedAt.getTime(), RECEIVED.getTime());
+  }
+  assert.ok(state.requests.every((row) => row.status !== 'WITHDRAWN'));
+  assert.equal(JSON.stringify(state.assignments), assignments);
+  assertOnlyRequestWritten(fx);
+});
+
 test('a request that becomes stale during the transaction is rolled back, expired by the #38 pass and refused', async (t) => {
   const fx = fixture(t);
   const { state } = fx;
-  const deadline = addOwnRequest(state, [pref(2)]);
+  const deadline = addOwnRequest(state, [pref(2, 1)]);
   state.onTransaction = once(() => { state.terms[0].scheduleSwapEnd = OPEN_AT; });
   let res = await withdraw(deadline._id);
   assert.deepEqual([res.statusCode, res.body], [409, notOpen('EXPIRED', 'SWAP_WINDOW_CLOSED')]);
   assert.equal(rowById(state, deadline._id).status, 'EXPIRED');
   state.terms[0].scheduleSwapEnd = CLOSE_AT;
 
-  const reassigned = addOwnRequest(state, [pref(2)]);
+  const reassigned = addOwnRequest(state, [pref(2, 1)]);
   state.onTransaction = once(() => { assignmentOf(state, VIEWER).tutorialNumber = 2; });
   res = await withdraw(reassigned._id);
   assert.deepEqual([res.statusCode, res.body], [409, notOpen('EXPIRED', 'ASSIGNMENT_CHANGED')]);
@@ -433,7 +466,7 @@ test('a request that becomes stale during the transaction is rolled back, expire
 
 test('withdrawal racing a completion: exactly one succeeds and nothing is partly applied', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   const before = occupancy(state);
   const [withdrawn, completed] = await Promise.all([withdraw(request._id, { student: request.student }), complete(request._id)]);
   assert.deepEqual([withdrawn.statusCode, completed.statusCode].sort(), [200, 409],
@@ -455,23 +488,23 @@ test('withdrawal racing a completion: exactly one succeeds and nothing is partly
 
 test('withdrawal racing an edit: no lost update; the request ends WITHDRAWN either way', async (t) => {
   const { state } = fixture(t);
-  const request = addRequester(state, 2, 1, [pref(1)]);
+  const request = addRequester(state, 2, 1, [pref(1, 1)]);
   const owner = request.student;
   const [withdrawn, edited] = await Promise.all([
     withdraw(request._id, { student: owner }),
-    edit(request._id, { preferences: [{ groupNumber: 3 }] }, { student: owner }),
+    edit(request._id, { preferences: [pref(3, 1)] }, { student: owner }),
   ]);
   assert.equal(withdrawn.statusCode, 200, JSON.stringify(withdrawn.body));
   const stored = rowById(state, request._id);
   assert.equal(stored.status, 'WITHDRAWN');
   if (edited.statusCode === 200) {
     // The edit committed first; the withdrawal re-read it and reports the edited preferences.
-    assert.deepEqual(stored.preferences, [pref(3)]);
-    assert.deepEqual(withdrawn.body.request.preferences, [pref(3)]);
+    assert.deepEqual(stored.preferences, [pref(3, 1)]);
+    assert.deepEqual(withdrawn.body.request.preferences, [pref(3, 1)]);
     assert.equal(stored.__v, 2);
   } else {
     assert.deepEqual([edited.statusCode, edited.body.code], [409, 'SWAP_REQUEST_NOT_OPEN']);
-    assert.deepEqual(stored.preferences, [pref(1)]);
+    assert.deepEqual(stored.preferences, [pref(1, 1)]);
     assert.equal(stored.__v, 1);
   }
   assert.equal(stored.closedAt.getTime(), RECEIVED.getTime());
@@ -480,7 +513,7 @@ test('withdrawal racing an edit: no lost update; the request ends WITHDRAWN eith
 test('two simultaneous withdrawals: one succeeds, the other is refused, and the request is written once', async (t) => {
   const fx = fixture(t);
   const { state, swapUpdates } = fx;
-  const own = addOwnRequest(state, [pref(2)]);
+  const own = addOwnRequest(state, [pref(2, 1)]);
   const results = await Promise.all([withdraw(own._id), withdraw(own._id)]);
   assert.deepEqual(results.map((res) => res.statusCode).sort(), [200, 409]);
   assert.deepEqual(results.find((res) => res.statusCode === 409).body, notOpen('WITHDRAWN'));
@@ -494,7 +527,7 @@ test('two simultaneous withdrawals: one succeeds, the other is refused, and the 
 test('an invalid ID or any request body is rejected before any database work; a missing receipt time is a server error', async (t) => {
   const fx = fixture(t);
   const { state, termReads, exists } = fx;
-  const own = addOwnRequest(state, [pref(2)]);
+  const own = addOwnRequest(state, [pref(2, 1)]);
   let res = await withdraw('not-an-id');
   assert.deepEqual([res.statusCode, res.body.code], [400, 'INVALID_ID']);
   for (const body of [{ extra: true }, { status: 'WITHDRAWN' }, { closeReason: null }]) {
@@ -513,7 +546,7 @@ test('an invalid ID or any request body is rejected before any database work; a 
 test('#38 history shows the withdrawn request exactly as the withdrawal response reported it', async (t) => {
   const fx = fixture(t);
   const { state } = fx;
-  const own = addOwnRequest(state, [pref(3)]);
+  const own = addOwnRequest(state, [pref(3, 1)]);
   const res = await withdraw(own._id);
   assert.equal(res.statusCode, 200);
   const list = await history();
