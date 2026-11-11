@@ -13,7 +13,9 @@ const LIFECYCLE_PATHS = ['status', 'preferences', 'lastEditedAt', 'closedAt', 'c
 
 const positiveInteger = { type: Number, required: true, min: 1, validate: Number.isInteger };
 
-// A null tutorialNumber means any eligible tutorial in the lecture group.
+// tutorialNumber is required for every new or edited preference (enforced in pre('validate')).
+// A stored null is a legacy lecture-only preference: the request stays readable, editable to valid
+// exact pairs, withdrawable (#39) and expirable (#38), but is not eligible for completion (#37).
 const preferenceSchema = new mongoose.Schema({
   groupNumber: positiveInteger,
   tutorialNumber: { type: Number, default: null, min: 1,
@@ -41,6 +43,7 @@ const completionSchema = new mongoose.Schema({
 
 // Removes exact duplicates, lets "any tutorial" override specific tutorials of the
 // same group, and sorts the result so stored lists can be compared directly.
+// The "any tutorial" step only affects legacy lecture-only records, which #38 still displays.
 export function normalizePreferences(preferences = []) {
   const anyGroups = new Set();
   const specific = new Map();
@@ -92,6 +95,13 @@ swapRequestSchema.post('init', function () { this.$locals.storedStatus = this.st
 swapRequestSchema.pre('validate', function () {
   if (this.isModified('preferences')) {
     this.preferences = normalizePreferences(this.preferences.map((entry) => entry.toObject?.() ?? entry));
+  }
+  // New and edited requests need an exact lecture group and tutorial for every preference.
+  // Status changes use updateOne, which skips this hook, so legacy lecture-only requests can
+  // still be withdrawn (#39) and expired (#38).
+  if ((this.isNew || this.isModified('preferences'))
+    && this.preferences.some((entry) => entry.tutorialNumber == null)) {
+    this.invalidate('preferences', 'Every desired group must include a tutorial');
   }
   const current = this.originalAssignment;
   if (current && this.preferences.some((entry) => entry.groupNumber === current.groupNumber && entry.tutorialNumber === current.tutorialNumber)) {
