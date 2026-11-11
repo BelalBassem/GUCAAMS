@@ -36,8 +36,12 @@ export function assertSwapWindow(term, receivedAt) {
   if (receivedAt >= end) throw swapError(403, 'SWAP_WINDOW_CLOSED', SWAP_CLOSE_REASON_MESSAGES.SWAP_WINDOW_CLOSED);
 }
 
-// #38: why an OPEN request is no longer valid, or null. Only these two cases expire a request;
-// eligibility changes (electives, destinations) are re-checked live by #36/#37 instead.
+// A legacy lecture-only entry: tutorialNumber missing or null. Callers that did not read
+// preferences pass undefined, which is never treated as legacy.
+const hasLegacyPreference = (preferences) => (preferences ?? []).some((entry) => entry?.tutorialNumber == null);
+
+// #38: why an OPEN request is no longer valid, or null. Only these three cases expire a request, in
+// this priority order; eligibility changes (electives, destinations) are re-checked live by #36/#37 instead.
 export function staleReason(request, { activeTerm, liveAssignment, asOf }) {
   if (!activeTerm || idOf(request.academicTerm) !== idOf(activeTerm)) return 'SWAP_WINDOW_CLOSED';
   const end = new Date(activeTerm.scheduleSwapEnd);
@@ -48,13 +52,14 @@ export function staleReason(request, { activeTerm, liveAssignment, asOf }) {
     || liveAssignment.groupNumber !== original.groupNumber || liveAssignment.tutorialNumber !== original.tutorialNumber) {
     return 'ASSIGNMENT_CHANGED';
   }
+  if (hasLegacyPreference(request.preferences)) return 'TUTORIAL_SELECTION_REQUIRED';
   return null;
 }
 
 // Reads are sequential because operations sharing one transaction session must not run in parallel.
 async function findStaleOpenRequests(studentId, asOf, session = null) {
   const open = await SwapRequest.find({ student: studentId, status: 'OPEN' })
-    .select('_id academicTerm major semesterNumber originalAssignment __v').session(session).lean();
+    .select('_id academicTerm major semesterNumber originalAssignment preferences __v').session(session).lean();
   if (!open.length) return { activeTerm: null, stale: [] };
   const activeTerm = await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).session(session).lean();
   const liveAssignment = activeTerm ? await StudentSchedule.findOne({ student: studentId, academicTerm: activeTerm._id })
@@ -92,6 +97,9 @@ export async function expireStaleOpenRequests(studentId, asOf) {
 // reachable inside the PATCH transaction; earlier checks keep their original responses.
 function expiredRequestError(reason) {
   if (reason === 'ASSIGNMENT_CHANGED') return swapError(409, 'SWAP_REQUEST_STALE', SWAP_CLOSE_REASON_MESSAGES.ASSIGNMENT_CHANGED);
+  if (reason === 'TUTORIAL_SELECTION_REQUIRED') {
+    return swapError(409, 'SWAP_REQUEST_NOT_OPEN', SWAP_CLOSE_REASON_MESSAGES.TUTORIAL_SELECTION_REQUIRED, { closeReason: reason });
+  }
   return swapError(409, 'SWAP_REQUEST_NOT_OPEN', 'This swap request is for a term that is no longer active');
 }
 
@@ -339,9 +347,8 @@ export async function withdrawSwapRequest(studentId, requestId, receivedAt) {
 // #36: anonymous visibility of other students' OPEN requests. Read-only; completion (#37)
 // must validate permissions and eligibility again under its own transaction.
 
-// A null tutorialNumber accepts any tutorial in the group.
-// Exact pair only: legacy lecture-only preferences (null tutorial) never match, so they are
-// neither visible (#36) nor completable (#37). The requester's current groups are not compared.
+// Exact pair only: a preference matches only when both its lecture group and tutorial equal the
+// viewer's current ones. The requester's current groups are not compared.
 export const acceptsAssignment = (preferences, { groupNumber, tutorialNumber }) => preferences.some((entry) =>
   entry.groupNumber === groupNumber && entry.tutorialNumber === tutorialNumber);
 
@@ -364,6 +371,9 @@ function pairSessions({ groupNumber, tutorialNumber }, selections, { lectures, t
 // Rules on the request and its owner's live StudentSchedule, before any session reads.
 export function filterCurrentRequests(requests, { viewerId, cohort, assignment, liveAssignments, activeStudentIds }) {
   return requests.filter((request) => {
+    // A request with any legacy lecture-only preference is never shown (#36) or completable (#37),
+    // even before its owner's next action expires it with TUTORIAL_SELECTION_REQUIRED.
+    if (!Array.isArray(request.preferences) || hasLegacyPreference(request.preferences)) return false;
     const owner = idOf(request.student);
     if (owner === idOf(viewerId) || !activeStudentIds.has(owner)) return false;
     if (!acceptsAssignment(request.preferences, assignment)) return false;
