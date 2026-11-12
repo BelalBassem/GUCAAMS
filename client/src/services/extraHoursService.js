@@ -13,6 +13,17 @@ export async function getDraftExtraHoursRequests(draftId) {
   const { data } = await apiClient.get(`/advising-schedules/${draftId}/extra-hours-requests`)
   return data.requests.map(toExtraHoursRequest)
 }
+// GET /extra-hours-requests   (Coordinator; reqs 84-86)
+// Request:  params { search (student ID, partial and case-insensitive), status (Coordinator decision:
+//                    PENDING | APPROVED | REJECTED), advisorId (requesting Advisor),
+//                    settlementOption (PAY_NOW | NEXT_INSTALLMENT), settlementStatus (SETTLEMENT_STATUS),
+//                    page, limit (<= 100) }   all optional
+// Server:   { requests: [request + { settlementOption | null, settlementStatus | null }], total, page, limit }
+//           newest first. Settlement comes from the payment record: approved and unpaid is
+//           AWAITING_PAYMENT_CHOICE, paid is PAY_NOW / PAID; other values match nothing until
+//           installment deferral and refunds exist (Mariam, 88-102).
+// Errors:   400 INVALID_REQUEST
+// Contract: agreed, implemented by Omar 12 Nov 2026 (server/controllers/extraHoursRequestController.js).
 export async function getExtraHoursRequests(filters = {}) {
   const { data } = await apiClient.get('/extra-hours-requests', { params: filters })
   return { ...data, requests: data.requests.map(toExtraHoursRequest) }

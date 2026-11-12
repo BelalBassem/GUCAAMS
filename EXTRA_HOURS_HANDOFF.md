@@ -21,7 +21,7 @@ All paths below are under `/api`, authenticated with the existing Bearer token m
 | GET `/advising-schedules/:draftId/extra-hours/options` | Assigned Advisor / Coordinator | Eligible published courses, repeat/new rate, already-approved course funding, per-course maximum, standard allowance, aggregate increase limit, remaining requestable hours and any blocking reason |
 | GET `/advising-schedules/:draftId/extra-hours-requests` | Assigned Advisor / Coordinator | `{requests}` for that authorized draft, student and term, newest first |
 | POST `/advising-schedules/:draftId/extra-hours-requests` | Assigned Advisor only | `201 {request}` |
-| GET `/extra-hours-requests?status=PENDING&page=1&limit=25` | Coordinator only | `{requests,total,page,limit}`; status optional, limit 1–100 |
+| GET `/extra-hours-requests?search=&status=&advisorId=&settlementOption=&settlementStatus=&page=1&limit=25` | Coordinator only | `{requests,total,page,limit}`, newest first; every filter optional and combinable, limit 1–100. `search` matches student IDs (#85, literal, partial, case-insensitive); `status` is the Coordinator decision; `advisorId` the requesting Advisor; settlement filters as described under "Queue search and filters" (#86) |
 | GET `/extra-hours-requests/:id` | Assigned Advisor / Coordinator | `{request}`; pending details include current `canApprove` and `approvalIssue` |
 | POST `/extra-hours-requests/:id/approve` | Coordinator only | `{request}` with recorded approval |
 | POST `/extra-hours-requests/:id/reject` | Coordinator only | `{request}` with recorded rejection |
@@ -43,6 +43,15 @@ Eligibility uses the builder's exact-term published pools, including valid previ
 No extra hours at GPA ≥ 3.70. Standard allowances remain 34 (semesters 3–4), 30 (5–6), 28 (7), and 24 (8 onward). Semesters 1–2 remain unconfigured. Aggregate approved increases are at most three hours unless `User.graduatingWithinOneYear === true`, and always at most 34 total hours. The new Boolean defaults to false, including absent legacy values. Future graduation-plan work must maintain it; this work does not infer it from the semester or expose a manual override. Cumulative course funding cannot exceed that course's full credit hours.
 
 Submission and approval re-read academic eligibility, current standing, graduation flag, term state and approved funding inside curriculum/term transaction locks. Archived/noneditable drafts cannot receive new funding approvals. Rejection can close an obsolete request. Concurrent decisions use a pending-state compare-and-set; the losing decision receives `NOT_PENDING`. Failed transactions remain retryable.
+
+## Queue search and filters (#85, #86)
+
+Added 12 November 2026. Each request (list, detail and history) also carries `settlementOption` and `settlementStatus`, derived by `settlementOf()` from the fields above:
+- not approved: both `null`;
+- approved and unpaid: `AWAITING_PAYMENT_CHOICE`, with no option;
+- approved and `isPaid`: `PAY_NOW` / `PAID`.
+
+The filters accept `PAY_NOW`, `NEXT_INSTALLMENT` and `AWAITING_PAYMENT_CHOICE`, `PAID`, `DEFERRED_TO_NEXT_INSTALLMENT`, `FAILED`, `CANCELLED`, `REFUNDED`. Values with no stored representation yet match no request. When payment work adds deferral and refund fields, only `settlementOf()` and its filter mapping need to change. Tests: `server/test/req85_86.test.js`.
 
 ## Builder and future payment integration
 

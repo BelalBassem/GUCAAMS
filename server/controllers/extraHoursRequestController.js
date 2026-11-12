@@ -1,6 +1,7 @@
 import Joi from 'joi';
 import mongoose from 'mongoose';
 import Extra from '../models/extraHoursRequestModel.js';
+import User from '../models/userModel.js';
 import { readBuilderContext, readBuilderState, advisingError } from './advisingScheduleService.js';
 import { creditSummary } from '../config/advisingEligibility.js';
 import { EXTRA_PRICES } from '../config/extraHours.js';
@@ -12,7 +13,14 @@ const createSchema = Joi.object({ courses: Joi.array().min(1).max(30).unique('co
   courseId: objectId.required(), hours: Joi.number().integer().min(1).max(34).required(),
 }).unknown(false)).required(), note: Joi.string().trim().max(1000).allow('').default('') }).unknown(false).required();
 const noteSchema = Joi.object({ note: Joi.string().trim().min(1).max(1000).required() }).unknown(false).required();
+// #84-#86 Coordinator queue: status is the Coordinator decision; search matches student IDs (#85);
+// advisorId is the requesting Advisor; settlement filters follow settlementOf() (#86).
+export const SETTLEMENT_OPTIONS = ['PAY_NOW', 'NEXT_INSTALLMENT'];
+export const SETTLEMENT_STATUSES = ['AWAITING_PAYMENT_CHOICE', 'PAID', 'DEFERRED_TO_NEXT_INSTALLMENT', 'FAILED', 'CANCELLED', 'REFUNDED'];
 const listSchema = Joi.object({ status: Joi.string().uppercase().valid('PENDING', 'APPROVED', 'REJECTED').allow(''),
+  search: Joi.string().trim().max(50).allow(''), advisorId: objectId.allow(''),
+  settlementOption: Joi.string().trim().uppercase().valid(...SETTLEMENT_OPTIONS).allow(''),
+  settlementStatus: Joi.string().trim().uppercase().valid(...SETTLEMENT_STATUSES).allow(''),
   page: Joi.number().integer().min(1).max(1000000).default(1), limit: Joi.number().integer().min(1).max(100).default(25),
 }).unknown(false);
 const references = [{ path: 'student', select: 'fullName studentId email' }, { path: 'requestedBy', select: 'fullName email' },
@@ -81,12 +89,40 @@ export async function quoteExtraHours(draftId, actor, body, session = null, { de
   return { ...result, courses, totalHours, totalCost: courses.reduce((sum, row) => sum + row.subtotal, 0) };
 }
 
+// #86: settlement as far as this model records it. Only the future trusted payment backend writes
+// isPaid; installment deferral, failed, cancelled and refunded settlements (Mariam, #88-#102) have no
+// fields yet, so those filter values are accepted but match no request until that work adds them.
+export function settlementOf(row) {
+  if (row.status !== 'APPROVED') return { settlementOption: null, settlementStatus: null };
+  return row.isPaid === true
+    ? { settlementOption: 'PAY_NOW', settlementStatus: 'PAID' }
+    : { settlementOption: null, settlementStatus: 'AWAITING_PAYMENT_CHOICE' };
+}
+const NO_MATCH = { _id: { $exists: false } };
+const PAID = { status: 'APPROVED', isPaid: true };
+const UNPAID = { status: 'APPROVED', isPaid: { $ne: true } };
+
+export async function listFilter({ status, search, advisorId, settlementOption, settlementStatus }) {
+  const and = [];
+  if (status) and.push({ status });
+  if (advisorId) and.push({ requestedBy: new mongoose.Types.ObjectId(advisorId) });
+  if (search) {
+    // #85: student ID, literal and case-insensitive (partial IDs such as "61-12" match).
+    const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    and.push({ student: { $in: await User.distinct('_id', { studentId: pattern }) } });
+  }
+  if (settlementOption) and.push(settlementOption === 'PAY_NOW' ? PAID : NO_MATCH);
+  if (settlementStatus) and.push({ PAID, AWAITING_PAYMENT_CHOICE: UNPAID }[settlementStatus] ?? NO_MATCH);
+  // A single condition stays a plain filter; several are combined with $and.
+  return and.length > 1 ? { $and: and } : (and[0] ?? {});
+}
 function serialize(row) {
   const person = (value) => value && { id: value._id, fullName: value.fullName, email: value.email, studentId: value.studentId };
   return { id: row._id, draftId: row.draft, student: person(row.student), advisor: person(row.requestedBy),
     academicTerm: row.academicTerm && { id: row.academicTerm._id, name: row.academicTerm.name },
     semesterNumber: row.semesterNumber, courses: row.courses, totalHours: row.totalHours, totalCost: row.totalCost,
     status: row.status, note: row.note, isPaid: row.isPaid === true, paidAt: row.paidAt ?? null, paymentReference: row.paymentReference ?? null,
+    ...settlementOf(row),
     graduatingWithinOneYear: row.graduatingWithinOneYear === true, submittedAt: row.createdAt,
     decision: row.decidedAt ? { note: row.responseNote, decidedAt: row.decidedAt, decidedBy: person(row.decidedBy) } : null };
 }
@@ -137,8 +173,8 @@ export const listDraftExtraHoursRequests = endpoint(async (req, res) => {
   res.json({ requests: rows.map(serialize) });
 });
 export const listExtraHoursRequests = endpoint(async (req, res) => {
-  const { status, page, limit } = validate(listSchema, req.query);
-  const filter = status ? { status } : {};
+  const { page, limit, ...filters } = validate(listSchema, req.query);
+  const filter = await listFilter(filters);
   const [rows, total] = await Promise.all([Extra.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate(references).lean(), Extra.countDocuments(filter)]);
   res.json({ requests: rows.map(serialize), total, page, limit });
 });

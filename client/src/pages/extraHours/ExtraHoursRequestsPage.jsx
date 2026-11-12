@@ -1,35 +1,174 @@
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import PageHeader from '../../components/PageHeader.jsx'
 import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
+import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Button from '../../components/ui/Button.jsx'
+import Field from '../../components/ui/Field.jsx'
+import Select from '../../components/ui/Select.jsx'
+import { getAdvisors } from '../../services/advisorService.js'
 import { getExtraHoursRequests } from '../../services/extraHoursService.js'
 import { formatDateTime, formatMoney } from '../../utils/formatters.js'
+import { EXTRA_HOURS_DECISION, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS, STATUS_META } from '../../utils/statuses.js'
 
+const FILTER_KEYS = ['search', 'status', 'advisorId', 'settlementOption', 'settlementStatus']
+const PAGE_SIZE = 25
+const DECISIONS = [EXTRA_HOURS_DECISION.PENDING, EXTRA_HOURS_DECISION.APPROVED, EXTRA_HOURS_DECISION.REJECTED]
+const label = (value) => STATUS_META[value]?.label ?? value
+const optionLabel = (value) => SETTLEMENT_OPTIONS.find((option) => option.value === value)?.label ?? value
+
+function Settlement({ row }) {
+  if (!row.settlementStatus) return <span className="text-ink-muted">{row.status === EXTRA_HOURS_DECISION.PENDING ? 'After approval' : 'Not applicable'}</span>
+  return (
+    <span className="flex flex-col items-start gap-1 py-1">
+      <StatusBadge status={row.settlementStatus} />
+      {row.settlementOption ? <span className="text-caption text-ink-muted">{optionLabel(row.settlementOption)}</span> : null}
+    </span>
+  )
+}
+
+// The Coordinator's extra-hours queue (84): search by student ID (85) and
+// filter by requesting Advisor, Coordinator decision, settlement option and
+// settlement status (86). Everything lives in the URL, so a refresh or the
+// Back link from a request keeps it.
 export default function ExtraHoursRequestsPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const status = ['PENDING', 'APPROVED', 'REJECTED'].includes(params.get('status')) ? params.get('status') : ''
   const page = Math.max(1, Math.floor(Number(params.get('page')) || 1))
-  const query = useQuery({ queryKey: ['extra-hours-requests', { status, page }], queryFn: () => getExtraHoursRequests({ ...(status ? { status } : {}), page, limit: 25 }), retry: false })
+  const filters = Object.fromEntries(FILTER_KEYS.filter((key) => params.get(key)).map((key) => [key, params.get(key)]))
+  const query = useQuery({
+    queryKey: ['extra-hours-requests', { ...filters, page }],
+    queryFn: () => getExtraHoursRequests({ ...filters, page, limit: PAGE_SIZE }),
+    placeholderData: (previous) => previous,
+    retry: false,
+  })
+  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors })
+
+  // Starts from the address bar, so two quick changes never undo each other.
+  const setFilters = (changes) =>
+    setParams(
+      () => {
+        const next = new URLSearchParams(window.location.search)
+        for (const [key, value] of Object.entries(changes)) {
+          if (value) next.set(key, value)
+          else next.delete(key)
+        }
+        if (!('page' in changes)) next.delete('page')
+        return next
+      },
+      { replace: true },
+    )
+  const clearAll = () => setParams({}, { replace: true })
+  const filtered = Object.keys(filters).length > 0
+
+  const advisorOptions = (advisors.data ?? []).map((advisor) => ({ value: advisor.id, label: advisor.fullName }))
+  for (const row of query.data?.requests ?? []) if (row.advisor && !advisorOptions.some((option) => option.value === row.advisor.id)) advisorOptions.push({ value: row.advisor.id, label: row.advisor.fullName })
+  if (filters.advisorId && !advisorOptions.some((option) => option.value === filters.advisorId)) advisorOptions.push({ value: filters.advisorId, label: 'Selected Advisor' })
+
   const columns = [
-    { key: 'student', header: 'Student', render: (row) => <span className="flex flex-col py-2"><strong className="font-medium">{row.student?.fullName ?? 'Unavailable student'}</strong><span className="font-mono text-caption text-ink-muted">{row.student?.studentId}</span></span> },
-    { key: 'advisor', header: 'Advisor', render: (row) => row.advisor?.fullName ?? 'Unavailable Advisor' },
-    { key: 'term', header: 'Term', render: (row) => row.academicTerm?.name },
-    { key: 'courses', header: 'Courses', render: (row) => row.courses.map((course) => course.code).join(', ') },
-    { key: 'hours', header: 'Extra hours', render: (row) => row.totalHours },
-    { key: 'cost', header: 'Cost', render: (row) => formatMoney(row.totalCost) },
-    { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
-    { key: 'submittedAt', header: 'Submitted', render: (row) => formatDateTime(row.submittedAt) },
+    {
+      key: 'student',
+      header: 'Student',
+      render: (row) => (
+        <span className="flex flex-col py-1">
+          <span className="font-medium text-ink-strong">{row.student?.fullName ?? 'Unavailable student'}</span>
+          <span className="font-mono text-caption text-ink-muted">{row.student?.studentId}</span>
+        </span>
+      ),
+    },
+    { key: 'advisor', header: 'Requesting Advisor', render: (row) => row.advisor?.fullName ?? <span className="text-ink-muted">Unavailable Advisor</span> },
+    {
+      key: 'courses',
+      header: 'Courses and hours',
+      render: (row) => (
+        <ul className="flex flex-col py-1">
+          {row.courses.map((course) => (
+            <li key={course.courseId} className="font-mono text-small">
+              {course.code} · {course.hours} h
+            </li>
+          ))}
+        </ul>
+      ),
+    },
+    { key: 'cost', header: 'Cost', mono: true, align: 'right', render: (row) => formatMoney(row.totalCost) },
+    { key: 'status', header: 'Decision', render: (row) => <StatusBadge status={row.status} /> },
+    { key: 'settlement', header: 'Settlement', render: (row) => <Settlement row={row} /> },
+    { key: 'submittedAt', header: 'Submitted', mono: true, render: (row) => formatDateTime(row.submittedAt, '—') },
   ]
-  return <><PageHeader title="Extra-hours requests" back={{ label: 'Students', to: '/students' }} meta={['Approval reserves the quoted hours. Payment activates course-specific funding.']} />
-    <FilterBar filters={[{ key: 'status', label: 'Status', options: ['PENDING', 'APPROVED', 'REJECTED'].map((value) => ({ value, label: value[0] + value.slice(1).toLowerCase() })) }]} values={{ status }} onChange={(_, value) => setParams(value ? { status: value } : {})} onClear={() => setParams({})} />
-    <DataTable columns={columns} rows={query.data?.requests ?? []} loading={query.isPending} error={query.error} onRetry={query.refetch} caption="Extra-hours requests"
-      empty={{ title: 'No matching requests', description: 'Change the status filter or return later.', action: page > 1 ? <Button onClick={() => setParams(status ? { status } : {})}>First page</Button> : null }}
-      page={query.data?.page ?? page} pageSize={25} total={query.data?.total ?? 0} onPageChange={(next) => setParams({ ...(status ? { status } : {}), page: String(next) })}
-      onRowClick={(row) => navigate(`/extra-hours-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)} rowLabel={(row) => `Open ${row.student?.fullName}'s extra-hours request`} />
-  </>
+
+  const total = query.data?.total
+  return (
+    <>
+      <PageHeader
+        breadcrumbs={[{ label: 'Students', to: '/students' }, { label: 'Extra-hours requests' }]}
+        title="Extra-hours requests"
+        meta={[total != null ? `${total} ${total === 1 ? 'request' : 'requests'}` : null, 'Approval reserves the quoted hours. Payment activates course-specific funding.']}
+      />
+      <FilterBar
+        search={{ value: filters.search ?? '', onChange: (search) => setFilters({ search }), placeholder: 'Search by student ID' }}
+        filters={[
+          { key: 'status', label: 'Decision', options: DECISIONS.map((value) => ({ value, label: label(value) })) },
+          { key: 'settlementOption', label: 'Settlement option', options: SETTLEMENT_OPTIONS },
+          { key: 'settlementStatus', label: 'Settlement status', options: Object.values(SETTLEMENT_STATUS).map((value) => ({ value, label: label(value) })) },
+        ]}
+        values={filters}
+        onChange={(key, value) => setFilters({ [key]: value })}
+        onClear={clearAll}
+        active={Boolean(filters.advisorId)}
+      >
+        <div className="flex w-full flex-wrap items-end gap-4 border-t border-line pt-3">
+          <Field label="Requesting Advisor" className="min-w-56">
+            {(props) => (
+              <Select
+                {...props}
+                value={filters.advisorId ?? ''}
+                placeholder={advisors.isPending ? 'Loading Advisors' : 'Any Advisor'}
+                options={advisorOptions}
+                onChange={(event) => setFilters({ advisorId: event.target.value })}
+              />
+            )}
+          </Field>
+          {advisors.error ? (
+            <span className="text-small text-crimson-ink">
+              The Advisor list is unavailable.{' '}
+              <Button size="sm" variant="ghost" onClick={() => advisors.refetch()}>
+                Retry
+              </Button>
+            </span>
+          ) : null}
+        </div>
+      </FilterBar>
+      <DataTable
+        caption="Extra-hours requests, newest first"
+        columns={columns}
+        rows={query.data?.requests ?? []}
+        rowKey={(row) => row.id}
+        loading={query.isPending}
+        error={query.error}
+        onRetry={() => query.refetch()}
+        empty={{
+          icon: 'clock',
+          title: filtered ? 'No matching requests' : 'No extra-hours requests yet',
+          description: filtered ? 'Change or clear the search and filters to see more requests.' : 'Requests appear here when an Advisor asks for extra hours from the Schedule Builder.',
+          action: filtered ? (
+            <Button size="sm" icon="x" onClick={clearAll}>
+              Clear all
+            </Button>
+          ) : page > 1 ? (
+            <Button size="sm" onClick={() => setFilters({ page: '' })}>
+              First page
+            </Button>
+          ) : null,
+        }}
+        page={query.data?.page ?? page}
+        pageSize={query.data?.limit ?? PAGE_SIZE}
+        total={query.data?.total ?? 0}
+        onPageChange={(next) => setFilters({ page: String(next) })}
+        onRowClick={(row) => navigate(`/extra-hours-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}
+        rowLabel={(row) => `Open ${row.student?.fullName}'s extra-hours request`}
+      />
+    </>
+  )
 }

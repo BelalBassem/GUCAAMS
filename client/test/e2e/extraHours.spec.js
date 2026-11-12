@@ -21,6 +21,7 @@ async function fixture(page, { coordinator = false, pending = false, probation =
     const json = (body, status = 200) => route.fulfill({ json: body, status })
     if (path === '/users/me') return json(user)
     if (path === '/notifications') return json({ notifications: [], unreadCount: 0 })
+    if (path === '/advisors') return json({ advisors: [{ id: id(1), fullName: 'Belal Advisor', email: 'belal.advisor@guc.edu.eg', role: 'advisor', isActive: true }, { id: id(6), fullName: 'Lobna Osman', email: 'lobna.osman@guc.edu.eg', role: 'advisor', isActive: true }] })
     if (path === `/users/students/${studentId}`) return json(student)
     if (path === `/advising-students/${studentId}`) return json({ student })
     if (path === '/advising-schedules' || path === `/advising-schedules/${draftId}`) return json(builder())
@@ -118,5 +119,35 @@ test('both form entry points show the empty state and disable submission when no
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   }
   expect(state.creations).toEqual([])
+  expect(state.unknown).toEqual([])
+})
+
+test('Coordinator searches the queue by student ID and filters by Advisor, decision and settlement', async ({ page }) => {
+  const state = await fixture(page, { coordinator: true, pending: true })
+  state.requests.push({ ...state.requests[0], id: id(9), student: { ...state.requests[0].student, fullName: 'Omar Tarek', studentId: '61-4321' }, status: 'APPROVED', isPaid: false,
+    settlementOption: null, settlementStatus: 'AWAITING_PAYMENT_CHOICE', decision: { note: 'Fine.', decidedAt: '2026-11-12T10:00:00Z', decidedBy: { fullName: 'Coordinator' } } })
+  await page.goto('/extra-hours-requests')
+  const table = page.getByRole('table', { name: /extra-hours requests/i })
+  await expect(table.locator('tbody tr')).toHaveCount(2)
+  const approved = table.getByRole('link', { name: "Open Omar Tarek's extra-hours request" })
+  await expect(approved).toContainText('Awaiting Payment Choice')
+  await expect(table.getByRole('link', { name: "Open Salma Hassan's extra-hours request" })).toContainText('After approval')
+
+  await page.getByPlaceholder('Search by student ID').fill('61-43')
+  await expect.poll(() => state.queueCalls.at(-1)).toMatchObject({ search: '61-43', page: '1', limit: '25' })
+  await page.getByPlaceholder('Search by student ID').fill('')
+  await expect(page).not.toHaveURL(/search=/)
+
+  await page.getByRole('combobox', { name: 'Decision' }).selectOption('APPROVED')
+  await expect(page).toHaveURL(/status=APPROVED/)
+  await page.getByRole('combobox', { name: 'Settlement status' }).selectOption('AWAITING_PAYMENT_CHOICE')
+  await expect(page).toHaveURL(/settlementStatus=AWAITING_PAYMENT_CHOICE/)
+  await page.getByRole('combobox', { name: 'Settlement option' }).selectOption('PAY_NOW')
+  await expect(page).toHaveURL(/settlementOption=PAY_NOW/)
+  await page.getByLabel('Requesting Advisor').selectOption({ label: 'Lobna Osman' })
+  await expect.poll(() => state.queueCalls.at(-1)).toMatchObject({ status: 'APPROVED', settlementStatus: 'AWAITING_PAYMENT_CHOICE', settlementOption: 'PAY_NOW', advisorId: id(6) })
+
+  await page.getByRole('button', { name: 'Clear all' }).first().click()
+  await expect(page).toHaveURL(/\/extra-hours-requests$/)
   expect(state.unknown).toEqual([])
 })
