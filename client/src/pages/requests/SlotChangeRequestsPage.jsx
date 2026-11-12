@@ -1,0 +1,175 @@
+import { useQuery } from '@tanstack/react-query'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import DataTable from '../../components/DataTable.jsx'
+import DateRangeFilter from '../../components/DateRangeFilter.jsx'
+import FilterBar from '../../components/FilterBar.jsx'
+import PageHeader from '../../components/PageHeader.jsx'
+import StatusBadge from '../../components/StatusBadge.jsx'
+import Button from '../../components/ui/Button.jsx'
+import Field from '../../components/ui/Field.jsx'
+import Select from '../../components/ui/Select.jsx'
+import { useAuth } from '../../hooks/useAuth.js'
+import { getAdvisors } from '../../services/advisorService.js'
+import { getSlotChangeRequests } from '../../services/slotChangeService.js'
+import { isValidDateRange } from '../../utils/dateRange.js'
+import { formatDateTime } from '../../utils/formatters.js'
+import { ROLES } from '../../utils/roles.js'
+import { SLOT_CHANGE_STATUS, STATUS_META } from '../../utils/statuses.js'
+import { SESSION_TYPE_LABELS } from '../../utils/timetable.js'
+
+const FILTER_KEYS = ['search', 'status', 'courseId', 'advisorId', 'fromDate', 'toDate']
+const PAGE_SIZE = 25
+
+// Advising students' slot-change requests for staff (43-46): an Advisor sees
+// their assigned students' requests, a Coordinator every request. Search,
+// filters and the page live in the URL, so a refresh or the Back link from a
+// request keeps them.
+export default function SlotChangeRequestsPage() {
+  const { user } = useAuth()
+  const coordinator = user?.role === ROLES.COORDINATOR
+  const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const page = Math.max(1, Number(params.get('page')) || 1)
+  const range = { from: params.get('fromDate') ?? '', to: params.get('toDate') ?? '' }
+  const filters = Object.fromEntries(FILTER_KEYS.filter((key) => params.get(key)).map((key) => [key, params.get(key)]))
+  const validRange = isValidDateRange(range)
+
+  const query = useQuery({
+    queryKey: ['slot-change-requests', 'staff', { ...filters, page }],
+    queryFn: () => getSlotChangeRequests({ ...filters, page, limit: PAGE_SIZE }),
+    enabled: validRange,
+    placeholderData: (previous) => previous,
+  })
+  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors, enabled: coordinator })
+
+  // Starts from the address bar rather than the last render, so two quick
+  // changes in a row never bring back a filter the first one removed.
+  const setFilters = (changes) =>
+    setParams(
+      () => {
+        const next = new URLSearchParams(window.location.search)
+        for (const [key, value] of Object.entries(changes)) {
+          if (value) next.set(key, value)
+          else next.delete(key)
+        }
+        if (!('page' in changes)) next.delete('page')
+        return next
+      },
+      { replace: true },
+    )
+
+  const courseOptions = (query.data?.courses ?? []).map((course) => ({ value: course.id, label: course.code }))
+  if (filters.courseId && !courseOptions.some((option) => option.value === filters.courseId)) courseOptions.push({ value: filters.courseId, label: 'Selected course' })
+  const advisorOptions = (advisors.data ?? []).map((advisor) => ({ value: advisor.id, label: advisor.fullName }))
+  if (filters.advisorId && !advisorOptions.some((option) => option.value === filters.advisorId)) advisorOptions.push({ value: filters.advisorId, label: 'Selected Advisor' })
+  const moreActive = Boolean(filters.advisorId || range.from || range.to)
+
+  const columns = [
+    {
+      key: 'student',
+      header: 'Student',
+      render: (row) => (
+        <span className="flex flex-col py-1">
+          <span className="font-medium text-ink-strong">{row.student?.fullName ?? 'Unavailable student'}</span>
+          <span className="font-mono text-caption text-ink-muted">{row.student?.studentId}</span>
+        </span>
+      ),
+    },
+    {
+      key: 'course',
+      header: 'Course',
+      render: (row) => (
+        <span className="flex flex-col py-1">
+          <span className="font-mono text-small text-ink-strong">{row.course.code}</span>
+          <span className="text-caption text-ink-muted">{row.course.name}</span>
+        </span>
+      ),
+    },
+    { key: 'component', header: 'Component', render: (row) => SESSION_TYPE_LABELS[row.componentType] ?? row.componentType },
+    ...(coordinator ? [{ key: 'advisor', header: 'Advisor', render: (row) => row.advisor?.fullName ?? <span className="text-ink-muted">Not assigned</span> }] : []),
+    { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
+    { key: 'submittedAt', header: 'Submitted', mono: true, render: (row) => formatDateTime(row.submittedAt, '—') },
+  ]
+
+  const total = query.data?.total
+  return (
+    <>
+      <PageHeader
+        breadcrumbs={[{ label: coordinator ? 'Students' : 'Advising Students', to: coordinator ? '/students' : '/advising-students' }, { label: 'Slot-change requests' }]}
+        title="Slot-change requests"
+        meta={[coordinator ? 'Every advising student' : 'Your assigned advising students', total != null ? `${total} ${total === 1 ? 'request' : 'requests'}` : null]}
+      />
+      <FilterBar
+        search={{ value: filters.search ?? '', onChange: (search) => setFilters({ search }), placeholder: 'Search student ID, name or course code' }}
+        filters={[
+          { key: 'status', label: 'Status', options: Object.values(SLOT_CHANGE_STATUS).map((status) => ({ value: status, label: STATUS_META[status]?.label ?? status })) },
+          { key: 'courseId', label: 'Course', options: courseOptions },
+        ]}
+        values={filters}
+        onChange={(key, value) => setFilters({ [key]: value })}
+        onClear={() => setParams({}, { replace: true })}
+        active={moreActive}
+      >
+        <details className="w-full border-t border-line pt-2">
+          <summary className="w-fit cursor-pointer text-small font-medium">More filters{moreActive ? ' · active' : ''}</summary>
+          <div className="mt-3 flex flex-wrap items-end gap-4">
+            {coordinator ? (
+              <Field label="Advisor" className="min-w-48">
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={filters.advisorId ?? ''}
+                    placeholder={advisors.isPending ? 'Loading Advisors' : 'Any Advisor'}
+                    options={advisorOptions}
+                    onChange={(event) => setFilters({ advisorId: event.target.value })}
+                  />
+                )}
+              </Field>
+            ) : null}
+            <DateRangeFilter label="Submitted" value={range} onChange={(value) => setFilters({ fromDate: value.from, toDate: value.to })} />
+            {coordinator && advisors.error ? (
+              <span className="text-small text-crimson-ink">
+                The Advisor list is unavailable.{' '}
+                <Button size="sm" variant="ghost" onClick={() => advisors.refetch()}>
+                  Retry
+                </Button>
+              </span>
+            ) : null}
+          </div>
+        </details>
+      </FilterBar>
+      <DataTable
+        caption="Advising students' slot-change requests, newest first"
+        columns={columns}
+        rows={validRange ? (query.data?.requests ?? []) : []}
+        rowKey={(row) => row.id}
+        loading={query.isPending && validRange}
+        error={query.error}
+        onRetry={() => query.refetch()}
+        empty={{
+          icon: 'inbox',
+          title: !validRange ? 'Correct the submission dates' : Object.keys(filters).length ? 'No matching requests' : 'No slot-change requests yet',
+          description: !validRange
+            ? 'The start date must be on or before the end date.'
+            : Object.keys(filters).length
+              ? 'Change or clear the search and filters to see more requests.'
+              : coordinator
+                ? 'Requests appear here when advising students ask to change a slot of their review-ready schedule.'
+                : 'Requests from your assigned advising students appear here.',
+          action: Object.keys(filters).length ? (
+            <Button size="sm" icon="x" onClick={() => setParams({}, { replace: true })}>
+              Clear all
+            </Button>
+          ) : null,
+        }}
+        page={query.data?.page ?? page}
+        pageSize={query.data?.limit ?? PAGE_SIZE}
+        total={query.data?.total ?? 0}
+        onPageChange={(next) => setFilters({ page: String(next) })}
+        onRowClick={(row) => navigate(`/slot-change-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}
+        rowLabel={(row) => `Open ${row.student?.fullName ?? 'the student'}'s ${row.course.code} ${(SESSION_TYPE_LABELS[row.componentType] ?? '').toLowerCase()} request`}
+      />
+    </>
+  )
+}

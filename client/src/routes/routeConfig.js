@@ -39,7 +39,7 @@ export const ROUTES = [
   { path: '/transcript', load: () => import('../pages/academics/TranscriptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Transcript', group: 'Academics', icon: 'file-text', owner: 'Alaa', reqs: '55, 56' },
   { path: '/wallet', load: () => import('../pages/wallet/WalletPage.jsx'), roles: [ADVISING_STUDENT], label: 'Wallet', group: 'Academics', icon: 'wallet', owner: 'Loay', reqs: '89' },
   // Sprint 2
-  { path: '/requests', load: () => import('../pages/requests/MyRequestsPage.jsx'), roles: [ADVISING_STUDENT], label: 'Requests', group: 'Advising', icon: 'inbox', enabled: false, owner: 'Loay', reqs: '40, 41, 42' },
+  { path: '/requests', load: () => import('../pages/requests/MyRequestsPage.jsx'), roles: [ADVISING_STUDENT], label: 'Slot-change Requests', group: 'Advising', icon: 'inbox', owner: 'Loay', reqs: '40, 41, 42' },
   { path: '/extra-hours', load: () => import('../pages/extraHours/ExtraHoursPaymentPage.jsx'), roles: [ADVISING_STUDENT], label: 'Extra-hours Payment', group: 'Advising', icon: 'card', enabled: false, owner: 'Loay', reqs: '88, 90, 91, 92, 93, 97' },
   { path: '/extra-hours/receipts/:receiptId', load: () => import('../pages/extraHours/ReceiptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Receipt', enabled: false, owner: 'Loay', reqs: '94' },
   { path: '/graduation-plan', load: () => import('../pages/graduation/MyGraduationPlanPage.jsx'), roles: [ADVISING_STUDENT], label: 'Graduation Plan', group: 'Advising', icon: 'flag', enabled: false, owner: 'Alaa', reqs: '114, 115' },
@@ -59,8 +59,8 @@ export const ROUTES = [
   { path: '/schedule-templates/:kind/:templateId', load: () => import('../pages/templates/ScheduleTemplateEditorPage.jsx'), roles: [COORDINATOR], label: 'Schedule', owner: 'Omar', reqs: '28, 29' },
 
   // ---- Staff: request queues (Sprint 2). Each list opens its detail page.
-  { path: '/slot-change-requests', load: () => import('../pages/requests/SlotChangeRequestsPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change Requests', group: 'Requests', icon: 'inbox', enabled: false, owner: 'Alaa', reqs: '43, 44, 45, 46' },
-  { path: '/slot-change-requests/:requestId', load: () => import('../pages/requests/SlotChangeReviewPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change request', enabled: false, owner: 'Omar', reqs: '47, 48' },
+  { path: '/slot-change-requests', load: () => import('../pages/requests/SlotChangeRequestsPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change Requests', group: 'Requests', icon: 'inbox', owner: 'Alaa', reqs: '43, 44, 45, 46' },
+  { path: '/slot-change-requests/:requestId', load: () => import('../pages/requests/SlotChangeReviewPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change request', owner: 'Omar', reqs: '46, 47' },
   { path: '/graduation-plans', load: () => import('../pages/graduation/GraduationPlansPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation Plans', group: 'Requests', icon: 'flag', enabled: false, owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
   { path: '/graduation-plans/:planId', load: () => import('../pages/graduation/GraduationPlanDetailPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation plan', enabled: false, owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
   { path: '/mandatory-removal-requests', load: () => import('../pages/requests/RemovalRequestsPage.jsx'), roles: [COORDINATOR], label: 'Term Exemptions', group: 'Requests', icon: 'clipboard', owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
