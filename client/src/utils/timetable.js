@@ -191,6 +191,15 @@ export function weekSummary(sessions = [], slotList = SLOTS) {
   }
 }
 
+// How many of `sessions` have no match in `mine`: same course, type, day,
+// slot, week pattern, group and room, and the same tutorial for tutorials and
+// labs (a lecture is shared by every tutorial of its group).
+export function countDifferentSessions(sessions = [], mine = []) {
+  const signature = (s) => `${s.day}|${s.slot}|${s.courseId}|${s.type}|${s.groupNumber}|${s.type === SESSION_TYPES.LECTURE ? '' : s.tutorialNumber}|${s.room}|${s.weekPattern}`
+  const own = new Set(mine.map(signature))
+  return sessions.filter((session) => !own.has(signature(session))).length
+}
+
 // Date.getDay() numbers for the teaching week.
 const JS_DAY = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, SAT: 6 }
 
