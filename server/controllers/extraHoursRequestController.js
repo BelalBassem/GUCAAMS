@@ -1,0 +1,165 @@
+import Joi from 'joi';
+import mongoose from 'mongoose';
+import Extra from '../models/extraHoursRequestModel.js';
+import { readBuilderContext, readBuilderState, advisingError } from './advisingScheduleService.js';
+import { creditSummary } from '../config/advisingEligibility.js';
+import { EXTRA_PRICES } from '../config/extraHours.js';
+import { idOf } from '../config/generatedTimetable.js';
+import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+
+const objectId = Joi.string().hex().length(24);
+const createSchema = Joi.object({ courses: Joi.array().min(1).max(30).unique('courseId').items(Joi.object({
+  courseId: objectId.required(), hours: Joi.number().integer().min(1).max(34).required(),
+}).unknown(false)).required(), note: Joi.string().trim().max(1000).allow('').default('') }).unknown(false).required();
+const noteSchema = Joi.object({ note: Joi.string().trim().min(1).max(1000).required() }).unknown(false).required();
+const listSchema = Joi.object({ status: Joi.string().uppercase().valid('PENDING', 'APPROVED', 'REJECTED').allow(''),
+  page: Joi.number().integer().min(1).max(1000000).default(1), limit: Joi.number().integer().min(1).max(100).default(25),
+}).unknown(false);
+const references = [{ path: 'student', select: 'fullName studentId email' }, { path: 'requestedBy', select: 'fullName email' },
+  { path: 'academicTerm', select: 'name' }, { path: 'decidedBy', select: 'fullName role' }];
+function validate(schema, input) {
+  const { error, value } = schema.validate(input);
+  if (error) throw advisingError(400, 'INVALID_REQUEST', error.details[0].message);
+  return value;
+}
+const validId = (id) => { if (!mongoose.isObjectIdOrHexString(id)) throw advisingError(400, 'INVALID_ID', 'Invalid request or draft ID'); };
+const endpoint = (fn) => async (req, res, next) => {
+  try { return await fn(req, res); }
+  catch (error) {
+    if (error.code === 11000) return res.status(409).json({ error: 'An extra-hours request is already pending for this student and term.', code: 'EXTRA_HOURS_PENDING' });
+    if (error.status) return res.status(error.status).json({ error: error.message, code: error.code });
+    return next(error);
+  }
+};
+const quoteKey = (courses) => JSON.stringify(courses.map((row) => ({ courseId: idOf(row.courseId), offeringId: idOf(row.offeringId),
+  creditHours: row.creditHours, hours: row.hours, repeated: row.repeated, pricePerHour: row.pricePerHour, subtotal: row.subtotal })).sort((a, b) => a.courseId.localeCompare(b.courseId)));
+
+export async function extraHoursOptions(draftId, actor, session = null) {
+  const context = await readBuilderContext(draftId, actor, session);
+  const state = await readBuilderState(context, session);
+  const { draft, student, term } = context;
+  const approved = await Extra.find({ student: draft.student, academicTerm: draft.academicTerm, status: 'APPROVED' }).session(session).lean();
+  const pending = await Extra.findOne({ student: draft.student, academicTerm: draft.academicTerm, status: 'PENDING' }).session(session).lean();
+  const credit = creditSummary(draft, student, state.seats.offerings, state.extraFunding);
+  const probation = Number(student.gpa) >= 3.7;
+  const graduatingWithinOneYear = student.graduatingWithinOneYear === true;
+  const maximumIncrease = credit.standard === null || probation ? 0 : Math.max(0, Math.min(34 - credit.standard, graduatingWithinOneYear ? 34 : 3));
+  const approvedHours = approved.reduce((sum, row) => sum + row.totalHours, 0);
+  const reservedByCourse = new Map();
+  for (const request of approved) for (const row of request.courses) reservedByCourse.set(idOf(row.courseId), (reservedByCourse.get(idOf(row.courseId)) ?? 0) + row.hours);
+  const courses = [...state.options.mandatory, ...state.options.nonMandatory, ...state.options.elective].map((course) => {
+    const repeated = state.academic.rawRecords.some((record) => idOf(record.course) === course.courseId
+      && new Date(record.term?.termStart).getTime() < new Date(term.termStart).getTime());
+    return { ...course, repeated, pricePerHour: repeated ? EXTRA_PRICES.REPEATED : EXTRA_PRICES.NEW,
+      alreadyApprovedHours: reservedByCourse.get(course.courseId) ?? 0,
+      maxHours: Math.max(0, Math.min(course.creditHours - (reservedByCourse.get(course.courseId) ?? 0), maximumIncrease - approvedHours)) };
+  });
+  const reason = term.isArchived ? 'The draft term is archived.' : !['DRAFT', 'READY_FOR_STUDENT_REVIEW'].includes(draft.status) ? 'The schedule is not editable.'
+    : credit.standard === null ? 'The credit allowance for semesters 1–2 is not configured.'
+      : probation ? 'Students on probation cannot receive extra hours.' : maximumIncrease <= approvedHours ? 'No further extra hours are permitted for this term.'
+        : pending ? 'An extra-hours request is already pending for this student and term.' : null;
+  return { context, state, public: { courses, probation, graduatingWithinOneYear, standardAllowance: credit.standard,
+    maximumIncrease, approvedHours, remainingRequestableHours: Math.max(0, maximumIncrease - approvedHours),
+    pendingRequestId: pending?._id ?? null, canRequest: !reason, reason, prices: EXTRA_PRICES, academicTerm: { id: term._id, name: term.name } } };
+}
+
+export async function quoteExtraHours(draftId, actor, body, session = null, { deciding = false } = {}) {
+  const result = await extraHoursOptions(draftId, actor, session);
+  const options = result.public;
+  if (options.reason && !(deciding && options.pendingRequestId && options.reason.startsWith('An extra-hours request'))) {
+    throw advisingError(409, options.probation ? 'PROBATION_NOT_ALLOWED' : 'EXTRA_HOURS_UNAVAILABLE', options.reason);
+  }
+  const courses = body.courses.map((line) => {
+    const course = options.courses.find((row) => row.courseId === line.courseId);
+    if (!course) throw advisingError(409, 'COURSE_INELIGIBLE', 'Every requested course must be eligible and published for this draft term.');
+    if (line.hours > course.maxHours) throw advisingError(409, 'EXTRA_HOURS_LIMIT', `${course.code}: the requested hours exceed the remaining course or term allowance.`);
+    return { courseId: course.courseId, offeringId: course.offeringId, code: course.code, name: course.name,
+      creditHours: course.creditHours, hours: line.hours, repeated: course.repeated, pricePerHour: course.pricePerHour, subtotal: line.hours * course.pricePerHour };
+  });
+  const totalHours = courses.reduce((sum, row) => sum + row.hours, 0);
+  if (totalHours > options.remainingRequestableHours) throw advisingError(409, 'EXTRA_HOURS_LIMIT', 'The cumulative extra-hours limit would be exceeded.');
+  return { ...result, courses, totalHours, totalCost: courses.reduce((sum, row) => sum + row.subtotal, 0) };
+}
+
+function serialize(row) {
+  const person = (value) => value && { id: value._id, fullName: value.fullName, email: value.email, studentId: value.studentId };
+  return { id: row._id, draftId: row.draft, student: person(row.student), advisor: person(row.requestedBy),
+    academicTerm: row.academicTerm && { id: row.academicTerm._id, name: row.academicTerm.name },
+    semesterNumber: row.semesterNumber, courses: row.courses, totalHours: row.totalHours, totalCost: row.totalCost,
+    status: row.status, note: row.note, isPaid: row.isPaid === true, paidAt: row.paidAt ?? null, paymentReference: row.paymentReference ?? null,
+    graduatingWithinOneYear: row.graduatingWithinOneYear === true, submittedAt: row.createdAt,
+    decision: row.decidedAt ? { note: row.responseNote, decidedAt: row.decidedAt, decidedBy: person(row.decidedBy) } : null };
+}
+async function readDetail(id, actor) {
+  const raw = await Extra.findById(id).lean();
+  if (!raw) throw advisingError(404, 'EXTRA_HOURS_NOT_FOUND', 'Extra-hours request not found');
+  if (actor.role !== 'coordinator') await readBuilderContext(raw.draft, actor);
+  const populated = await Extra.findById(id).populate(references).lean();
+  const dto = serialize(populated);
+  if (raw.status === 'PENDING') {
+    try {
+      const quote = await quoteExtraHours(raw.draft, actor, { courses: raw.courses.map((row) => ({ courseId: idOf(row.courseId), hours: row.hours })) }, null, { deciding: true });
+      dto.canApprove = quoteKey(quote.courses) === quoteKey(raw.courses);
+      dto.approvalIssue = dto.canApprove ? null : 'The course hours or price changed. Reject this request and ask the Advisor to submit a new quote.';
+    } catch (error) { if (!error.status) throw error; dto.canApprove = false; dto.approvalIssue = error.message; }
+  }
+  return dto;
+}
+
+export const getExtraHoursOptions = endpoint(async (req, res) => {
+  validId(req.params.draftId);
+  const { context: { draft }, public: options } = await extraHoursOptions(req.params.draftId, req.user);
+  const selectedOfferings = new Set([...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? []),
+    ...(draft.selectedMeetings ?? []).map((meeting) => meeting.offeringId)].map(idOf));
+  // Filter form choices only; existing requests still use the full eligible
+  // pool when quoted or reviewed after the Advisor changes the timetable.
+  res.json({ ...options, courses: options.courses.filter((course) => !selectedOfferings.has(course.offeringId)) });
+});
+export const createExtraHoursRequest = endpoint(async (req, res) => {
+  validId(req.params.draftId); const value = validate(createSchema, req.body);
+  const initial = await readBuilderContext(req.params.draftId, req.user);
+  await Extra.init();
+  const id = await withOfferingTermTransaction(initial.draft.academicTerm, async (session) => {
+    const quote = await quoteExtraHours(req.params.draftId, req.user, value, session);
+    const { draft, student } = quote.context;
+    const request = new Extra({ draft: draft._id, student: draft.student, academicTerm: draft.academicTerm, requestedBy: req.user._id,
+      semesterNumber: draft.semesterNumber, courses: quote.courses, totalHours: quote.totalHours, totalCost: quote.totalCost,
+      graduatingWithinOneYear: student.graduatingWithinOneYear === true, note: value.note });
+    await request.save({ session });
+    return request._id;
+  }, { lockCurriculum: true });
+  res.status(201).json({ request: await readDetail(id, req.user) });
+});
+export const listDraftExtraHoursRequests = endpoint(async (req, res) => {
+  validId(req.params.draftId);
+  const { draft } = await readBuilderContext(req.params.draftId, req.user);
+  const rows = await Extra.find({ draft: draft._id, student: draft.student, academicTerm: draft.academicTerm }).sort({ createdAt: -1, _id: -1 }).populate(references).lean();
+  res.json({ requests: rows.map(serialize) });
+});
+export const listExtraHoursRequests = endpoint(async (req, res) => {
+  const { status, page, limit } = validate(listSchema, req.query);
+  const filter = status ? { status } : {};
+  const [rows, total] = await Promise.all([Extra.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate(references).lean(), Extra.countDocuments(filter)]);
+  res.json({ requests: rows.map(serialize), total, page, limit });
+});
+export const getExtraHoursRequest = endpoint(async (req, res) => {
+  validId(req.params.id); res.json({ request: await readDetail(req.params.id, req.user) });
+});
+export const decideExtraHoursRequest = (status) => endpoint(async (req, res) => {
+  validId(req.params.id); const value = validate(noteSchema, req.body);
+  const initial = await Extra.findById(req.params.id).lean();
+  if (!initial) throw advisingError(404, 'EXTRA_HOURS_NOT_FOUND', 'Extra-hours request not found');
+  await withOfferingTermTransaction(initial.academicTerm, async (session) => {
+    const request = await Extra.findById(req.params.id).session(session).lean();
+    if (request.status !== 'PENDING') throw advisingError(409, 'NOT_PENDING', 'This extra-hours request has already been decided.');
+    if (status === 'APPROVED') {
+      const quote = await quoteExtraHours(request.draft, req.user, { courses: request.courses.map((row) => ({ courseId: idOf(row.courseId), hours: row.hours })) }, session, { deciding: true });
+      if (quoteKey(quote.courses) !== quoteKey(request.courses)) throw advisingError(409, 'QUOTE_CHANGED', 'The price or course hours changed. Reject and resubmit this request.');
+    }
+    const updated = await Extra.findOneAndUpdate({ _id: request._id, status: 'PENDING' }, { $set: {
+      status, responseNote: value.note, decidedBy: req.user._id, decidedAt: new Date(),
+    } }, { session, returnDocument: 'after', runValidators: true });
+    if (!updated) throw advisingError(409, 'NOT_PENDING', 'This request has already been decided.');
+  }, { lockCurriculum: true });
+  res.json({ request: await readDetail(req.params.id, req.user) });
+});

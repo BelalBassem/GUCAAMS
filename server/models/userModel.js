@@ -66,6 +66,9 @@ const userSchema = new mongoose.Schema(
     major: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
     teachingMajor: { type: mongoose.Schema.Types.ObjectId, ref: 'Major' },
     currentSemester: { type: Number, min: 1 },
+    // Trusted graduation-plan integration will maintain this later. Never
+    // infer it from semester number or accept it in an extra-hours request.
+    graduatingWithinOneYear: { type: Boolean, default: false },
     academicStanding: { type: String, trim: true, enum: Object.values(ACADEMIC_STANDINGS) },
     // Derived from completed graded AcademicRecords; never accepted from profile input.
     gpa: { type: Number, min: 0.7, max: 5 },

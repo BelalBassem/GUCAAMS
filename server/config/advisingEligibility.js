@@ -74,7 +74,7 @@ export async function readAdvisingEligibility({ draft, student, term }, session 
     electiveLimit = electiveProgress.configured ? Math.max(0, Math.min(electiveTermCount(major, draft.semesterNumber),
       draft.semesterNumber > 10 ? 2 : Infinity, electiveProgress.remainingCount - activeElsewhere.size)) : 0;
   }
-  return { courses, records, history, approvals, passed, attended, mandatoryExemptions, electiveProgress, electiveLimit };
+  return { courses, records, rawRecords, history, approvals, passed, attended, mandatoryExemptions, electiveProgress, electiveLimit };
 }
 
 export function courseEligibility(course, context, academic) {
@@ -115,15 +115,20 @@ export function courseOptions(context, academic, offerings) {
     electiveRequirement: academic.electiveProgress && { ...academic.electiveProgress, allowedSelectionCount: academic.electiveLimit } };
 }
 
-export function creditSummary(draft, student, offerings) {
+export function creditSummary(draft, student, offerings, funding = { approved: 0, unpaid: 0, paid: 0, byOffering: {} }) {
   const selectedIds = new Set([...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? []),
     ...(draft.selectedMeetings ?? []).map((row) => row.offeringId)].map(idOf));
   const selected = offerings.filter((row) => selectedIds.has(idOf(row)) && row.course)
     .reduce((sum, row) => sum + creditHours(row.course), 0);
   const configured = Number.isSafeInteger(draft.semesterNumber) && draft.semesterNumber >= 3;
   const standard = configured ? standardCreditLimit(draft.semesterNumber, 'Good Standing') : null;
-  const allowed = configured ? standardCreditLimit(draft.semesterNumber, academicStandingForGpa(student.gpa)) : null;
-  return { selected, standard, allowed, extra: 0, remaining: configured ? allowed - selected : null };
+  const base = configured ? standardCreditLimit(draft.semesterNumber, academicStandingForGpa(student.gpa)) : null;
+  const extra = base === standard && configured ? funding.paid : 0;
+  const allowed = configured ? Math.min(34, base + extra) : null;
+  const fundedSelected = extra ? offerings.filter((row) => selectedIds.has(idOf(row)) && row.course)
+    .reduce((sum, row) => sum + Math.min(creditHours(row.course), funding.byOffering[idOf(row)] ?? 0), 0) : 0;
+  return { selected, standard, base, allowed, extra, approvedExtra: funding.approved, unpaidExtra: funding.unpaid,
+    fundedSelected, remaining: configured ? allowed - selected : null };
 }
 
 export function removalEvidence(courseId, academic) {

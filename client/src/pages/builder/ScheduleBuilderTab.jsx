@@ -5,6 +5,7 @@ import StatusBadge from '../../components/StatusBadge.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import BuilderPreferences from '../../components/BuilderPreferences.jsx'
 import MandatoryRemovalDialog from '../../components/MandatoryRemovalDialog.jsx'
+import ExtraHoursRequestDialog from '../../components/ExtraHoursRequestDialog.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
@@ -25,6 +26,7 @@ export default function ScheduleBuilderTab({ student }) {
   const builder = useAdvisingBuilder(student.id, explicitDraftId, canManage)
   const [offeringId, setOfferingId] = useState(null)
   const [removalCourse, setRemovalCourse] = useState(null)
+  const [extraHoursOpen, setExtraHoursOpen] = useState(false)
   const { schedule, options, requests } = builder
   if (!canManage)
     return (
@@ -168,6 +170,7 @@ export default function ScheduleBuilderTab({ student }) {
               Refresh
             </Button>
           ) : null}
+          {schedule && user.role === ROLES.ADVISOR ? <Button size="sm" disabledReason={readOnlyReason || (disabled ? 'Finish or refresh the current change first.' : null)} onClick={() => setExtraHoursOpen(true)}>Request extra hours</Button> : null}
           {!schedule ? (
             <Button variant="primary" loading={builder.busy} onClick={builder.create}>
               Create draft
@@ -228,6 +231,7 @@ export default function ScheduleBuilderTab({ student }) {
                   ['Standard', credit.standard],
                   ['Currently allowed', credit.allowed],
                   ['Activated extra', credit.extra],
+                  ['Approved, awaiting payment', credit.unpaidExtra ?? 0],
                   ['Remaining', credit.remaining],
                 ].map(([label, value]) => (
                   <div key={label}>
@@ -240,6 +244,7 @@ export default function ScheduleBuilderTab({ student }) {
               <p className="mt-2 text-small text-ink-muted">Available after draft creation.</p>
             )}
           </section>
+          {credit?.approvedExtra > 0 ? <p className="text-small text-ink-muted">Paid extra hours fund only their named courses. <Button variant="ghost" size="sm" to={`/students/${student.id}/extra-hours?${new URLSearchParams({ draftId: schedule.id })}`}>View requests</Button></p> : null}
           <BuilderValidationPanel validation={schedule?.validation} onCourse={openIssue} />
           <BuilderPreferences preferences={schedule?.preferences} />
         </aside>
@@ -328,6 +333,7 @@ export default function ScheduleBuilderTab({ student }) {
           ) : null}
         </section>
       </div>
+      {extraHoursOpen ? <ExtraHoursRequestDialog draftId={schedule.id} onClose={() => setExtraHoursOpen(false)} /> : null}
       {chosen ? (
         <SlotPicker
           key={chosen.offeringId}

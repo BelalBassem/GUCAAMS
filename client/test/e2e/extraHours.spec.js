@@ -1,0 +1,122 @@
+import { test, expect } from '@playwright/test'
+
+const id = (n) => n.toString(16).padStart(24, '0')
+const studentId = id(3), draftId = id(7), termId = id(5), requestId = id(8)
+const course = { courseId: id(20), offeringId: id(21), code: 'CSEN 602', name: 'Networks', creditHours: 4, recommendedSemester: 6,
+  lectureHours: 2, tutorialHours: 2, labHours: 0, repeated: false, pricePerHour: 800, maxHours: 3, alreadyApprovedHours: 0 }
+
+async function fixture(page, { coordinator = false, pending = false, probation = false, noUnselectedCourses = false } = {}) {
+  const user = { id: id(coordinator ? 2 : 1), fullName: coordinator ? 'Coordinator' : 'Belal Advisor', email: 'staff@guc.edu.eg', role: coordinator ? 'coordinator' : 'advisor' }
+  const student = { id: studentId, fullName: 'Salma Hassan', studentId: '64-12345', email: 'salma@student.guc.edu.eg', studentType: 'ADVISING', major: 'Computer Science and Engineering', currentSemester: 6,
+    assignedAdvisor: { id: id(1), fullName: 'Belal Advisor' }, academicStanding: 'Good Standing', accountStatus: 'ACTIVE' }
+  const state = { requests: [], creations: [], decisions: [], queueCalls: [], unknown: [] }
+  const request = () => ({ id: requestId, draftId, student: { ...student }, advisor: { id: id(1), fullName: 'Belal Advisor' }, academicTerm: { id: termId, name: 'Winter 2026' },
+    courses: [{ ...course, hours: 2, subtotal: 1600 }], totalHours: 2, totalCost: 1600, status: 'PENDING', isPaid: false, note: '', decision: null, canApprove: true, submittedAt: '2026-11-12T09:00:00Z' })
+  if (pending) state.requests.push(request())
+  const builder = () => ({ schedule: { _id: draftId, student: studentId, advisor: id(1), academicTerm: termId, semesterNumber: 6, courses: [], selectedMeetings: [], status: 'DRAFT', revision: 0 },
+    preferences: null, creditHours: { selected: 28, standard: 30, allowed: 30, extra: 0, unpaidExtra: state.requests.filter((row) => row.status === 'APPROVED').reduce((sum, row) => sum + row.totalHours, 0), remaining: 2 }, validation: { valid: false, issues: [] } })
+  await page.addInitScript((user) => localStorage.setItem('acl.session', JSON.stringify({ token: 'intercepted-test', user: { ...user, role: user.role.toUpperCase() } })), user)
+  await page.route('**/api/**', async (route) => {
+    const req = route.request(), url = new URL(req.url()), path = url.pathname.replace('/api', ''), method = req.method()
+    const json = (body, status = 200) => route.fulfill({ json: body, status })
+    if (path === '/users/me') return json(user)
+    if (path === '/notifications') return json({ notifications: [], unreadCount: 0 })
+    if (path === `/users/students/${studentId}`) return json(student)
+    if (path === `/advising-students/${studentId}`) return json({ student })
+    if (path === '/advising-schedules' || path === `/advising-schedules/${draftId}`) return json(builder())
+    if (path === `/advising-schedules/${draftId}/course-options`) return json({ mandatory: [], nonMandatory: [course], elective: [], electiveRequirement: null })
+    if (path === `/advising-schedules/${draftId}/mandatory-removal-requests`) return json({ requests: [] })
+    if (path === `/terms/${termId}`) return json({ term: { _id: termId, name: 'Winter 2026', isActive: true, isArchived: false } })
+    if (path === `/advising-schedules/${draftId}/extra-hours/options`) return json({ courses: noUnselectedCourses ? [] : [course], standardAllowance: 30, maximumIncrease: probation ? 0 : 3,
+      remainingRequestableHours: probation ? 0 : 3, canRequest: !probation && !state.requests.some((row) => row.status === 'PENDING'),
+      reason: probation ? 'Students on probation cannot receive extra hours.' : state.requests.some((row) => row.status === 'PENDING') ? 'An extra-hours request is already pending for this student and term.' : null,
+      academicTerm: { id: termId, name: 'Winter 2026' } })
+    if (path === `/advising-schedules/${draftId}/extra-hours-requests`) {
+      if (method === 'GET') return json({ requests: state.requests })
+      const body = req.postDataJSON(); state.creations.push(body)
+      state.requests = [{ ...request(), note: body.note, courses: body.courses.map((line) => ({ ...course, ...line, subtotal: line.hours * 800 })), totalHours: body.courses.reduce((sum, row) => sum + row.hours, 0) }]
+      return json({ request: state.requests[0] }, 201)
+    }
+    if (path === '/extra-hours-requests') { state.queueCalls.push(Object.fromEntries(url.searchParams)); return json({ requests: state.requests.filter((row) => !url.searchParams.get('status') || row.status === url.searchParams.get('status')), total: 26, page: Number(url.searchParams.get('page')) || 1, limit: 25 }) }
+    if (path === `/extra-hours-requests/${requestId}`) return json({ request: state.requests[0] })
+    if (path === `/extra-hours-requests/${requestId}/approve` || path === `/extra-hours-requests/${requestId}/reject`) {
+      const body = req.postDataJSON(); state.decisions.push(body)
+      state.requests[0] = { ...state.requests[0], status: path.endsWith('/approve') ? 'APPROVED' : 'REJECTED', decision: { note: body.note, decidedAt: '2026-11-12T10:00:00Z', decidedBy: user } }
+      return json({ request: state.requests[0] })
+    }
+    state.unknown.push(`${method} ${path}`); return json({ error: `Unexpected test endpoint ${path}` }, 404)
+  })
+  return state
+}
+
+test('Advisor requests partial course hours from builder; persistent history survives reload and approval is not payment', async ({ page }) => {
+  const state = await fixture(page)
+  await page.goto(`/students/${studentId}/builder`)
+  await page.getByRole('button', { name: 'Request extra hours', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Standard allowance: 30')
+  await dialog.getByRole('checkbox').check()
+  await dialog.getByRole('spinbutton', { name: 'Extra hours for CSEN 602' }).fill('2')
+  await expect(dialog).toContainText('1,600.00')
+  await dialog.getByRole('button', { name: 'Send request' }).click()
+  await expect(dialog).not.toBeVisible()
+  expect(state.creations).toEqual([{ courses: [{ courseId: course.courseId, hours: 2 }], note: '' }])
+  await page.getByRole('link', { name: 'Extra Hours', exact: true }).click()
+  await expect(page.getByText('Awaiting Coordinator decision · zero usable extra hours.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Awaiting Coordinator decision · zero usable extra hours.')).toBeVisible()
+  await page.getByRole('button', { name: 'Request extra hours', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('already pending')
+  await expect(page.getByRole('button', { name: 'Send request' })).toBeDisabled()
+  expect(state.unknown).toEqual([])
+})
+
+test('Coordinator queue uses server pagination; required note approves without payment and links the exact draft', async ({ page }) => {
+  const state = await fixture(page, { coordinator: true, pending: true })
+  await page.goto('/extra-hours-requests?status=PENDING&page=2')
+  await page.getByRole('link', { name: "Open Salma Hassan's extra-hours request" }).click()
+  await expect(page.getByRole('link', { name: 'Open matching schedule' })).toHaveAttribute('href', new RegExp(`draftId=${draftId}`))
+  await page.getByRole('button', { name: 'Approve', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Approve request' }).click()
+  await expect(dialog.getByText('Add a note so the requester knows why.')).toBeVisible()
+  expect(state.decisions).toEqual([])
+  await dialog.getByRole('textbox', { name: 'Response note' }).fill('Approved two extra hours for Networks.')
+  await dialog.getByRole('button', { name: 'Approve request' }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.getByText('Approved · awaiting payment · zero usable extra hours.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Approved two extra hours for Networks.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
+  expect(state.queueCalls[0]).toMatchObject({ status: 'PENDING', page: '2', limit: '25' })
+  expect(state.decisions).toEqual([{ note: 'Approved two extra hours for Networks.' }]); expect(state.requests[0].isPaid).toBe(false)
+  expect(state.unknown).toEqual([])
+})
+
+test('mobile request form explains probation and prevents submission', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const state = await fixture(page, { probation: true })
+  await page.goto(`/students/${studentId}/extra-hours`)
+  await page.getByRole('button', { name: 'Request extra hours', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Students on probation cannot receive extra hours.')
+  await expect(page.getByRole('button', { name: 'Send request' })).toBeDisabled()
+  await expect(page.getByRole('checkbox')).toBeDisabled()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Request extra hours', exact: true })).toBeFocused()
+  expect(state.creations).toEqual([])
+})
+
+test('both form entry points show the empty state and disable submission when no unselected courses remain', async ({ page }) => {
+  const state = await fixture(page, { noUnselectedCourses: true })
+  for (const tab of ['builder', 'extra-hours']) {
+    await page.goto(`/students/${studentId}/${tab}`)
+    await page.getByRole('button', { name: 'Request extra hours', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText('No unselected eligible courses available.', { exact: true })).toBeVisible()
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: 'Send request' })).toBeDisabled()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  }
+  expect(state.creations).toEqual([])
+  expect(state.unknown).toEqual([])
+})
