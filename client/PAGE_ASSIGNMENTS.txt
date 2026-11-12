@@ -54,14 +54,16 @@ L1  My slot-change requests (Advising Student)                     6 marks
     File      src/pages/requests/MyRequestsPage.jsx
     Branch    page/my-requests
     Reqs      40, 41, 42          Backend: Karam      Artboard: Request queue
-    [ ] Request a change: course -> component (lecture/tutorial/lab) -> current
+    Status    built and integrated by Omar, 12 Nov 2026 (real API; Approved/Rejected
+              answers appear once Karam ships the staff decision, req 48)
+    [x] Request a change: course -> component (lecture/tutorial/lab) -> current
         slot, from the student's own schedule; optional preference note. The
         student never edits the slot directly.
-    [ ] Only while the schedule is Ready for Student Review and before the
+    [x] Only while the schedule is Ready for Student Review and before the
         advising deadline; otherwise disabled with a locked Alert and the reason.
-    [ ] List: status (Pending, Approved, Rejected, Withdrawn), staff response,
+    [x] List: status (Pending, Approved, Rejected, Withdrawn), staff response,
         approved replacement slot.
-    [ ] Withdraw a Pending request only, after a ConfirmDialog.
+    [x] Withdraw a Pending request only, after a ConfirmDialog.
 
 L2  Extra Hours tab on the student detail hub (Advisor)            7 marks
     Route     /students/:studentId/extra-hours
@@ -183,10 +185,12 @@ A4  Slot-change requests queue (Advisor, Coordinator)             12 marks
     File      src/pages/requests/SlotChangeRequestsPage.jsx
     Branch    page/slot-change-queue
     Reqs      43, 44, 45, 46      Backend: Karam      Artboard: Request queue
-    [ ] Advisor sees assigned students' requests; Coordinator sees all.
-    [ ] Search: student ID, name, course code. Filters: status, Advisor,
+    Status    built and integrated by Omar, 12 Nov 2026 (Karam handed the backend
+              to Omar; server/controllers/slotChangeQueueController.js)
+    [x] Advisor sees assigned students' requests; Coordinator sees all.
+    [x] Search: student ID, name, course code. Filters: status, Advisor,
         course, submission date.
-    [ ] A row opens Omar's /slot-change-requests/:requestId.
+    [x] A row opens Omar's /slot-change-requests/:requestId.
 
 A5  Graduation plan editor (Advisor)                              10 marks
     Route     /students/:studentId/graduation-plan
@@ -273,6 +277,9 @@ O5  Slot-change review                                             8 marks
     File      src/pages/requests/SlotChangeReviewPage.jsx
     Branch    page/slot-change-review
     Reqs      47, 48              Backend: Karam      Artboard: Request queue
+    Status    47 built and integrated 12 Nov 2026 (current slot vs alternatives,
+              seats, clashes, before/after timetables). 48 (approve/reject)
+              not built: no backend yet.
 
 O6  Whole-schedule swap requests                                  10 marks
     Route     /swap
