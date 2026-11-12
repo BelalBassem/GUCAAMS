@@ -86,8 +86,10 @@ L3  Extra-hours requests queue (Coordinator)                       8 marks
     Reqs      84, 85, 86, 87      Backend: Mazen      Artboard: Request queue
     [ ] Columns: student, requesting Advisor, courses and hours, eligibility
         checks, itemized cost, decision, settlement status, submission date.
-    [ ] Search by student ID. Filters: Advisor, decision, settlement option,
-        settlement status; combinable, Clear all.
+    [x] Search by student ID. Filters: Advisor, decision, settlement option,
+        settlement status; combinable, Clear all. (85, 86 integrated by Omar,
+        12 Nov 2026; settlement is derived from the payment record until
+        Mariam's payment work adds deferral and refunds)
     [ ] Approve/reject with a note (DecisionDialog). Say approval alone does not
         activate the hours.
 
