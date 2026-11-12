@@ -1,81 +1,45 @@
-import * as fake from '../mocks/removalRequests.js'
-import apiClient, { mockOr } from './apiClient.js'
-import { toStatus } from './authService.js'
+import apiClient from './apiClient.js'
+import { idOf } from '../utils/advisingSchedule.js'
 
-// Requests to take a course off an advising student's mandatory list.
-// Advisor asks from the Mandatory Courses tab (Alaa, 64); Coordinator decides
-// at /mandatory-removal-requests and /:requestId (Alaa, 65-69). The schedule
-// builder shows each mandatory course's request state too (Omar).
-//
-// Contract status: PROPOSED with Mazen, not agreed. Answers from
-// mocks/removalRequests.js while VITE_USE_MOCKS=true.
-//
-// Reason types: REMOVAL_REASONS in utils/statuses.js (makeup eligibility,
-// more than 157 hours, restricted CS/Math/Physics pair). Approval removes the
-// course from the mandatory list and from any unprocessed draft.
-//
-//   removalRequest:
-//     { id, status (REQUEST_STATUS: PENDING, APPROVED, REJECTED),
-//       student: { id, fullName, studentId, email }, advisor: { id, fullName, email } | null,
-//       course: { id, code, name }, reasonType, explanation, submittedAt,
-//       decision: { note, decidedAt, decidedBy: { fullName, role } } | null }
-
-export function toRemovalRequest(request) {
-  return {
-    id: String(request._id ?? request.id),
-    status: toStatus(request.status),
-    student: { ...request.student, id: String(request.student.id ?? request.student._id) },
-    advisor: request.advisor ? { ...request.advisor, id: String(request.advisor.id ?? request.advisor._id) } : null,
-    course: { ...request.course, id: String(request.course.id ?? request.course._id) },
-    reasonType: request.reasonType,
-    explanation: request.explanation ?? '',
-    submittedAt: request.submittedAt,
-    decision: request.decision ?? null,
-  }
+// #64–69 API (Mazen/Belal), 12 Nov 2026: mandatory scheduling exemptions
+// for the draft's term only. Retain existing removal endpoint names. No mocks.
+export const toRemovalRequest = (raw) => ({
+  ...raw,
+  id: idOf(raw),
+  draftId: idOf(raw.draftId),
+  student: raw.student && { ...raw.student, id: idOf(raw.student) },
+  advisor: raw.advisor && { ...raw.advisor, id: idOf(raw.advisor) },
+  course: raw.course && { ...raw.course, id: idOf(raw.course) },
+  academicTerm: raw.academicTerm && { ...raw.academicTerm, id: idOf(raw.academicTerm) },
+})
+// GET /mandatory-removal-requests?search=&status=&advisorId=&fromDate=&toDate=&page=&limit=
+// Coordinator only. Server pagination -> {requests,page,limit,total}.
+export async function getRemovalRequests(filters = {}) {
+  const { data } = await apiClient.get('/mandatory-removal-requests', { params: filters })
+  return { ...data, requests: data.requests.map(toRemovalRequest) }
 }
-
-// GET /mandatory-removal-requests?studentId=   (reqs 64, 65-67)
-// Without studentId: every request, for the Coordinator's queue. With it: one
-// student's requests, for the Mandatory Courses tab and the builder.
-// Server:   { requests: [request] }, newest first
-// Returns:  [removalRequest]
-export async function getRemovalRequests({ studentId } = {}) {
-  const data = await mockOr(() => fake.listRequests({ studentId }), () => apiClient.get('/mandatory-removal-requests', { params: studentId ? { studentId } : {} }))
+// GET /advising-schedules/:draftId/mandatory-removal-requests. Assigned Advisor/Coordinator.
+export async function getDraftRemovalRequests(draftId) {
+  const { data } = await apiClient.get(`/advising-schedules/${draftId}/mandatory-removal-requests`)
   return data.requests.map(toRemovalRequest)
 }
-
-// GET /mandatory-removal-requests/:id   (req 68)
-// Server:   { request }
-export async function getRemovalRequest(requestId) {
-  const data = await mockOr(() => fake.getRequest(requestId), () => apiClient.get(`/mandatory-removal-requests/${requestId}`))
+// GET /mandatory-removal-requests/:id -> reason, evidence and recorded decision.
+export async function getRemovalRequest(id) {
+  const { data } = await apiClient.get(`/mandatory-removal-requests/${id}`)
   return toRemovalRequest(data.request)
 }
-
-// POST /mandatory-removal-requests   (Advisor; req 64)
-// Request:  { studentId, courseId, reasonType, explanation }
-// Server:   201 { request }
-// Errors:   409 NOT_MANDATORY, REQUEST_ALREADY_PENDING;
-//           400 INVALID_REASON / EXPLANATION_REQUIRED (fieldErrors.reasonType / explanation)
-export async function createRemovalRequest({ studentId, courseId, reasonType, explanation }) {
-  const body = { studentId, courseId, reasonType, explanation }
-  const data = await mockOr(() => fake.createRequest(body), () => apiClient.post('/mandatory-removal-requests', body))
+// POST /advising-schedules/:draftId/mandatory-removal-requests {courseId,reason}.
+// Create is unpopulated: refetch the scoped reader for display.
+export async function createRemovalRequest({ draftId, courseId, reason }) {
+  const { data } = await apiClient.post(`/advising-schedules/${draftId}/mandatory-removal-requests`, { courseId, reason })
+  return { id: idOf(data.request), status: data.request.status }
+}
+// POST /mandatory-removal-requests/:id/{approve|reject} {note}, nonempty <=1000.
+export async function approveRemovalRequest(id, { note }) {
+  const { data } = await apiClient.post(`/mandatory-removal-requests/${id}/approve`, { note })
   return toRemovalRequest(data.request)
 }
-
-// POST /mandatory-removal-requests/:id/approve   (Coordinator; req 69)
-// Request:  { note }
-// Server:   { request }
-// Errors:   409 NOT_PENDING
-export async function approveRemovalRequest(requestId, { note }) {
-  const data = await mockOr(() => fake.decideRequest(requestId, 'APPROVED', note), () => apiClient.post(`/mandatory-removal-requests/${requestId}/approve`, { note }))
-  return toRemovalRequest(data.request)
-}
-
-// POST /mandatory-removal-requests/:id/reject   (Coordinator; req 69)
-// Request:  { note }
-// Server:   { request }
-// Errors:   409 NOT_PENDING
-export async function rejectRemovalRequest(requestId, { note }) {
-  const data = await mockOr(() => fake.decideRequest(requestId, 'REJECTED', note), () => apiClient.post(`/mandatory-removal-requests/${requestId}/reject`, { note }))
+export async function rejectRemovalRequest(id, { note }) {
+  const { data } = await apiClient.post(`/mandatory-removal-requests/${id}/reject`, { note })
   return toRemovalRequest(data.request)
 }

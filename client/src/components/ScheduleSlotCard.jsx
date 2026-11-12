@@ -15,13 +15,13 @@ const PRINT_STYLES = {
  * time: optional day/time text. children: optional extra details such as seats.
  * onClick: makes the slot a button for the schedule editor.
  */
-export default function ScheduleSlotCard({ session, compact = false, print = false, time, children, className, onClick }) {
+export default function ScheduleSlotCard({ session, compact = false, print = false, time, children, className, onClick, disabled, selected, disabledReason }) {
   const classes = cn(
     '@container flex min-w-0 flex-1 flex-col gap-1 rounded-md border text-left',
     compact ? 'px-1.5 py-1.5 text-overline' : 'px-2.5 py-2 text-caption',
     print ? PRINT_STYLES[session.type] : SESSION_TYPE_CLASSES[session.type],
     !print && 'animate-fade',
-    onClick && 'cursor-pointer',
+    onClick && 'cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
     className,
   )
   const body = (
@@ -39,5 +39,5 @@ export default function ScheduleSlotCard({ session, compact = false, print = fal
       {children}
     </>
   )
-  return onClick ? <button type="button" className={classes} onClick={() => onClick(session)}>{body}</button> : <div className={classes}>{body}</div>
+  return onClick ? <button type="button" className={classes} disabled={disabled} aria-pressed={selected} title={disabledReason || undefined} onClick={() => onClick(session)}>{body}</button> : <div className={classes}>{body}</div>
 }

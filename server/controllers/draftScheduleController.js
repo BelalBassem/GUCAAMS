@@ -38,8 +38,10 @@ export const createMandatoryCourseRemovalRequest = builderHandler(async (req, va
       if (term.isArchived) fail(409, 'DRAFT_TERM_ARCHIVED', 'The draft term is archived');
       const academic = await readAdvisingEligibility(context, session);
       const course = academic.courses.find((row) => idOf(row) === value.courseId);
+      if (academic.mandatoryExemptions.has(value.courseId)) {
+        fail(409, 'MANDATORY_EXEMPTION_ALREADY_APPROVED', 'An exemption is already approved for this course and term');
+      }
       if (!course || mandatoryCurriculumSemester(course, student.major, draft.semesterNumber) === null
-        || academic.removed.has(value.courseId)
         || !isMandatoryBacklogCourse(course, academic.history.get(value.courseId) ?? [])) {
         fail(409, 'COURSE_NOT_MANDATORY', 'The course is not in the student’s mandatory backlog');
       }

@@ -4,7 +4,7 @@ import Icon from './Icon.jsx'
 import Spinner from './Spinner.jsx'
 
 const BASE =
-  'inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-md border font-medium no-underline ' +
+  'relative inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-md border font-medium no-underline ' +
   'transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.97] ' +
   'disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-50'
 

@@ -18,9 +18,9 @@ import { readBuilderContext, readBuilderState, validateBuilder, getBuilder, avai
   markBuilderReady, saveLegacyMandatorySelection } from '../controllers/advisingScheduleService.js';
 import { putDraftCourseSlots, readyDraftSchedule, findDraftSchedule } from '../controllers/advisingScheduleController.js';
 import { createMandatoryCourseRemovalRequest } from '../controllers/draftScheduleController.js';
-import { decideMandatoryCourseRemovalRequest, getMandatoryCourseRemovalRequest } from '../controllers/mandatoryCourseRemovalRequestController.js';
+import { decideMandatoryCourseRemovalRequest, getMandatoryCourseRemovalRequest, listDraftMandatoryRemovalRequests } from '../controllers/mandatoryCourseRemovalRequestController.js';
 import { readSeatState, seatOccupants, capacityIssues, assertNormalSeatCapacity, assertNoDraftTemplateReferences } from '../config/advisingSeats.js';
-import { hasPriorAttendance, priorAcademicRecords } from '../config/advisingEligibility.js';
+import { hasPriorAttendance, priorAcademicRecords, isMandatory } from '../config/advisingEligibility.js';
 import { advisingScheduleReader } from '../config/slotChangeSchedule.js';
 import { getStudentSchedule, getMyRegisteredCourses } from '../controllers/scheduleController.js';
 import { expectedTermName } from '../config/studentCurriculum.js';
@@ -67,6 +67,7 @@ test('course options include failed/untaken same-parity backlog and only current
   f.store.get(Removal).push({ draft: f.draft._id, student: f.student._id, academicTerm: f.term._id, course: removed.course._id, status: 'APPROVED' });
   const { state } = await stateOf(f);
   assert.deepEqual(state.options.mandatory.map((row) => row.offeringId), [failed.offering._id, never.offering._id]);
+  assert.equal(state.options.mandatory.find((row) => row.courseId === failed.course._id).mandatoryExemptForTerm, false);
   assert.deepEqual(state.options.nonMandatory.map((row) => row.offeringId), [current.offering._id]);
   assert.ok(!state.options.mandatory.some((row) => row.offeringId === opposite.offering._id));
   assert.equal(state.seats.meetings.length, 0, 'missing generated slots must not hide eligible courses');
@@ -308,9 +309,10 @@ test('normal assignment/swap projections see advising seats; changed electives a
   assert.equal(capacityIssues(state, { assignments: [{ ...f.store.get(Assignment)[0], groupNumber: 2 }] }).length, 0);
 });
 
-test('mandatory removal submission/approval clears selections and seats; rejection preserves the obligation', async (t) => {
+test('approved term exemption hides the course, blocks selection and releases meetings and seats', async (t) => {
   const f = builderFixture(t); const { offering, course } = f.addCourse({ semester: 4 }); f.record(course, 'F'); fill(f, offering, course);
-  await save(f, offering, await slotsOf(f, offering));
+  const previousSlots = await slotsOf(f, offering);
+  await save(f, offering, previousSlots);
   const submitted = await call(createMandatoryCourseRemovalRequest, { params: { draftId: f.draft._id }, user: f.advisor,
     body: { courseId: course._id, reason: 'Request deferral because the timetable cannot fit.' } });
   assert.equal(submitted.statusCode, 201);
@@ -320,10 +322,78 @@ test('mandatory removal submission/approval clears selections and seats; rejecti
   assert.equal(decided.body.request.academicEvidence.firstMakeupEntitlement, true);
   const saved = await getBuilder(f.draft._id, f.advisor);
   assert.equal(saved.schedule.courses.length, 0); assert.equal(saved.creditHours.selected, 0);
-  assert.equal((await stateOf(f)).state.options.mandatory.length, 0);
+  const { context, state } = await stateOf(f);
+  assert.ok(![...state.options.mandatory, ...state.options.nonMandatory, ...state.options.elective].some((row) => row.courseId === course._id));
+  assert.equal(isMandatory(course, context, state.academic), true);
+  assert.deepEqual(availableSlots(context, state, offering._id), { offeringId: offering._id, eligible: false, slots: [] });
   assert.ok([...seatOccupants(await readSeatState(f.term._id)).values()].every((row) => row.size === 0));
+  const before = JSON.stringify(f.store.get(Draft));
+  await assert.rejects(save(f, offering, previousSlots), errorCode('COURSE_INELIGIBLE'));
+  assert.equal(JSON.stringify(f.store.get(Draft)), before);
+  assert.equal(f.store.get(Record)[0].grade, 'F');
+  const duplicate = await call(createMandatoryCourseRemovalRequest, { params: { draftId: f.draft._id }, user: f.advisor,
+    body: { courseId: course._id, reason: 'Another exception' } });
+  assert.equal(duplicate.statusCode, 409);
+  assert.equal(duplicate.body.code, 'MANDATORY_EXEMPTION_ALREADY_APPROVED');
   const repeated = await call(decideMandatoryCourseRemovalRequest('REJECTED'), { params: { id: request._id }, user: f.coordinator, body: { note: 'Too late.' } });
   assert.equal(repeated.statusCode, 409);
+});
+
+test('only approval permits omission for the requested term; the obligation returns in subsequent terms', async (t) => {
+  const f = builderFixture(t); const mandatory = f.addCourse({ semester: 4 });
+  const optional = f.addCourse(); fill(f, optional.offering, optional.course);
+  await save(f, optional.offering, await slotsOf(f, optional.offering));
+  const submit = () => call(createMandatoryCourseRemovalRequest, { params: { draftId: f.draft._id }, user: f.advisor,
+    body: { courseId: mandatory.course._id, reason: 'Omit this course this term.' } });
+  const missing = async () => (await getBuilder(f.draft._id, f.advisor)).validation.issues
+    .some((row) => row.code === 'MISSING_MANDATORY_COURSE' && row.courseId === mandatory.course._id);
+  assert.equal(await missing(), true);
+  await submit();
+  assert.equal(await missing(), true, 'a pending request does not exempt mandatory coverage');
+  assert.ok((await stateOf(f)).state.options.mandatory.some((row) => row.courseId === mandatory.course._id));
+  let request = f.store.get(Removal).at(-1);
+  await call(decideMandatoryCourseRemovalRequest('REJECTED'), { params: { id: request._id }, user: f.coordinator, body: { note: 'Keep it.' } });
+  assert.equal(await missing(), true, 'rejection retains mandatory coverage');
+  assert.ok((await stateOf(f)).state.options.mandatory.some((row) => row.courseId === mandatory.course._id));
+  await submit(); request = f.store.get(Removal).at(-1);
+  await call(decideMandatoryCourseRemovalRequest('APPROVED'), { params: { id: request._id }, user: f.coordinator, body: { note: 'This term only.' } });
+  assert.equal(await missing(), false);
+  assert.ok(!(await stateOf(f)).state.options.mandatory.some((row) => row.courseId === mandatory.course._id));
+  const saved = await getBuilder(f.draft._id, f.advisor);
+  assert.equal(saved.validation.valid, true);
+  await markBuilderReady(f.draft._id, f.advisor, saved.schedule.revision);
+
+  const nextTerm = { ...f.term, _id: id(21000), name: 'Winter 2027', termStart: '2027-09-01', termEnd: '2028-01-31' };
+  const nextDraft = { ...f.draft, _id: id(21001), semesterNumber: 7, academicTerm: nextTerm._id };
+  f.store.get(Term).push(nextTerm); f.store.get(Draft).push(nextDraft);
+  let next = await readBuilderContext(nextDraft._id, f.advisor);
+  let nextState = await readBuilderState(next);
+  assert.equal(isMandatory(mandatory.course, next, nextState.academic), true);
+  assert.equal(nextState.academic.mandatoryExemptions.has(mandatory.course._id), false);
+
+  // Normal parity/publication rules still apply: coverage resumes in the next
+  // term with a matching published offering; the old approval cannot waive it.
+  const offeredTerm = { ...f.term, _id: id(21002), name: 'Spring 2028', termStart: '2028-02-01', termEnd: '2028-06-30' };
+  const offeredDraft = { ...nextDraft, _id: id(21003), semesterNumber: 8, academicTerm: offeredTerm._id };
+  f.store.get(Term).push(offeredTerm); f.store.get(Draft).push(offeredDraft);
+  f.store.get(Offering).push({ ...mandatory.offering, _id: id(21004), term: offeredTerm._id });
+  next = await readBuilderContext(offeredDraft._id, f.advisor); nextState = await readBuilderState(next);
+  assert.equal(nextState.options.mandatory[0].courseId, mandatory.course._id);
+  assert.equal(nextState.options.mandatory[0].mandatoryExemptForTerm, false);
+  assert.equal(availableSlots(next, nextState, id(21004)).eligible, true);
+  assert.ok(validateBuilder(next, nextState).issues.some((row) => row.code === 'MISSING_MANDATORY_COURSE' && row.courseId === mandatory.course._id));
+});
+
+test('approved term exemption blocks retaining stale slots but allows clearing them', async (t) => {
+  const f = builderFixture(t); const exempt = f.addCourse({ semester: 2 }); fill(f, exempt.offering, exempt.course);
+  const previousSlots = await slotsOf(f, exempt.offering);
+  await save(f, exempt.offering, previousSlots);
+  f.store.get(Removal).push({ draft: f.draft._id, student: f.student._id, academicTerm: f.term._id, course: exempt.course._id, status: 'APPROVED' });
+  await assert.rejects(save(f, exempt.offering, previousSlots), errorCode('COURSE_INELIGIBLE'));
+  await assert.rejects(save(f, exempt.offering, previousSlots.slice(0, 1)), errorCode('COURSE_INELIGIBLE'));
+  const saved = await save(f, exempt.offering, []);
+  assert.equal(saved.schedule.courses.length, 0);
+  assert.equal(saved.creditHours.selected, 0);
 });
 
 test('a request snapshot can preserve individually mixed meetings while legacy group history remains valid', async (t) => {
@@ -501,6 +571,54 @@ test('mandatory removal queue combines literal search, Cairo dates, Advisor/stat
   assert.equal((await call(listMandatoryCourseRemovalRequests, { query: { fromDate: '2026-02-30' } })).statusCode, 400);
   assert.equal((await call(getMandatoryCourseRemovalRequest, { params: { id: id(19000) } })).body.request.explanation, request.reason);
   assert.equal((await call(getMandatoryCourseRemovalRequest, { params: { id: 'bad' } })).statusCode, 400);
+});
+
+test('draft-scoped removal history authorizes live assignment and isolates draft, student and term', async (t) => {
+  const f = builderFixture(t); const { course } = f.addCourse({ semester: 4 });
+  const base = { draft: f.draft._id, student: f.student._id, academicTerm: f.term._id,
+    course: course._id, requestedBy: f.advisor._id, reason: 'Review this obligation', status: 'PENDING' };
+  f.store.get(Removal).push(
+    { ...base, _id: id(19100), createdAt: '2026-11-10T10:00:00Z' },
+    { ...base, _id: id(19101), createdAt: '2026-11-11T10:00:00Z', status: 'REJECTED', responseNote: 'Evidence insufficient', decidedBy: f.coordinator._id, decidedAt: '2026-11-12T10:00:00Z' },
+    { ...base, _id: id(19102), draft: id(300) },
+    { ...base, _id: id(19103), academicTerm: f.past._id },
+    { ...base, _id: id(19104), student: id(301) });
+  const req = { params: { draftId: f.draft._id }, user: f.advisor };
+  const res = await call(listDraftMandatoryRemovalRequests, req);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.requests.map((row) => idOf(row.id)), [id(19101), id(19100)]);
+  assert.equal(res.body.requests[0].explanation, base.reason);
+  assert.equal(res.body.requests[0].decision.note, 'Evidence insufficient');
+  assert.equal(res.body.requests[0].decision.decidedBy.fullName, 'Coordinator');
+  assert.equal(res.body.requests[1].decision, null);
+  assert.equal(f.writes.length, 0, 'history is read-only');
+  assert.equal((await call(listDraftMandatoryRemovalRequests, { ...req, user: f.coordinator })).statusCode, 200);
+  const other = { ...f.advisor, _id: id(302) }; f.store.get(User).push(other);
+  assert.equal((await call(listDraftMandatoryRemovalRequests, { ...req, user: other })).statusCode, 403);
+  f.student.assignedAdvisor = other._id;
+  assert.equal((await call(listDraftMandatoryRemovalRequests, req)).statusCode, 403);
+  assert.equal((await call(listDraftMandatoryRemovalRequests, { ...req, params: { draftId: 'bad' } })).statusCode, 400);
+  assert.equal((await call(listDraftMandatoryRemovalRequests, { ...req, params: { draftId: id(999) } })).statusCode, 404);
+});
+
+test('draft removal-history route refuses missing authentication, students, other Advisors and inactive accounts', async (t) => {
+  const f = builderFixture(t); const previous = process.env.JWT_SECRET; process.env.JWT_SECRET = 'draft-removal-history-fixture';
+  t.after(() => { if (previous === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previous; });
+  async function request(actor, anonymous = false) {
+    const token = jwt.sign({ sub: actor._id, ver: actor.tokenVersion }, process.env.JWT_SECRET);
+    return new Promise((resolve, reject) => {
+      const res = response(); res.json = function (body) { this.body = body; resolve(this); return this; };
+      builderRoutes.handle({ method: 'GET', url: `/${f.draft._id}/mandatory-removal-requests`, query: {}, get: () => anonymous ? '' : `Bearer ${token}` }, res, reject);
+    });
+  }
+  assert.deepEqual((await request(f.advisor)).body, { requests: [] });
+  assert.equal((await request(f.coordinator)).statusCode, 200);
+  assert.equal((await request(f.student)).statusCode, 403);
+  assert.equal((await request(f.advisor, true)).statusCode, 401);
+  const other = { ...f.advisor, _id: id(303) }; f.store.get(User).push(other);
+  assert.equal((await request(other)).statusCode, 403);
+  f.advisor.isActive = false;
+  assert.equal((await request(f.advisor)).statusCode, 403);
 });
 
 test('rejected removal leaves mandatory selection unchanged and a failed approval rolls back both records', async (t) => {

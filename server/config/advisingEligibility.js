@@ -54,7 +54,9 @@ export async function readAdvisingEligibility({ draft, student, term }, session 
   }
   const approvals = await PrerequisiteApproval.find({ student: draft.student, term: draft.academicTerm,
     basis: 'INSTRUCTOR_EXEMPTION', isActive: true, revokedAt: { $exists: false } }).session(session).lean();
-  const removed = new Set((await MandatoryRemoval.distinct('course', { draft: draft._id, student: draft.student,
+  // Approved requests exclude courses from this draft's term only; their
+  // academic completion obligations remain mandatory in subsequent terms.
+  const mandatoryExemptions = new Set((await MandatoryRemoval.distinct('course', { draft: draft._id, student: draft.student,
     academicTerm: draft.academicTerm, status: 'APPROVED' }).session(session)).map(idOf));
   const passed = new Set(records.filter((row) => PASSING_GRADES.includes(normalizeGermanGrade(row.grade))).map((row) => idOf(row.course)));
   const attended = new Set(records.filter(hasPriorAttendance).map((row) => idOf(row.course)));
@@ -72,14 +74,14 @@ export async function readAdvisingEligibility({ draft, student, term }, session 
     electiveLimit = electiveProgress.configured ? Math.max(0, Math.min(electiveTermCount(major, draft.semesterNumber),
       draft.semesterNumber > 10 ? 2 : Infinity, electiveProgress.remainingCount - activeElsewhere.size)) : 0;
   }
-  return { courses, records, history, approvals, passed, attended, removed, electiveProgress, electiveLimit };
+  return { courses, records, history, approvals, passed, attended, mandatoryExemptions, electiveProgress, electiveLimit };
 }
 
 export function courseEligibility(course, context, academic) {
   const { student, draft } = context;
   if (!course || course.isArchived || !course.majors?.some((major) => idOf(major) === idOf(student.major))) return 'COURSE_UNAVAILABLE';
   if (academic.passed.has(idOf(course))) return 'COURSE_ALREADY_PASSED';
-  if (academic.removed.has(idOf(course))) return 'MANDATORY_REMOVAL_APPROVED';
+  if (academic.mandatoryExemptions.has(idOf(course))) return 'MANDATORY_REMOVAL_APPROVED';
   if ((course.prerequisites ?? []).some((prerequisite) => !academic.attended.has(idOf(prerequisite))
     && !academic.approvals.some((approval) => idOf(approval.course) === idOf(course)
       && idOf(approval.prerequisite) === idOf(prerequisite)))) return 'PREREQUISITE_UNMET';
@@ -92,7 +94,7 @@ export function courseEligibility(course, context, academic) {
 
 export function isMandatory(course, { draft, student }, academic) {
   return mandatoryCurriculumSemester(course, student.major, draft.semesterNumber) !== null
-    && !academic.removed.has(idOf(course)) && isMandatoryBacklogCourse(course, academic.history.get(idOf(course)) ?? []);
+    && isMandatoryBacklogCourse(course, academic.history.get(idOf(course)) ?? []);
 }
 
 export function courseOptions(context, academic, offerings) {
@@ -103,7 +105,8 @@ export function courseOptions(context, academic, offerings) {
       || courseEligibility(course, context, academic)) continue;
     const row = { courseId: idOf(course), offeringId: idOf(offering), code: course.code, name: course.name,
       creditHours: creditHours(course), recommendedSemester: curriculumSemester(course, context.student.major),
-      lectureHours: course.lectureHours, tutorialHours: course.tutorialHours, labHours: course.labHours };
+      lectureHours: course.lectureHours, tutorialHours: course.tutorialHours, labHours: course.labHours,
+      mandatoryExemptForTerm: academic.mandatoryExemptions.has(idOf(course)) };
     if (isElective(course)) elective.push({ ...row, blockNumber: offering.electiveBlock });
     else (isMandatory(course, context, academic) ? mandatory : nonMandatory).push(row);
   }

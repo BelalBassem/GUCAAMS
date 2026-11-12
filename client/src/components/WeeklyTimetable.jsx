@@ -3,6 +3,7 @@ import { DAYS, SLOTS, SESSION_TYPES, cellClashes, cellSignature, groupByCell } f
 import ScheduleSlotCard from './ScheduleSlotCard.jsx'
 import StatusBadge from './StatusBadge.jsx'
 import Icon from './ui/Icon.jsx'
+import Meter from './ui/Meter.jsx'
 
 function CapacityPill({ remaining }) {
   const tone =
@@ -83,6 +84,7 @@ export default function WeeklyTimetable({
   dropTarget,
   onAddSlot,
   onSessionClick,
+  selectionBusy = false,
   slots = SLOTS,
   showLegend = true,
   label = 'Weekly timetable',
@@ -90,7 +92,8 @@ export default function WeeklyTimetable({
 }) {
   const compact = density === 'compact'
   const editable = mode === 'edit'
-  const options = mode === 'options'
+  const selectable = mode === 'select'
+  const options = mode === 'options' || selectable
   const previews = previewSessions ?? []
   const sessions = previews.length ? [...savedSessions, ...previews.map((session) => ({ ...session, preview: true }))] : savedSessions
   const highlighted = new Set(highlightIds ?? [])
@@ -104,7 +107,7 @@ export default function WeeklyTimetable({
   const rule = print ? 'border-ink-strong' : 'border-line'
 
   return (
-    <div className={cn('flex min-w-0 flex-col gap-2.5', className)}>
+    <div className={cn('relative flex min-w-0 flex-col gap-2.5', className)}>
       <div role="table" aria-label={label} className={cn('overflow-hidden border bg-surface', rule, print ? 'rounded-none' : 'rounded-lg')}>
         <div role="row" className={cn('grid', grid, print ? 'bg-white' : 'bg-surface-sunken')}>
           <div role="columnheader" className="flex h-10 items-center px-3 text-caption font-medium text-ink-muted">
@@ -175,11 +178,22 @@ export default function WeeklyTimetable({
                           different && !print && 'ring-[1.5px] ring-ember-600',
                           highlighted.has(session.id) && !print && 'ring-2 ring-ember-600 ring-offset-1 ring-offset-surface',
                         )}
-                        onClick={editable && !session.preview ? onSessionClick : undefined}
+                        onClick={(editable || selectable) && !session.preview ? onSessionClick : undefined}
+                        selected={selectable ? highlighted.has(session.id) : undefined}
+                        disabled={selectable && (selectionBusy || Boolean(session.disabledReason))}
+                        disabledReason={session.disabledReason}
                       >
                         {session.preview ? <span className="text-overline font-semibold tracking-wider text-ink-muted uppercase">Preview</span> : null}
                         {editable && session.remaining != null ? <CapacityPill remaining={session.remaining} /> : null}
-                        {options ? (
+                        {selectable ? (
+                          <span className="flex flex-col gap-1 border-t border-line pt-1">
+                            <strong>{highlighted.has(session.id) ? 'Selected' : session.remainingCapacity <= 0 ? 'Full' : 'Choose meeting'}</strong>
+                            <Meter value={session.capacity - session.remainingCapacity} max={session.capacity} label={`${session.code} ${session.type} seats occupied`} />
+                            <span>{session.capacity - session.remainingCapacity} / {session.capacity} occupied · {session.remainingCapacity} available</span>
+                            {session.disabledReason ? <span>{session.disabledReason}</span> : null}
+                          </span>
+                        ) : null}
+                        {mode === 'options' ? (
                           <div className="flex flex-col gap-1 border-t border-line pt-1">
                             <span>{session.majorName ?? 'Major unavailable'} · Semester {session.semesterNumber}</span>
                             {session.type !== SESSION_TYPES.LECTURE ? <span>Group {session.groupNumber}</span> : null}

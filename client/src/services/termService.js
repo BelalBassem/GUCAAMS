@@ -8,6 +8,12 @@ import { TERM_DATE_FIELDS, toTerm } from './offeringService.js'
 
 const toServerTerm = (values) => ({ name: values.name, ...Object.fromEntries(TERM_DATE_FIELDS.map((field) => [field, values[field]])) })
 
+// GET /terms/:id. Resolve the exact draft term, including older terms.
+export async function getTerm(id) {
+  const { data } = await apiClient.get(`/terms/${id}`)
+  return { ...toTerm(data.term), archived: Boolean(data.term.isArchived) }
+}
+
 // The server answers with one message. When it names a date ("teachingEnd: ..."
 // from the model, or "teachingEnd must be ..."), it shows next to that date.
 function withFieldErrors(error) {

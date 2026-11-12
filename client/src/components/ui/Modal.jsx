@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react'
 import { cn } from '../../utils/cn.js'
 import Button from './Button.jsx'
 
-const SIZES = { md: 'w-[520px]', lg: 'w-[720px]' }
+const SIZES = { md: 'w-[520px]', lg: 'w-[720px]', xl: 'w-[1200px]' }
 
 /**
  * Dialog on top of the page, built on the native <dialog> element, so focus is
@@ -16,13 +16,21 @@ const SIZES = { md: 'w-[520px]', lg: 'w-[720px]' }
  */
 export default function Modal({ open, onClose, title, description, footer, size = 'md', busy = false, icon, children }) {
   const ref = useRef(null)
+  const returnFocus = useRef(null)
   const titleId = useId()
 
   useEffect(() => {
     const dialog = ref.current
     if (!dialog) return
-    if (open && !dialog.open) dialog.showModal()
+    if (open && !dialog.open) {
+      returnFocus.current = document.activeElement
+      dialog.showModal()
+    }
     if (!open && dialog.open) dialog.close()
+    return () => {
+      if (dialog.open) dialog.close()
+      if (returnFocus.current?.isConnected) returnFocus.current.focus({ preventScroll: true })
+    }
   }, [open])
 
   if (!open) return null

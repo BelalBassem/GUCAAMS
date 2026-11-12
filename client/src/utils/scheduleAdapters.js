@@ -20,7 +20,7 @@ export function toScheduleSession(slot, course, { rooms = [], groupNumber: assig
     day, slot: slot.slot, weekPattern, code, name: course.courseName ?? course.name,
     type, group, groupNumber, tutorialNumber, labNumber,
     roomId: slot.room?._id ?? slot.room,
-    room: roomLocation(slot.room, rooms),
+    room: slot.roomLocation ?? roomLocation(slot.room, rooms),
     instructors: slot.instructors ?? (slot.instructor ? [slot.instructor] : []),
   }
 }

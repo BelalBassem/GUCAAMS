@@ -15,7 +15,7 @@ import apiClient from './apiClient.js'
 
 // The server stores what it is sent and adds its own ids to the time ranges;
 // group numbers are numbers in `availableGroups` and text in `groups`.
-const toPreferences = (preferences) => ({
+export const toPreferences = (preferences) => ({
   days: { ...preferences?.days },
   timeRanges: (preferences?.timeRanges ?? []).map(({ id, kind, from, to }) => ({ id, kind, from, to })),
   groups: (preferences?.groups ?? []).map(String),

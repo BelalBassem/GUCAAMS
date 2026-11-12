@@ -8,7 +8,7 @@ import MandatoryCourseRemovalRequest, {
   MANDATORY_REMOVAL_STATUSES,
 } from '../models/mandatoryCourseRemovalRequestModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
-import { releaseRemovedCourse } from './advisingScheduleService.js';
+import { releaseRemovedCourse, readBuilderContext } from './advisingScheduleService.js';
 import { readAdvisingEligibility, removalEvidence } from '../config/advisingEligibility.js';
 import AcademicTerm from '../models/termModel.js';
 
@@ -104,6 +104,31 @@ export async function getMandatoryCourseRemovalRequest(req, res) {
   const request = await readRequestDetail(req.params.id);
   if (!request) return res.status(404).json({ error: 'Removal request not found', code: 'REMOVAL_NOT_FOUND' });
   return res.json({ request });
+}
+
+// #64: request history for the current Advisor, scoped to an authorized draft.
+// The Coordinator's global search/list permissions remain unchanged.
+export async function listDraftMandatoryRemovalRequests(req, res, next) {
+  if (!mongoose.isObjectIdOrHexString(req.params.draftId)) {
+    return res.status(400).json({ error: 'Invalid draft ID', code: 'INVALID_REQUEST' });
+  }
+  try {
+    const { draft } = await readBuilderContext(req.params.draftId, req.user);
+    const requests = await MandatoryCourseRemovalRequest.find({
+      draft: draft._id, student: draft.student, academicTerm: draft.academicTerm,
+    }).select(`${summaryFields} reason responseNote decidedBy decidedAt`)
+      .sort({ createdAt: -1, _id: -1 }).populate(detailReferences).lean();
+    return res.json({ requests: requests.map((request) => ({
+      ...summarizeRequest(request), explanation: request.reason,
+      decision: request.decidedAt ? {
+        note: request.responseNote, decidedAt: request.decidedAt,
+        decidedBy: request.decidedBy && { id: request.decidedBy._id, fullName: request.decidedBy.fullName, role: request.decidedBy.role },
+      } : null,
+    })) });
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message, code: error.code });
+    return next(error);
+  }
 }
 
 async function readRequestDetail(id) {

@@ -7,8 +7,6 @@ import Icon from './ui/Icon.jsx'
 import Modal from './ui/Modal.jsx'
 import Textarea from './ui/Textarea.jsx'
 
-const MIN_NOTE = 10
-const MAX_NOTE = 500
 
 function DecisionOption({ selected, title, hint, onSelect, disabled }) {
   return (
@@ -46,6 +44,8 @@ function DecisionForm({
   approve,
   reject,
   noteRequired,
+  noteMinLength,
+  noteMaxLength,
   noteLabel,
   noteHelp,
   notePlaceholder,
@@ -61,7 +61,7 @@ function DecisionForm({
   const approving = decision === DECISIONS.APPROVE
   const required = noteRequired === true || noteRequired === decision
   const trimmed = note.trim()
-  const noteError = !required ? null : !trimmed ? 'Add a note so the requester knows why.' : trimmed.length < MIN_NOTE ? `Write at least ${MIN_NOTE} characters.` : null
+  const noteError = trimmed.length > noteMaxLength ? `Use at most ${noteMaxLength} characters.` : !required ? null : !trimmed ? 'Add a note so the requester knows why.' : trimmed.length < noteMinLength ? `Write at least ${noteMinLength} characters.` : null
 
   const submit = () => {
     setTouched(true)
@@ -105,7 +105,7 @@ function DecisionForm({
           <Textarea
             {...props}
             rows={3}
-            maxLength={MAX_NOTE}
+            maxLength={noteMaxLength}
             value={note}
             disabled={loading}
             placeholder={notePlaceholder?.[decision]}
@@ -155,6 +155,8 @@ export default function DecisionDialog({
   approve,
   reject,
   noteRequired = DECISIONS.REJECT,
+  noteMinLength = 10,
+  noteMaxLength = 500,
   noteLabel = 'Response note',
   noteHelp = 'The requester sees this note.',
   notePlaceholder = { approve: 'Add a note for the requester', reject: 'Why is this rejected? What can they do instead?' },
@@ -168,6 +170,8 @@ export default function DecisionDialog({
       approve={{ title: 'Approve', action: 'Approve request', ...approve }}
       reject={{ title: 'Reject', action: 'Reject request', ...reject }}
       noteRequired={noteRequired}
+      noteMinLength={noteMinLength}
+      noteMaxLength={noteMaxLength}
       noteLabel={noteLabel}
       noteHelp={noteHelp}
       notePlaceholder={notePlaceholder}

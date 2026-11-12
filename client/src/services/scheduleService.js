@@ -58,7 +58,7 @@ function toSchedule({ term, view, advising, courses, rooms = [], assignment }) {
     available: true,
     processed,
     exportable: view.exportable === true,
-    status: advising ? ADVISING_STATUS.NOT_STARTED : NORMAL_STATUS.SCHEDULE_ASSIGNED,
+    status: advising ? toStatus(view.status) ?? ADVISING_STATUS.NOT_STARTED : NORMAL_STATUS.SCHEDULE_ASSIGNED,
     term: view.term ?? term,
     group: groupNumber == null ? null : String(groupNumber),
     groupNumber, tutorialNumber,
