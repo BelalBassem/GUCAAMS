@@ -4,7 +4,7 @@ import {
   createDraftSchedule, listDraftMandatoryCourses, saveDraftMandatoryCourses, createMandatoryCourseRemovalRequest,
 } from '../controllers/draftScheduleController.js';
 import { findDraftSchedule, getDraftSchedule, getDraftCourseOptions, getDraftCourseSlots,
-  putDraftCourseSlots, getDraftValidation, readyDraftSchedule } from '../controllers/advisingScheduleController.js';
+  putDraftCourseSlots, getDraftValidation, readyDraftSchedule, processDraftSchedule, reopenDraftSchedule } from '../controllers/advisingScheduleController.js';
 import { listDraftMandatoryRemovalRequests } from '../controllers/mandatoryCourseRemovalRequestController.js';
 import { getExtraHoursOptions, createExtraHoursRequest, listDraftExtraHoursRequests } from '../controllers/extraHoursRequestController.js';
 
@@ -24,6 +24,8 @@ router.get('/:draftId/courses/:offeringId/slots', requireAuth, requireRole('advi
 router.put('/:draftId/courses/:offeringId/slots', requireAuth, requireRole('advisor', 'coordinator'), putDraftCourseSlots);
 router.get('/:draftId/validation', requireAuth, requireRole('advisor', 'coordinator'), getDraftValidation);
 router.post('/:draftId/ready-for-review', requireAuth, requireRole('advisor', 'coordinator'), readyDraftSchedule);
+router.post('/:draftId/process', requireAuth, requireRole('advisor', 'coordinator'), processDraftSchedule);
+router.post('/:draftId/reopen', requireAuth, requireRole('advisor', 'coordinator'), reopenDraftSchedule);
 router.get('/:draftId/mandatory-courses', requireAuth, requireRole('advisor', 'coordinator'), listDraftMandatoryCourses);
 router.put('/:draftId/mandatory-courses', requireAuth, requireRole('advisor', 'coordinator'), saveDraftMandatoryCourses);
 router.post('/:draftId/mandatory-removal-requests', requireAuth, requireRole('advisor'), createMandatoryCourseRemovalRequest);

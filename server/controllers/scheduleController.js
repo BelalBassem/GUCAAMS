@@ -8,7 +8,7 @@ import { readAssignedSchedule, readTemplateSessions, studentScheduleResponse,
   eligibleSchedulePairs, canExportSchedule, readError, scheduleSlots } from './generatedScheduleReadService.js';
 import { createSchedulePdf } from '../config/schedulePdf.js';
 import AcademicTerm from '../models/termModel.js';
-import { advisingScheduleReader, READY_FOR_STUDENT_REVIEW } from '../config/slotChangeSchedule.js';
+import { advisingScheduleReader, PROCESSED, READY_FOR_STUDENT_REVIEW } from '../config/slotChangeSchedule.js';
 
 const handle = (error, res, next) => error.status ? res.status(error.status).json({ error: error.message }) : next(error);
 
@@ -21,13 +21,15 @@ async function advisingStudentView(student, viewer, academicTermId) {
     : await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).lean();
   if (!term) readError(404, 'No active academic term found');
   const schedule = await advisingScheduleReader.read(student._id, term._id);
-  if (!schedule || schedule.status !== READY_FOR_STUDENT_REVIEW) readError(404, 'No schedule is ready for student review');
+  // Ready (#80) or final (#81). A reopened schedule is a Draft again and stays hidden (#82).
+  if (!schedule || ![READY_FOR_STUDENT_REVIEW, PROCESSED].includes(schedule.status)) readError(404, 'No schedule is ready for student review');
+  const processed = schedule.status === PROCESSED;
   const courses = schedule.courses.map((course) => ({ ...course,
     details: Object.fromEntries(Object.entries(course.components).map(([type, component]) => [type,
       component.slots.map((meeting) => ({ meetings: [{ ...meeting, type }] }))])) }));
   return { student: { id: student._id, fullName: student.fullName, studentId: student.studentId,
     major: student.major, semester: schedule.semesterNumber }, term: { id: term._id, name: term.name },
-  status: schedule.status, revision: schedule.revision, processed: false, exportable: false,
+  status: schedule.status, revision: schedule.revision, processed, exportable: processed,
   updatedAt: schedule.updatedAt ?? null, slots: scheduleSlots, courses,
   timetable: courses.map((course) => ({ courseId: course.courseId, courseCode: course.code, courseName: course.name,
     creditHours: course.creditHours, courseType: course.type, slots: Object.values(course.details).flat() })) };
@@ -81,16 +83,38 @@ export async function getStudentSchedule(req, res, next) {
 
 export async function downloadMySchedule(req, res, next) {
   try {
+    // #81: an advising student downloads only their processed schedule, never a Ready or Draft one.
+    if (req.user.role === 'advising_student') {
+      const view = await advisingStudentView(req.user, req.user, req.query?.academicTermId);
+      if (!view.processed) readError(403, 'Advising schedule download is available only after processing');
+      return sendSchedulePdf(res, req.user, advisingPdfSchedule(view));
+    }
     // Generated assignments have no advising processing state. Never infer it
     // from a legacy schedule or a profile label.
     if (req.user.role !== 'normal_student') readError(403, 'Advising schedule download is available only after processing');
     const schedule = await readAssignedSchedule(req.user._id);
     if (!canExportSchedule(req.user, schedule.assignment)) readError(403, 'This schedule is not available for export');
-    const pdf = await createSchedulePdf(req.user, schedule);
-    const name = `schedule-${req.user.studentId}-${schedule.term.name}`.replace(/[^a-zA-Z0-9_-]/g, '-');
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${name}.pdf"`);
-    res.setHeader('Cache-Control', 'private, no-store');
-    return res.send(pdf);
+    return sendSchedulePdf(res, req.user, schedule);
   } catch (error) { return handle(error, res, next); }
+}
+
+async function sendSchedulePdf(res, student, schedule) {
+  const pdf = await createSchedulePdf(student, schedule);
+  const name = `schedule-${student.studentId}-${schedule.term.name}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}.pdf"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.send(pdf);
+}
+
+// The processed advising schedule in the PDF's session shape. Advising meetings can mix
+// groups, so there is no single group/tutorial assignment for the header.
+export function advisingPdfSchedule(view) {
+  const sessions = view.courses.flatMap((course) => Object.entries(course.components).flatMap(([type, component]) =>
+    component.slots.map((meeting) => ({ day: meeting.day, slot: meeting.slot, weekPattern: meeting.weekPattern,
+      courseCode: course.code, courseName: course.name, type,
+      room: { roomLocation: meeting.roomLocation ?? null },
+      groupNumber: meeting.groupNumber, tutorialNumber: meeting.tutorialNumber,
+      instructors: meeting.instructor ? [meeting.instructor] : [] }))));
+  return { term: view.term, assignment: null, sessions };
 }
