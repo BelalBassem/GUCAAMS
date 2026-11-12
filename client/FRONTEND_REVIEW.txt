@@ -1,0 +1,391 @@
+ACL ADVISING SYSTEM - FRONTEND PAGE REVIEW FOR LOAY AND ALAA
+Reviewed: 6 Oct 2026, from the code on main. Sprint 1 deadline: Sat 10 Oct 2026.
+
+Every page you built was opened in a browser, tested, and compared with its
+artboard on the design canvas. This file gives each page a grade, says why,
+and lists what to change. Fix the items under "To fix" for your pages.
+
+CONTENTS
+  1. How the pages were graded
+  2. Summary
+  3. LOAY - page by page
+  4. ALAA - page by page
+  5. What is waiting on Omar and the backend (not on you)
+
+
+==============================================================================
+1. HOW THE PAGES WERE GRADED
+==============================================================================
+
+Each page is graded out of 10.
+
+  REQUIREMENT   4 or 0   All or nothing, as the course grades it. 4 only when
+                         the page gets its data from the real backend and
+                         every requirement listed for it works. A page on
+                         mock data, or with no data, gets 0 however good the
+                         screen is.
+  THEME         0 to 2   Graphite & Ember: theme colours only, shared
+                         components, button rules, states, a way back, and a
+                         page that fills a laptop screen.
+  ARTBOARD      0 to 2   2 = close to its artboard. 1 = same content, but a
+                         different layout or missing parts. 0 = a different
+                         design.
+  INTEGRATION   0 to 2   How easy it is to connect to the backend.
+                         2 = already connected, or one marked block to swap.
+                         1 = the page itself must be changed first.
+                         0 = the structure blocks it.
+
+How it was tested: in a headless browser, with the backend replaced by fake
+answers. So "REQUIREMENT 4" means the page sends the correct requests, checked
+against the server code. It was not run against the team database.
+
+A requirement grade of 0 is often not your fault: the endpoint or the service
+function may not exist yet. Section 5 lists those. The other three grades are
+about your own work.
+
+
+==============================================================================
+2. SUMMARY
+==============================================================================
+
+  LOAY    83 / 130  (64%)   13 pages. Requirements working: 5 of 15
+                            (1, 2, 3, 4, 15).
+  ALAA    28 / 80   (35%)   8 pages.  Requirements working: 0 of 15.
+
+  LOAY                         Req  Theme  Artboard  Integration  Total
+  Login                         4     2       2          2         10
+  Reset password                4     2       1          2          9
+  User menu with Log out        4     2       2          2         10
+  Notification bell             0     2       2          1          5
+  Notifications                 0     2       1          1          4
+  Profile                       4     2       1          2          9
+  Wallet                        0     2       1          2          5
+  Academic Terms                0     2       0          2          4
+  Course Catalogue              0     2       2          2          6
+  Course form                   0     2       1          2          5
+  Catalogue CSV import          0     2       1          1          4
+  User Accounts                 0     2       2          2          6
+  Activate / Deactivate action  0     2       2          2          6
+                                                                 ------
+                                                                 83/130
+
+  ALAA                         Req  Theme  Artboard  Integration  Total
+  Students (all students)       0     2       2          1          5
+  Advising Students             0     2       1          1          4
+  Student detail hub            0     2       1          1          4
+  Overview tab                  0     1       0          1          2
+  Mandatory Courses tab         0     2       0          1          3
+  Advisors                      0     1       0          1          2
+  Academic History              0     2       1          1          4
+  Transcript                    0     2       1          1          4
+                                                                 ------
+                                                                 28/80
+
+The main difference between the two results: Loay's pages load their own data
+through TanStack Query, so four are already connected and the rest need one
+block swapped. Alaa's pages load nothing; they wait for data to be passed in
+as props, and nothing in the app passes it.
+
+
+==============================================================================
+3. LOAY - PAGE BY PAGE
+==============================================================================
+
+GOOD ACROSS ALL YOUR PAGES
+- Theme followed everywhere: theme colours only, shared components, one ember
+  button per page, confirm dialogs, worded status badges, a way back, and
+  loading, empty and error states. Lint passes.
+- Each page loads its own data with useQuery and useMutation, and each mock
+  has a comment saying exactly which service function replaces it.
+
+TO FIX ACROSS YOUR PAGES
+- Mock data is written inside the page files, and the catalogue seed is
+  copied into three files. Fixtures and services are shared code. Send Omar
+  the list of service functions you need (they are already in your comments)
+  and delete the mock blocks as each one arrives.
+
+1. Login                                   auth/LoginPage.jsx        10 / 10
+   Reqs 1.  Requirement 4, Theme 2, Artboard 2, Integration 2.
+   Works: inline validation, wrong-password message, inactive-account
+   message, no sign-up link, each role lands on its own page.
+   To fix (small): the artboard has a hint under the email field
+   ("Students: @student.guc.edu.eg, Staff: @guc.edu.eg").
+
+2. Reset password                          auth/ResetPasswordPage.jsx  9 / 10
+   Reqs 2.  Requirement 4, Theme 2, Artboard 1, Integration 2.
+   Works: three steps, Back on each, link to Login, 60-second resend wait,
+   wrong code explained with a way to re-enter it.
+   To fix: the artboard uses six digit boxes for the code, a password
+   strength meter, and a "Password changed" confirmation card at the end.
+   You have one code field, no meter, and a toast.
+
+3. User menu with Log out                  account/UserMenu.jsx      10 / 10
+   Reqs 3.  Requirement 4, Theme 2, Artboard 2, Integration 2.
+   Works: Profile and Log out; log out calls the server, clears the session
+   and goes to /login. Nothing to fix.
+
+4. Notification bell                       account/NotificationBell.jsx  5 / 10
+   Reqs 5.  Requirement 0, Theme 2, Artboard 2, Integration 1.
+   Requirement 0: no notifications endpoint exists (Karam), so it is a mock.
+   To fix:
+   - The bell and the Notifications page each have their own mock list but
+     use the same query key ['notifications']. They overwrite each other.
+     Keep ONE mock, used by both, until the service exists.
+   - The artboard shows an icon per notification, and clicking one opens the
+     Notifications page. Yours marks it as read instead.
+
+5. Notifications                           account/NotificationsPage.jsx  4 / 10
+   Reqs 5.  Requirement 0, Theme 2, Artboard 1, Integration 1.
+   Requirement 0: mock, as above.
+   To fix:
+   - BUG: "Mark as read" on a row does nothing. The page shows the bell's
+     list (5 items) and writes to its own list (6 items), so the change
+     never appears. Read state also comes back as unread after a refresh.
+   - The artboard groups the list under "Today" and "Earlier", gives each
+     item an icon and a link to the page it is about, and uses a secondary
+     button for "Mark all as read". Yours is one flat list with a primary
+     button.
+
+6. Profile                                 account/ProfilePage.jsx    9 / 10
+   Reqs 4, 15.  Requirement 4, Theme 2, Artboard 1, Integration 2.
+   Works: fields change by role, advisor card for advising students only,
+   read-only, loaded from GET /users/me.
+   To fix: the artboard has an identity card on the left (4 columns) and the
+   student record on the right (8 columns), plus a "Schedule status" card
+   with an "Open My Schedule" button. Yours is two equal cards.
+
+7. Wallet                                  wallet/WalletPage.jsx      5 / 10
+   Reqs 89.  Requirement 0, Theme 2, Artboard 1, Integration 2.
+   Requirement 0: the backend has both wallet endpoints, but the page still
+   reads a mock. It needs walletService.js from Omar.
+   To fix: the artboard has a dark balance card, "Refunded this term / Paid
+   this term / Pending" totals, a search and filter bar (term, credit or
+   debit, date range), an "Export statement" button and a separate Reference
+   column. None of these are on your page.
+   Open point: the server does not return the resulting balance per
+   transaction, which requirement 89 needs. Keep chasing Mariam.
+
+8. Academic Terms                          terms/TermsPage.jsx        4 / 10
+   Reqs 16, 17.  Requirement 0, Theme 2, Artboard 0, Integration 2.
+   Requirement 0: the backend has the term endpoints, but the page reads a
+   mock. It needs createTerm and updateTerm from Omar.
+   To fix:
+   - The fields do not match requirements 16 and 17 or the artboard. They
+     ask for: term start and end, teaching start and end, advising deadline,
+     swap deadline. Your page has registration, advising and swap windows,
+     because that is what Belal's term model stores. Raise this with Belal
+     and Omar BEFORE changing the page; the model and the requirement must
+     agree first.
+   - The artboard also has a "Winter 2026 at a glance" timeline.
+
+9. Course Catalogue                        catalogue/CataloguePage.jsx  6 / 10
+   Reqs 18-21.  Requirement 0, Theme 2, Artboard 2, Integration 2.
+   Requirement 0: the backend has the course endpoints, but the page reads a
+   mock. It needs deleteCourse, and prerequisites in getCatalogueCourses.
+   To fix:
+   - BUG: the page crashes ("Unexpected Application Error") when you arrive
+     from the import page: after every successful import ("View catalogue"),
+     and after opening /catalogue/import directly and pressing Cancel. The
+     import page stores a short course list (id, code, name) under the same
+     query key ['mock', 'catalogue'], and this page then reads
+     recommendedSemesters from it.
+   - The artboard has a Season filter and shows the course details in a side
+     panel with its offerings and "Required by". Yours uses a dialog.
+
+10. Course form                            catalogue/CourseFormPage.jsx  5 / 10
+    Reqs 18-21.  Requirement 0, Theme 2, Artboard 1, Integration 2.
+    Requirement 0: mock, as above. It needs createCourse and updateCourse.
+    To fix:
+    - Requirements 18-20 list credit hours and offering season. The form has
+      lecture, tutorial and lab hours and no season, following the server.
+      Confirm with Belal that this is final (BACKEND_QUESTIONS.txt 4.1).
+    - The artboard has a "Where it's used" card (offerings, templates,
+      students) and a delete dialog that says what blocks the deletion.
+
+11. Catalogue CSV import                   catalogue/CatalogueImportPage.jsx  4 / 10
+    Reqs 128.  Requirement 0, Theme 2, Artboard 1, Integration 1.
+    Requirement 0: no import endpoint exists (Belal), so it is a mock.
+    Works on the mock: row-level errors, nothing imported while any row is
+    invalid, created and updated counts, no duplicated codes.
+    To fix:
+    - This page causes the catalogue crash in item 9. Give its course list
+      its own query key, or load the full list.
+    - Majors are checked against a list typed into the file. Load them from
+      getMajors instead.
+    - The artboard is a three-step flow (Upload, Review rows, Import) with
+      counts of valid rows and rows with errors, a "Download error report"
+      button and a template download.
+
+12. User Accounts                          account/UserAccountsPage.jsx  6 / 10
+    Reqs 10.  Requirement 0, Theme 2, Artboard 2, Integration 2.
+    Requirement 0: no user list or activation endpoint exists (Karam).
+    Works on the mock: staff and students listed, confirm dialog says
+    sign-in is blocked and history is kept, you cannot deactivate yourself.
+    To fix (small): the artboard has "Last sign-in" and "Status changed"
+    columns and an Undo on the toast. Add them only if Karam returns them.
+
+13. Activate / Deactivate action           account/AccountStatusAction.jsx  6 / 10
+    Reqs 10.  Requirement 0, Theme 2, Artboard 2, Integration 2.
+    Requirement 0: no endpoint (Karam). Shows correctly inside Alaa's
+    Overview tab for administrators. Nothing to fix until the endpoint
+    exists.
+
+
+==============================================================================
+4. ALAA - PAGE BY PAGE
+==============================================================================
+
+GOOD ACROSS ALL YOUR PAGES
+- Theme colours and shared components only. Lint and build pass. You changed
+  only your own files.
+- The screen logic is correct. Fed with test data, all 131 checks passed:
+  every search, every filter, Clear all, sorting, paging, the hub's tabs per
+  role, the assign dialog, the add-advisor steps, the transcript periods.
+- Filters and search are kept in the URL, and Back from the hub restores
+  them.
+
+THE ONE BIG PROBLEM, ON EVERY PAGE
+- No page loads any data. Each one expects its data and actions as props
+  (students, advisors, onAssignAdvisor, onDownloadPdf ...). The router
+  renders every page with no props, so in the real app all eight show "not
+  available yet" and send no request. This is why every requirement grade
+  is 0 and every integration grade is 1.
+- CLAUDE.md says pages call service functions through TanStack Query hooks.
+  Change each page to load its own data with useQuery and to save with
+  useMutation, the way Omar's Schedule and Preferences tabs do. Ask Omar for
+  the service function for each page; until the endpoint exists he gives you
+  a mock of the agreed shape.
+- Start with Advisors and the Overview tab's assign dialog. Their backend
+  is already on main (Menna), so requirements 11, 12 and 14 can be finished
+  this week.
+
+1. Students (all students)                 students/StudentsPage.jsx   5 / 10
+   Reqs 6, 7, 8, 9.  Requirement 0, Theme 2, Artboard 2, Integration 1.
+   Requirement 0: no data (see above), and no endpoint yet (Karam).
+   To fix:
+   - Load the list with useQuery.
+   - Filtering is done in the browser, so it needs the whole list at once.
+     Agree with Karam whether the endpoint returns everything or pages.
+   - Small: the artboard shows the term ("Winter 2026") under the title.
+
+2. Advising Students                       students/AdvisingStudentsPage.jsx  4 / 10
+   Reqs 50-53.  Requirement 0, Theme 2, Artboard 1, Integration 1.
+   Requirement 0: no data, and no endpoint yet (Menna).
+   To fix:
+   - Load the list with useQuery.
+   - The artboard has a "My students / All advising" switch in the header
+     (you have a checkbox), four status count cards above the filters, a
+     "Pending request" column, an "Open" button on each row, and the
+     advising deadline under the title.
+   - The "Pending request" filter shows raw values such as SLOT_CHANGE. Ask
+     Omar for constants with labels.
+
+3. Student detail hub                      students/StudentDetailPage.jsx  4 / 10
+   Reqs 9, 53.  Requirement 0, Theme 2, Artboard 1, Integration 1.
+   Requirement 0: no data, and no endpoint yet (Karam).
+   To fix:
+   - Load the student with useQuery, using the studentId from the URL.
+   - The artboard shows the account status badge next to the name, and a
+     count on the Mandatory Courses tab.
+
+4. Overview tab                            students/StudentOverviewTab.jsx  2 / 10
+   Reqs 9, 53, 14.  Requirement 0, Theme 1, Artboard 0, Integration 1.
+   Requirement 0: no data. The assign endpoint IS on main (Menna).
+   To fix:
+   - The hub gives a tab only the student. The advisors list and
+     onAssignAdvisor can never reach this tab as props, so inside the hub
+     the dialog always says "Advisor assignment is not available yet". Load
+     the advisors and do the assignment inside this file.
+   - The artboard is a different page: an advising workflow card with a
+     blocking alert, an academic snapshot, a mandatory-courses preview, and
+     Advisor and Profile cards at the side. The assign dialog is a
+     searchable list of advisors showing how many students each has. Yours
+     is three plain cards and a dropdown. (The stepper and recent activity
+     are Sprint 2; leave those out.)
+   - Theme: more than half of the screen is empty.
+
+5. Mandatory Courses tab                   students/MandatoryCoursesTab.jsx  3 / 10
+   Reqs 61.  Requirement 0, Theme 2, Artboard 0, Integration 1.
+   Requirement 0: no data, and no endpoint yet (Habiba).
+   To fix:
+   - Load the courses with useQuery. The page currently expects them
+     attached to the student object, which no endpoint will do.
+   - The artboard is ONE table with the columns: code, course, why it is
+     mandatory (Failed or Unattended badge), term, attempts, last grade,
+     credit hours, offered this term; a total row; and an explanation at
+     the side. Yours is two separate tables with three or four columns.
+
+6. Advisors                                advisors/AdvisorsPage.jsx   2 / 10
+   Reqs 11, 12.  Requirement 0, Theme 1, Artboard 0, Integration 1.
+   Requirement 0: no data. All four advisor endpoints ARE on main (Menna):
+   list, look up by email, add, remove. This page can be finished now.
+   To fix:
+   - Load the list with useQuery; look up, add and remove with useMutation.
+     The server removes an advisor by email, not by id.
+   - The remove dialog says "The server will check whether removal is
+     allowed". Say what really happens: the advisor's students become
+     unassigned, and the advisor's past actions stay in history (req 12).
+   - The artboard has the table on the left (advisor, faculty, advising
+     students, pending requests, added date, search) and an always-visible
+     "Add an advisor" card on the right. Yours is a two-column table with
+     adding inside a dialog.
+   - Theme: most of the screen is empty. The header has both a Back link
+     and breadcrumbs; a list page uses breadcrumbs only.
+
+7. Academic History                        academics/AcademicHistoryPage.jsx  4 / 10
+   Reqs 54.  Requirement 0, Theme 2, Artboard 1, Integration 1.
+   Requirement 0: no data, and no endpoint yet (Habiba).
+   To fix:
+   - Load the history with useQuery.
+   - The page hides the data unless history.studentId equals the user's
+     account id. Agree with Habiba which id she returns, or the page will
+     show "not available" with real data.
+   - The artboard has a student identity card, an "Open transcript" button,
+     the columns Type, Taken in and Points, "60 of 180" on completed hours,
+     and paging.
+   - The header has both a Back link and breadcrumbs; keep breadcrumbs only.
+
+8. Transcript                              academics/TranscriptPage.jsx  4 / 10
+   Reqs 55, 56.  Requirement 0, Theme 2, Artboard 1, Integration 1.
+   Requirement 0: no data, and no endpoint yet (Habiba).
+   To fix:
+   - Load the transcript with useQuery; download the PDF with useMutation.
+   - The artboard has four cards (year GPA, cumulative GPA, credit hours
+     passed this year, standing), a GPA per term, a Points column, and
+     makeup tables with "From / Was / Makeup" columns.
+   - The header has both a Back link and breadcrumbs; keep breadcrumbs only.
+   - Open point: Habiba must say whether the PDF is made by the server or
+     by the browser.
+
+
+==============================================================================
+5. WHAT IS WAITING ON OMAR AND THE BACKEND (NOT ON YOU)
+==============================================================================
+
+SERVICE FUNCTIONS FROM OMAR (the backend is ready)
+  Wallet            getWalletBalance, getWalletTransactions       Loay
+  Academic Terms    createTerm, updateTerm                        Loay
+  Catalogue, form   deleteCourse, createCourse, updateCourse,
+                    prerequisites in getCatalogueCourses          Loay
+  Advisors          list, look up, add, remove                    Alaa
+  Overview tab      assign advisor                                Alaa
+
+ENDPOINTS NOT ON MAIN YET
+  Notifications (req 5)                              Karam        Loay
+  User list, activate and deactivate (req 10)        Karam        Loay
+  CSV import (req 128)                               Belal        Loay
+  Student directory (reqs 6-9)                       Karam        Alaa
+  Advising-student list (reqs 50-53)                 Menna        Alaa
+  Academic history, transcript, PDF (reqs 54-56)     Habiba       Alaa
+  Mandatory-course candidates (req 61)               Habiba       Alaa
+
+DECISIONS NEEDED
+  Reqs 16, 17   Term fields: the requirement and the artboard say teaching
+                period and two deadlines; the server stores three windows.
+                                                     Belal, Omar
+  Reqs 18-20    Credit hours and offering season are in the requirement but
+                not on the server.                   Belal
+  Req 89        Resulting balance per transaction is not returned.
+                                                     Mariam
+  Req 56        PDF made by the server or by the browser?
+                                                     Habiba
