@@ -9,7 +9,8 @@ const schema = new mongoose.Schema({
   mandatoryOfferingIds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'CourseOffering' }], default: undefined },
   nonMandatoryOfferingIds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'CourseOffering' }], default: undefined },
   // Absent values are read as DRAFT/0/[] so #62 stays a creation-only write.
-  status: { type: String, enum: ['DRAFT', 'READY_FOR_STUDENT_REVIEW'], default: undefined },
+  // PROCESSED is final (#81); reopening (#82) returns it to DRAFT.
+  status: { type: String, enum: ['DRAFT', 'READY_FOR_STUDENT_REVIEW', 'PROCESSED'], default: undefined },
   revision: { type: Number, min: 0, validate: Number.isSafeInteger, default: undefined },
   selectedMeetings: { type: [new mongoose.Schema({
     slotId: { type: String, required: true, maxlength: 240 },

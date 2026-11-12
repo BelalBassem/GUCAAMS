@@ -26,7 +26,9 @@ export function createSchedulePdf(student, { term, assignment, sessions }) {
       let y;
       const header = () => {
         doc.font('Helvetica-Bold').fontSize(13).text(`${student.fullName} (${student.studentId})`, left, 24, { width });
-        doc.font('Helvetica').fontSize(9).text(`${term.name} - Group ${assignment.groupNumber} / Tutorial ${assignment.tutorialNumber}`, left, doc.y + 4, { width });
+        // An advising schedule (#81) has no single group assignment.
+        const placement = assignment ? `Group ${assignment.groupNumber} / Tutorial ${assignment.tutorialNumber}` : 'Advising schedule';
+        doc.font('Helvetica').fontSize(9).text(`${term.name} - ${placement}`, left, doc.y + 4, { width });
         y = doc.y + 12;
         doc.font('Helvetica-Bold').fontSize(8).text('Time', left + 5, y + 7, { width: timeWidth - 10 });
         TEACHING_DAYS.forEach((day, index) => doc.text(day, left + timeWidth + index * dayWidth + 5, y + 7, { width: dayWidth - 10 }));

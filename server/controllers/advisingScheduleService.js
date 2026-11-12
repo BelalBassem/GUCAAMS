@@ -11,9 +11,14 @@ import { courseEligibility, courseOptions, readAdvisingEligibility, creditSummar
 import { creditHours } from '../config/graduationPlanning.js';
 import { isElective } from '../config/electiveProgress.js';
 import { readExtraFunding } from '../config/extraHours.js';
+import SlotChangeRequest from '../models/slotChangeRequestModel.js';
+import MandatoryCourseRemovalRequest from '../models/mandatoryCourseRemovalRequestModel.js';
+import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
+import ScheduleActivity from '../models/scheduleActivityModel.js';
 
 export const DRAFT = 'DRAFT';
 export const READY_FOR_STUDENT_REVIEW = 'READY_FOR_STUDENT_REVIEW';
+export const PROCESSED = 'PROCESSED';
 export const advisingError = (status, code, message, details = {}) => Object.assign(new Error(message), { status, code, ...details });
 export const normalizeDraft = (draft) => ({ ...draft, status: draft.status ?? DRAFT, revision: draft.revision ?? 0,
   selectedMeetings: draft.selectedMeetings ?? [] });
@@ -288,6 +293,80 @@ export async function markBuilderReady(draftId, actor, expectedRevision) {
     if (!validation.valid) throw advisingError(409, 'SCHEDULE_INVALID', 'Correct the blocking validation issues before sharing', { issues: validation.issues });
     if (context.draft.status === READY_FOR_STUDENT_REVIEW) return { ...builderResponse(context, state), unchanged: true };
     context.draft = await persistBuilderDraft(context.draft, { ...context.draft, status: READY_FOR_STUDENT_REVIEW }, session);
+    return { ...builderResponse(context, state), unchanged: false };
+  });
+}
+
+// #81: what still waits on a decision or a payment choice for this student and term.
+// Read one at a time: operations in one transaction must not run in parallel.
+export async function processingBlockers(draft, session = null) {
+  const scope = { student: draft.student, academicTerm: draft.academicTerm };
+  const checks = [
+    ['SLOT_CHANGE_PENDING', 'A slot-change request is still pending.',
+      () => SlotChangeRequest.countDocuments({ ...scope, status: 'PENDING' })],
+    ['MANDATORY_REMOVAL_PENDING', 'A mandatory-course removal request still needs a Coordinator decision.',
+      () => MandatoryCourseRemovalRequest.countDocuments({ ...scope, status: 'PENDING' })],
+    ['EXTRA_HOURS_PENDING', 'An extra-hours request still needs a Coordinator decision.',
+      () => ExtraHoursRequest.countDocuments({ ...scope, status: 'PENDING' })],
+    ['EXTRA_HOURS_PAYMENT_PENDING', 'Approved extra hours are still waiting for the student’s payment choice.',
+      () => ExtraHoursRequest.countDocuments({ ...scope, status: 'APPROVED', isPaid: { $ne: true } })],
+  ];
+  const blockers = [];
+  for (const [code, message, count] of checks) {
+    const found = await count().session(session);
+    if (found) blockers.push({ code, message, count: found });
+  }
+  return blockers;
+}
+
+// One status change under the same term transaction and revision check as every other builder write.
+async function changeStatus(draftId, actor, expectedRevision, change) {
+  const initial = await DraftSchedule.findById(draftId).select('academicTerm').lean();
+  if (!initial) throw advisingError(404, 'DRAFT_NOT_FOUND', 'Draft schedule not found');
+  return withOfferingTermTransaction(initial.academicTerm, async (session) => {
+    const context = await readBuilderContext(draftId, actor, session);
+    if (context.term.isArchived) throw advisingError(409, 'DRAFT_TERM_ARCHIVED', 'The draft term is archived');
+    assertRevision(context.draft, expectedRevision);
+    return change(context, session);
+  }, { lockCurriculum: true });
+}
+
+async function recordActivity(context, actor, action, reason, session) {
+  await ScheduleActivity.create([{ draft: context.draft._id, student: context.draft.student,
+    academicTerm: context.draft.academicTerm, action, scheduleRevision: context.draft.revision,
+    performedBy: { user: actor._id, fullName: actor.fullName, email: actor.email, role: actor.role },
+    reason }], { session });
+}
+
+// #81: finalize a Ready schedule. Blocked by any pending request or unresolved payment choice,
+// and by any blocking validation issue (#79), checked again inside the transaction.
+export async function processBuilder(draftId, actor, expectedRevision) {
+  return changeStatus(draftId, actor, expectedRevision, async (context, session) => {
+    const state = await readBuilderState(context, session);
+    if (context.draft.status === PROCESSED) return { ...builderResponse(context, state), unchanged: true };
+    if (context.draft.status !== READY_FOR_STUDENT_REVIEW) {
+      throw advisingError(409, 'SCHEDULE_NOT_READY', 'Mark the schedule Ready for Student Review before processing it');
+    }
+    const blockers = await processingBlockers(context.draft, session);
+    if (blockers.length) {
+      throw advisingError(409, 'PROCESSING_BLOCKED', 'Resolve the pending requests before processing', { blockers });
+    }
+    const validation = validateBuilder(context, state);
+    if (!validation.valid) throw advisingError(409, 'SCHEDULE_INVALID', 'Correct the blocking validation issues before processing', { issues: validation.issues });
+    context.draft = await persistBuilderDraft(context.draft, { ...context.draft, status: PROCESSED }, session);
+    await recordActivity(context, actor, PROCESSED, null, session);
+    return { ...builderResponse(context, state), unchanged: false };
+  });
+}
+
+// #82: return a processed schedule to Draft with a reason. The student cannot see it again
+// until it is validated and marked Ready for Student Review again. Selected meetings and seats stay.
+export async function reopenBuilder(draftId, actor, expectedRevision, reason) {
+  return changeStatus(draftId, actor, expectedRevision, async (context, session) => {
+    if (context.draft.status !== PROCESSED) throw advisingError(409, 'SCHEDULE_NOT_PROCESSED', 'Only a processed schedule can be reopened');
+    const state = await readBuilderState(context, session);
+    context.draft = await persistBuilderDraft(context.draft, { ...context.draft, status: DRAFT }, session);
+    await recordActivity(context, actor, 'REOPENED', reason, session);
     return { ...builderResponse(context, state), unchanged: false };
   });
 }

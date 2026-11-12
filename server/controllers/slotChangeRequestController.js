@@ -3,13 +3,14 @@ import mongoose from 'mongoose';
 import User from '../models/userModel.js';
 import AcademicTerm from '../models/termModel.js';
 import SlotChangeRequest, { COMPONENT_TYPES, NOTE_MAX_LENGTH } from '../models/slotChangeRequestModel.js';
-import { advisingScheduleReader, READY_FOR_STUDENT_REVIEW } from '../config/slotChangeSchedule.js';
+import { advisingScheduleReader, PROCESSED, READY_FOR_STUDENT_REVIEW } from '../config/slotChangeSchedule.js';
 import { notifyAdvisorOfSlotChange } from '../config/notifications.js';
 
 const LOCKED_REASONS = {
   NO_ACTIVE_TERM: 'There is no active academic term.',
   ADVISING_DEADLINE_PASSED: 'The advising deadline has passed.',
   NOT_IN_REVIEW: 'You can ask for a change only while your schedule is ready for your review.',
+  SCHEDULE_PROCESSED: 'Your schedule is processed. Slot changes can no longer be requested.',
 };
 const COMPONENT_LABELS = { LECTURE: 'lecture', TUTORIAL: 'tutorial', LAB: 'lab' };
 
@@ -43,6 +44,8 @@ async function readRequestWindow(studentId, now, session = null) {
   let lockedCode = null;
   // "Before the advising deadline": closed from the deadline moment on, as in #39 and #57.
   if (now >= term.advisingEnd) lockedCode = 'ADVISING_DEADLINE_PASSED';
+  // #81: no new pre-processing request once the schedule is final.
+  else if (schedule?.status === PROCESSED) lockedCode = 'SCHEDULE_PROCESSED';
   else if (schedule?.status !== READY_FOR_STUDENT_REVIEW) lockedCode = 'NOT_IN_REVIEW';
   return { term, schedule, lockedCode };
 }
@@ -66,7 +69,7 @@ export function toSlotChangeResponse(request, student, advisor) {
   return {
     _id: request._id,
     status: request.status,
-    student: { ...person(student), studentId: student.studentId ?? null },
+    student: { ...person(student), studentId: student?.studentId ?? null },
     advisor: person(advisor),
     course: { id: request.course, code: request.courseCode, name: request.courseName },
     componentType: request.componentType,
@@ -253,4 +256,35 @@ export async function withdrawSlotChangeRequest(req, res, next) {
   await notifyAdvisorOfSlotChange('WITHDRAWN', req.user, withdrawn);
   const [request] = await readStudentView({ _id: withdrawn._id }, req.user);
   return res.json({ request });
+}
+
+// #43 - Staff list of advising-student slot-change requests in the active term, oldest first so the
+// longest-waiting request is on top. All statuses are included (#45 filters by status).
+// An Advisor sees requests of the students currently assigned to them; a Coordinator sees all.
+// The advisor shown is the student's current advisor, so a reassigned student's requests move
+// to the new advisor.
+export async function listSlotChangeRequests(req, res, next) {
+  try {
+    const term = await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).select('_id').lean();
+    if (!term) return res.json({ requests: [] });
+
+    const filter = { academicTerm: term._id };
+    if (req.user.role === 'advisor') {
+      const assigned = await User.find({ role: 'advising_student', assignedAdvisor: req.user._id }).select('_id').lean();
+      if (!assigned.length) return res.json({ requests: [] });
+      filter.student = { $in: assigned.map((student) => student._id) };
+    }
+
+    const requests = await SlotChangeRequest.find(filter)
+      .sort({ submittedAt: 1, _id: 1 })
+      .populate({ path: 'student', select: 'fullName email studentId assignedAdvisor',
+        populate: { path: 'assignedAdvisor', select: 'fullName email' } })
+      .populate('response.decidedBy', 'fullName role')
+      .lean();
+    return res.json({
+      requests: requests.map((request) => toSlotChangeResponse(request, request.student, request.student?.assignedAdvisor)),
+    });
+  } catch (error) {
+    return handleError(error, res, next);
+  }
 }

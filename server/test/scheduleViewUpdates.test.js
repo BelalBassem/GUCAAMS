@@ -18,6 +18,7 @@ import ElectiveSchedule from '../models/electiveScheduleModel.js';
 import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import DraftSchedule from '../models/draftScheduleModel.js';
 import { getMyRegisteredCourses, downloadMySchedule, getStudentSchedule } from '../controllers/scheduleController.js';
+import { advisingScheduleReader } from '../config/slotChangeSchedule.js';
 import offeringRoutes from '../routes/courseOfferingRoutes.js';
 import scheduleRoutes from '../routes/scheduleRoutes.js';
 
@@ -120,6 +121,8 @@ test('registered-course and PDF controllers read the exact assigned pair without
     mock.method(Lecture, 'findOne', () => query(lecture1)), mock.method(Tutorial, 'findOne', () => query(tutorial11)),
     mock.method(ElectiveSchedule, 'findOne', () => query(null)), mock.method(ElectiveDeclaration, 'findOne', () => query(null)),
     mock.method(CourseOffering, 'find', () => query([offering])), mock.method(Room, 'find', () => query([room])), mock.method(Major, 'find', () => query([major])),
+    // #81: an advising schedule that is Ready but not processed yet.
+    mock.method(advisingScheduleReader, 'read', async () => ({ status: 'READY_FOR_STUDENT_REVIEW', revision: 1, semesterNumber: 1, courses: [] })),
   ];
   try {
     const next = (error) => { throw error; };

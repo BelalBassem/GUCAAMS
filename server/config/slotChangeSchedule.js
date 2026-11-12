@@ -5,6 +5,9 @@ import { normalizeDraft, serializeSelectedMeeting } from '../controllers/advisin
 import { creditHours } from './graduationPlanning.js';
 
 export const READY_FOR_STUDENT_REVIEW = 'READY_FOR_STUDENT_REVIEW';
+export const PROCESSED = 'PROCESSED';
+// The statuses whose courses the student may see (#31, #80, #81). A reopened schedule is DRAFT again.
+const STUDENT_VISIBLE = [READY_FOR_STUDENT_REVIEW, PROCESSED];
 
 // Shared by student timetable access and #40–42. Components can mix groups.
 export const advisingScheduleReader = {
@@ -14,7 +17,7 @@ export const advisingScheduleReader = {
     const draft = normalizeDraft(saved);
     const result = { id: idOf(draft), status: draft.status, revision: draft.revision,
       semesterNumber: draft.semesterNumber, updatedAt: draft.updatedAt, courses: [] };
-    if (draft.status !== READY_FOR_STUDENT_REVIEW) return result;
+    if (!STUDENT_VISIBLE.includes(draft.status)) return result;
     const state = await readSeatState(academicTermId, session);
     const ids = new Set([...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? []),
       ...draft.selectedMeetings.map((row) => row.offeringId)].map(idOf));

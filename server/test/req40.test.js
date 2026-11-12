@@ -168,7 +168,7 @@ test('refusals save nothing and notify nobody', async (t) => {
     ['deadline passed is reported even when not in review', { term: activeTerm({ advisingEnd: new Date(Date.now() - DAY) }), schedule: null }, VALID, 409, 'ADVISING_DEADLINE_PASSED'],
     ['no schedule yet', { schedule: null }, VALID, 409, 'NOT_IN_REVIEW'],
     ['schedule still a draft', { schedule: reviewSchedule({ status: 'DRAFT' }) }, VALID, 409, 'NOT_IN_REVIEW'],
-    ['schedule already processed', { schedule: reviewSchedule({ status: 'PROCESSED' }) }, VALID, 409, 'NOT_IN_REVIEW'],
+    ['schedule already processed', { schedule: reviewSchedule({ status: 'PROCESSED' }) }, VALID, 409, 'SCHEDULE_PROCESSED'],
     ['course not in the schedule', {}, { courseId: String(oid(77)), componentType: 'LECTURE' }, 400, 'NO_CURRENT_SLOT'],
     ['component with no assigned slot', {}, { courseId: String(CSEN501), componentType: 'LAB' }, 400, 'NO_CURRENT_SLOT'],
     ['component the course does not have', {}, { courseId: String(MATH301), componentType: 'TUTORIAL' }, 400, 'NO_CURRENT_SLOT'],

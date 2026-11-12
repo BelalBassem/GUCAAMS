@@ -4,14 +4,18 @@ import User from '../models/userModel.js';
 import Term from '../models/termModel.js';
 import DraftSchedule from '../models/draftScheduleModel.js';
 import { readBuilderContext, readBuilderState, getBuilder, availableSlots, validateBuilder,
-  saveCourseSlots, markBuilderReady, advisingError } from './advisingScheduleService.js';
+  saveCourseSlots, markBuilderReady, processBuilder, reopenBuilder, advisingError } from './advisingScheduleService.js';
 
 const objectId = Joi.string().hex().length(24).lowercase();
 const revision = Joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required();
 const slotsBody = Joi.object({ slotIds: Joi.array().items(Joi.string().min(1).max(240)).max(90).unique().required(),
   expectedRevision: revision }).unknown(false).required();
 const readyBody = Joi.object({ expectedRevision: revision }).unknown(false).required();
-const findQuery = Joi.object({ studentId: objectId.required() }).unknown(false).required();
+const reopenBody = Joi.object({ expectedRevision: revision,
+  reason: Joi.string().trim().min(1).required()
+    .messages({ 'string.empty': 'A reason is required to reopen the schedule', 'any.required': 'A reason is required to reopen the schedule' }) })
+  .unknown(false).required();
+const findQuery =Joi.object({ studentId: objectId.required() }).unknown(false).required();
 
 export function builderHandler(action, schema = null, successStatus = 200) {
   return async (req, res, next) => {
@@ -24,7 +28,7 @@ export function builderHandler(action, schema = null, successStatus = 200) {
     try { return res.status(successStatus).json(await action(req, value)); }
     catch (error) {
       if (error.status) return res.status(error.status).json({ error: error.message, code: error.code,
-        ...(error.issues ? { issues: error.issues } : {}) });
+        ...(error.issues ? { issues: error.issues } : {}), ...(error.blockers ? { blockers: error.blockers } : {}) });
       if (['ValidationError', 'CastError', 'StrictModeError'].includes(error.name)) return res.status(400).json({ error: error.message, code: 'INVALID_REQUEST' });
       return next(error);
     }
@@ -61,3 +65,7 @@ export const getDraftValidation = builderHandler(async (req) => {
   return validateBuilder(context, await readBuilderState(context));
 });
 export const readyDraftSchedule = builderHandler((req, value) => markBuilderReady(req.params.draftId, req.user, value.expectedRevision), readyBody);
+// #81 and #82
+export const processDraftSchedule = builderHandler((req, value) => processBuilder(req.params.draftId, req.user, value.expectedRevision), readyBody);
+export const reopenDraftSchedule = builderHandler((req, value) => reopenBuilder(req.params.draftId, req.user,
+  value.expectedRevision, value.reason), reopenBody);
