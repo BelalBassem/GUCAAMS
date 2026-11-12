@@ -1,0 +1,53 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLocation, useParams, useSearchParams } from 'react-router-dom'
+import PageHeader from '../../components/PageHeader.jsx'
+import StatusBadge from '../../components/StatusBadge.jsx'
+import ErrorState from '../../components/ErrorState.jsx'
+import ExtraHoursRequestSummary from '../../components/ExtraHoursRequestSummary.jsx'
+import DecisionDialog from '../../components/DecisionDialog.jsx'
+import Alert from '../../components/ui/Alert.jsx'
+import Button from '../../components/ui/Button.jsx'
+import { getExtraHoursRequest, approveExtraHoursRequest, rejectExtraHoursRequest } from '../../services/extraHoursService.js'
+import { DECISIONS } from '../../utils/statuses.js'
+
+export default function ExtraHoursRequestDetailPage() {
+  const { requestId } = useParams()
+  const [params] = useSearchParams()
+  const location = useLocation()
+  const client = useQueryClient()
+  const [decision, setDecision] = useState(null)
+  const [notice, setNotice] = useState('')
+  const query = useQuery({ queryKey: ['extra-hours-request', requestId], queryFn: () => getExtraHoursRequest(requestId), retry: false })
+  const mutation = useMutation({ mutationFn: ({ decision: choice, note }) => (choice === DECISIONS.APPROVE ? approveExtraHoursRequest : rejectExtraHoursRequest)(requestId, { note }),
+    onSuccess: async (request) => {
+      client.setQueryData(['extra-hours-request', requestId], request)
+      await Promise.all(['extra-hours-requests', 'extra-hours-history', 'extra-hours-options', 'advising-builder'].map((name) => client.invalidateQueries({ queryKey: [name] })))
+      setDecision(null); setNotice('Decision recorded. Approval does not activate hours before payment.')
+    },
+    onError: async (error) => {
+      const refreshed = await query.refetch()
+      if (error.code === 'NOT_PENDING' || (refreshed.data && refreshed.data.status !== 'PENDING')) { setDecision(null); setNotice('This request was already decided. The recorded decision has been refreshed.') }
+    },
+  })
+  const request = query.data
+  const candidate = params.get('from')
+  const origin = candidate && /^\/extra-hours-requests(\?[^#]*)?$/.test(candidate) ? candidate : '/extra-hours-requests'
+  return <><PageHeader title="Extra-hours request" back={{ label: 'Extra-hours requests', to: origin }} badge={request ? <StatusBadge status={request.status} /> : null}
+    meta={request ? [request.student?.fullName, request.student?.studentId, request.academicTerm?.name] : []}
+    actions={request?.draftId && request.student ? <Button to={`/students/${request.student.id}/builder?${new URLSearchParams({ draftId: request.draftId, from: location.pathname + location.search })}`}>Open matching schedule</Button> : null} />
+    {query.isPending ? <p role="status">Loading request…</p> : query.error ? <ErrorState error={query.error} onRetry={query.refetch} /> : <section className="flex flex-col gap-5">
+      {notice ? <Alert tone="info">{notice}</Alert> : null}
+      <p className="text-small text-ink-muted">Requested by {request.advisor?.fullName ?? 'Unavailable Advisor'} · {request.advisor?.email}. {request.graduatingWithinOneYear ? 'Graduating-within-one-year flag was recorded at submission.' : 'Standard three-hour increase limit applies.'}</p>
+      <ExtraHoursRequestSummary request={request} />
+      {request.status === 'PENDING' && request.approvalIssue ? <Alert tone="warning" title="Approval unavailable">{request.approvalIssue}</Alert> : null}
+      {request.status === 'PENDING' ? <div className="flex justify-end gap-2 border-t border-line pt-4">
+        <Button onClick={() => { mutation.reset(); setDecision(DECISIONS.REJECT) }}>Reject</Button>
+        <Button variant="primary" disabledReason={request.canApprove === false ? request.approvalIssue ?? 'This request is no longer eligible.' : null} onClick={() => { mutation.reset(); setDecision(DECISIONS.APPROVE) }}>Approve</Button>
+      </div> : null}
+    </section>}
+    <DecisionDialog open={Boolean(decision)} fixed decision={decision ?? DECISIONS.APPROVE} title={decision === DECISIONS.APPROVE ? 'Approve extra hours' : 'Reject extra hours'}
+      description={request ? `${request.student?.fullName} · ${request.totalHours} extra hours` : ''} noteRequired noteMinLength={1} noteMaxLength={1000} noteHelp="Required for either decision. Maximum 1,000 characters."
+      onCancel={() => setDecision(null)} onSubmit={mutation.mutate} loading={mutation.isPending} error={mutation.error?.message} />
+  </>
+}

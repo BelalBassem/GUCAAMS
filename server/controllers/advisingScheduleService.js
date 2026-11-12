@@ -10,6 +10,7 @@ import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { courseEligibility, courseOptions, readAdvisingEligibility, creditSummary, isMandatory } from '../config/advisingEligibility.js';
 import { creditHours } from '../config/graduationPlanning.js';
 import { isElective } from '../config/electiveProgress.js';
+import { readExtraFunding } from '../config/extraHours.js';
 
 export const DRAFT = 'DRAFT';
 export const READY_FOR_STUDENT_REVIEW = 'READY_FOR_STUDENT_REVIEW';
@@ -39,7 +40,8 @@ export async function readBuilderContext(draftId, actor, session = null) {
 export async function readBuilderState(context, session = null) {
   const academic = await readAdvisingEligibility(context, session);
   const seats = await readSeatState(context.draft.academicTerm, session);
-  return { academic, seats, options: courseOptions(context, academic, seats.offerings) };
+  const extraFunding = await readExtraFunding(context, session);
+  return { academic, seats, extraFunding, options: courseOptions(context, academic, seats.offerings) };
 }
 
 export function serializeSelectedMeeting(meeting) {
@@ -54,9 +56,10 @@ export function serializeSelectedMeeting(meeting) {
 export function validateBuilder(context, state) {
   const { draft, student, term } = context;
   const { academic, seats, options } = state;
-  const credits = creditSummary(draft, student, seats.offerings);
+  const credits = creditSummary(draft, student, seats.offerings, state.extraFunding);
   const issues = [];
   const add = (code, message, fields = {}, severity = 'ERROR') => issues.push({ code, severity, message, ...fields });
+  if (credits.extra > 0 && credits.selected - credits.fundedSelected > credits.base) add('EXTRA_HOURS_COURSE_MISMATCH', 'Paid extra hours can fund only the courses named in their approved requests.');
   const ids = selectedIds(draft);
   const selected = seats.offerings.filter((offering) => ids.includes(idOf(offering)));
   const selectedCourses = new Set(selected.filter((offering) => offering.course).map((offering) => idOf(offering.course)));
@@ -123,9 +126,12 @@ export function validateBuilder(context, state) {
   const overdueQuota = Math.min(academic.electiveProgress?.overdueCount ?? 0, academic.electiveLimit);
   const selectedMandatoryElectives = electiveSelections.slice().sort((a, b) => creditHours(a.course) - creditHours(b.course)).slice(0, overdueQuota);
   const mandatoryHours = selectedMandatoryHours + selectedMandatoryElectives.reduce((sum, row) => sum + creditHours(row.course), 0);
-  const mandatoryRemaining = credits.allowed === null ? null : credits.allowed - mandatoryHours;
+  const mandatoryIds = [...selected.filter((row) => row.course && isMandatory(row.course, context, academic)
+    && !academic.mandatoryExemptions.has(idOf(row.course))), ...selectedMandatoryElectives].map(idOf);
+  const paidFor = (offeringId) => credits.extra ? state.extraFunding?.byOffering[offeringId] ?? 0 : 0;
+  const mandatoryRemaining = credits.base === null ? null : credits.base - mandatoryHours + mandatoryIds.reduce((sum, offeringId) => sum + paidFor(offeringId), 0);
   for (const course of options.mandatory.filter((row) => !row.mandatoryExemptForTerm && !ids.includes(row.offeringId))) {
-    const fits = mandatoryRemaining !== null && course.creditHours <= mandatoryRemaining;
+    const fits = mandatoryRemaining !== null && course.creditHours <= mandatoryRemaining + paidFor(course.offeringId) && mandatoryHours + course.creditHours <= 34;
     add(fits ? 'MISSING_MANDATORY_COURSE' : 'MANDATORY_OVER_ALLOWANCE', fits
       ? 'This mandatory course fits before optional courses; select it or obtain an approved exemption for this term.'
       : 'This mandatory course remains outstanding beyond the mandatory credit allowance.',
@@ -145,7 +151,7 @@ export function validateBuilder(context, state) {
     const uncovered = Math.max(0, overdueQuota - electiveSelections.length);
     if (uncovered && options.elective.some((row) => !ids.includes(row.offeringId) && !blocks.includes(row.blockNumber))) {
       const fits = options.elective.some((row) => !ids.includes(row.offeringId) && !blocks.includes(row.blockNumber)
-        && mandatoryRemaining !== null && row.creditHours <= mandatoryRemaining);
+        && mandatoryRemaining !== null && row.creditHours <= mandatoryRemaining + paidFor(row.offeringId) && mandatoryHours + row.creditHours <= 34);
       add(fits ? 'MISSING_MANDATORY_ELECTIVE' : 'MANDATORY_ELECTIVE_OVER_ALLOWANCE',
         'An overdue elective quota remains outstanding; any eligible substitute may fill it.', { remainingQuota: uncovered }, fits ? 'ERROR' : 'WARNING');
     }

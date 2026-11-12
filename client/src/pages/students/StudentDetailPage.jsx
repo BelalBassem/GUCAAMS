@@ -36,8 +36,8 @@ export default function StudentDetailPage() {
   const defaultList = advisor ? '/advising-students' : '/students'
   const candidate = params.get('from') ?? location.state?.from
   // Only return to one of our lists; preserve its search/filter/page query.
-  const origin = typeof candidate === 'string' && /^\/(students|advising-students|mandatory-removal-requests(?:\/[a-f\d]{24})?)(\?[^#]*)?$/.test(candidate) ? candidate : defaultList
-  const back = { label: origin.startsWith('/mandatory-removal-requests') ? 'Term exemption requests' : origin.split('?')[0] === '/advising-students' ? 'Advising Students' : 'Students', to: origin }
+  const origin = typeof candidate === 'string' && /^\/(students|advising-students|(?:mandatory-removal-requests|extra-hours-requests)(?:\/[a-f\d]{24})?)(\?[^#]*)?$/.test(candidate) ? candidate : defaultList
+  const back = { label: origin.startsWith('/extra-hours-requests') ? 'Extra-hours requests' : origin.startsWith('/mandatory-removal-requests') ? 'Term exemption requests' : origin.split('?')[0] === '/advising-students' ? 'Advising Students' : 'Students', to: origin }
   const ready = Boolean(student && String(student.id) === studentId && !loading && !error && !notFound)
   const allowedTabs = ready ? studentTabsFor(user?.role, student.studentType, encodeURIComponent(studentId)) : []
   const selectedTab = tab ?? DEFAULT_STUDENT_TAB

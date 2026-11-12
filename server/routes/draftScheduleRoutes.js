@@ -6,6 +6,7 @@ import {
 import { findDraftSchedule, getDraftSchedule, getDraftCourseOptions, getDraftCourseSlots,
   putDraftCourseSlots, getDraftValidation, readyDraftSchedule } from '../controllers/advisingScheduleController.js';
 import { listDraftMandatoryRemovalRequests } from '../controllers/mandatoryCourseRemovalRequestController.js';
+import { getExtraHoursOptions, createExtraHoursRequest, listDraftExtraHoursRequests } from '../controllers/extraHoursRequestController.js';
 
 const router = Router();
 
@@ -27,5 +28,8 @@ router.get('/:draftId/mandatory-courses', requireAuth, requireRole('advisor', 'c
 router.put('/:draftId/mandatory-courses', requireAuth, requireRole('advisor', 'coordinator'), saveDraftMandatoryCourses);
 router.post('/:draftId/mandatory-removal-requests', requireAuth, requireRole('advisor'), createMandatoryCourseRemovalRequest);
 router.get('/:draftId/mandatory-removal-requests', requireAuth, requireRole('advisor', 'coordinator'), listDraftMandatoryRemovalRequests);
+router.get('/:draftId/extra-hours/options', requireAuth, requireRole('advisor', 'coordinator'), getExtraHoursOptions);
+router.get('/:draftId/extra-hours-requests', requireAuth, requireRole('advisor', 'coordinator'), listDraftExtraHoursRequests);
+router.post('/:draftId/extra-hours-requests', requireAuth, requireRole('advisor'), createExtraHoursRequest);
 
 export default router;

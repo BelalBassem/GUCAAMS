@@ -1,5 +1,12 @@
 # GUC Cairo Advising Rules and Regulations
 
+## Extra-hours implementation clarification — 12 November 2026
+
+The user-approved #83/#87 extension implements assigned-Advisor requests with named courses and partial extra hours, server-priced quotes, persistent history and Coordinator approval/rejection. Approval alone provides zero usable extra hours. Only approved-and-paid funding contributes to the builder, and only for its named courses. Removing a funded course does not transfer those hours to another course. Payment execution and installment deferral remain separate work; no staff payment toggle exists. See [EXTRA_HOURS_HANDOFF.md](EXTRA_HOURS_HANDOFF.md).
+
+The three-hour exception reads `User.graduatingWithinOneYear`, default false. Future graduation-plan work maintains this flag. Its derivation remains unresolved: the current implementation neither calculates it from semester nor provides a manual override. Submission and approval enforce no probation increase, cumulative approved limits and a 34-hour total cap; repeated/new hours cost EGP 1,000/800 respectively using recorded prior enrollments. No seeds, migrations or live database changes accompany this extension.
+
+
 Compiled: 8 October 2026.
 
 Frontend integration contract confirmed 12 November 2026: the separate staff Schedule Builder uses individual meeting selection, autosave, exact-term preferences, backend validation and editable Ready schedules. User-approved correction on the same date: each approved mandatory-removal request hides its course from scheduling choices and blocks selection for the matching student/draft/term only. The course remains mandatory to complete and is required again in later terms under normal offering/eligibility rules. Requests originate in Schedule Builder; the Mandatory Courses tab is read-only. Reasons and both Coordinator decision notes are required (maximum 1,000 characters). Requests retain their history and decisions after approval removes selected meetings. Request-detail links resume the matching draft/term. See [the API and frontend handoff](MANDATORY_COURSE_HANDOFF.md) for the scoped contract and verification commands. This does not authorize processing, reopening, extra-hours UI or database population.

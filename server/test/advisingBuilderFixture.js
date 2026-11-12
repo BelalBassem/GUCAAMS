@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
+import ExtraHours from '../models/extraHoursRequestModel.js';
 import Draft from '../models/draftScheduleModel.js';
 import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
@@ -66,7 +67,7 @@ export function builderFixture(t) {
     createdAt: '2027-01-01T00:00:00Z', updatedAt: '2027-01-01T00:00:00Z' };
   const store = new Map([[Draft, [draft]], [User, [advisor, coordinator, student]], [Major, [major]], [Term, [term, past]],
     [Course, []], [Offering, []], [Record, []], [Approval, []], [Removal, []], [Preference, []],
-    [Lecture, []], [Tutorial, []], [Elective, []], [Assignment, []], [Declaration, []], [SlotRequest, []], [Room, []]]);
+    [Lecture, []], [Tutorial, []], [Elective, []], [Assignment, []], [Declaration, []], [SlotRequest, []], [Room, []], [ExtraHours, []]]);
   const state = { store, advisor, coordinator, student, major, term, past, draft, writes: [], failModel: null, transactions: 0, onTransaction: null };
   let tail = Promise.resolve();
   const session = { async withTransaction(work) {
@@ -92,7 +93,7 @@ export function builderFixture(t) {
             result.term = copy(store.get(Term).find((term) => idOf(term) === idOf(result.term)) ?? null);
             for (const attempt of result.assessmentHistory ?? []) attempt.term = copy(store.get(Term).find((term) => idOf(term) === idOf(attempt.term)) ?? null);
           }
-          if (Model === Removal) {
+          if (Model === Removal || Model === ExtraHours) {
             const entries = Array.isArray(population) ? population : [{ path: population }];
             for (const { path } of entries) {
               const target = { student: User, requestedBy: User, course: Course, academicTerm: Term, decidedBy: User }[path];
