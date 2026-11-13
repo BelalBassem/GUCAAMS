@@ -12,11 +12,12 @@ import axios from 'axios'
 // integrated no longer reads it.
 export const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === 'true'
 
+// Each tab keeps its own login session, including across page reloads.
 const STORAGE_KEY = 'acl.session'
 
 export function readSession() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = sessionStorage.getItem(STORAGE_KEY)
     return raw ? JSON.parse(raw) : null
   } catch {
     return null
@@ -25,10 +26,10 @@ export function readSession() {
 
 export function writeSession(session) {
   try {
-    if (session) localStorage.setItem(STORAGE_KEY, JSON.stringify(session))
-    else localStorage.removeItem(STORAGE_KEY)
+    if (session) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session))
+    else sessionStorage.removeItem(STORAGE_KEY)
   } catch {
-    // Storage can be unavailable (private mode); the session then lasts for the tab only.
+    // Storage may be unavailable in restricted browser contexts.
   }
 }
 

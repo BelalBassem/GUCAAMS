@@ -81,7 +81,7 @@ async function fixture(page, settings = {}) {
   }
   const user = { id: userId, fullName: student.fullName, email: student.email, role: 'ADVISING_STUDENT', studentId: student.studentId, currentSemester: 7 }
 
-  await page.addInitScript(({ user }) => localStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
+  await page.addInitScript(({ user }) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
   await page.route('**/api/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname.replace('/api', '')
@@ -302,7 +302,7 @@ async function staffFixture(page, user, settings = {}) {
     if (replacement) comparison.schedule = comparison.schedule.map((row) => (row.slotId === request.currentSlots[0].slotId ? replacement : row))
     return [{ request }, 200]
   }
-  await page.addInitScript(({ user }) => localStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
+  await page.addInitScript(({ user }) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
   await page.route('**/api/**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())

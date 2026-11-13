@@ -170,7 +170,7 @@ async function fixture(page, settings = {}) {
     }
   }
   await page.addInitScript(
-    ({ user }) => localStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user: { ...user, role: user.role.toUpperCase() } })),
+    ({ user }) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user: { ...user, role: user.role.toUpperCase() } })),
     { user },
   )
   await page.route('**/api/**', async (route) => {
