@@ -12,7 +12,7 @@ import { advisingScheduleReader, PROCESSED, READY_FOR_STUDENT_REVIEW } from '../
 
 const handle = (error, res, next) => error.status ? res.status(error.status).json({ error: error.message }) : next(error);
 
-async function advisingStudentView(student, viewer, academicTermId) {
+export async function advisingStudentView(student, viewer, academicTermId) {
   const self = String(student._id) === String(viewer._id);
   if (!self && viewer.role !== 'coordinator' && !(viewer.role === 'advisor'
     && String(student.assignedAdvisor) === String(viewer._id))) readError(403, 'Only the assigned Advisor or a Coordinator can view this advising schedule');
