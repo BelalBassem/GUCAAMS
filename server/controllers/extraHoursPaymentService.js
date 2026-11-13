@@ -157,7 +157,7 @@ export async function payWithWallet(requestId, student, now = new Date()) {
     if (!settled) throw alreadyChosen();
     const paid = await ExtraHoursRequest.updateOne(
       { _id: request._id, status: 'APPROVED', isPaid: { $ne: true } },
-      { $set: { isPaid: true, paidAt: now, paymentReference: transactionReference } },
+      { $set: { isPaid: true, paidAt: now, paymentReference: transactionReference, hoursActivated: true, hoursActivatedAt: now } },
       { session, runValidators: true },
     );
     if (paid.modifiedCount !== 1) throw alreadyChosen();

@@ -99,6 +99,7 @@ test('#81 - pending requests and unresolved payment choices block processing', a
     ['a pending mandatory-course removal', Removal, { status: 'PENDING' }, 'MANDATORY_REMOVAL_PENDING'],
     ['a pending extra-hours request', ExtraHours, { status: 'PENDING', isPaid: false }, 'EXTRA_HOURS_PENDING'],
     ['approved extra hours not paid yet', ExtraHours, { status: 'APPROVED', isPaid: false }, 'EXTRA_HOURS_PAYMENT_PENDING'],
+    ['approved extra hours whose activation was revoked (#102)', ExtraHours, { status: 'APPROVED', isPaid: false, hoursActivated: false }, 'EXTRA_HOURS_PAYMENT_PENDING'],
   ];
   for (const [label, Model, fields, code] of cases) {
     await t.test(label, async (st) => {
@@ -128,7 +129,9 @@ test('#81 - resolved requests, other terms and other students do not block', asy
   f.store.get(SlotRequest).push(request(f, { status: 'APPROVED' }), request(f, { status: 'REJECTED' }), request(f, { status: 'WITHDRAWN' }),
     request(f, { status: 'PENDING', academicTerm: f.past._id }), request(f, { status: 'PENDING', student: id(99) }));
   f.store.get(Removal).push(request(f, { status: 'APPROVED' }), request(f, { status: 'REJECTED' }));
-  f.store.get(ExtraHours).push(request(f, { status: 'APPROVED', isPaid: true }), request(f, { status: 'REJECTED', isPaid: false }));
+  f.store.get(ExtraHours).push(request(f, { status: 'APPROVED', isPaid: true }), request(f, { status: 'REJECTED', isPaid: false }),
+    // Mariam #92: hours deferred to the next installment are activated without being paid.
+    request(f, { status: 'APPROVED', isPaid: false, hoursActivated: true }));
   const result = await processBuilder(f.draft._id, f.advisor, revisionOf(f));
   assert.equal(result.schedule.status, 'PROCESSED');
 });
