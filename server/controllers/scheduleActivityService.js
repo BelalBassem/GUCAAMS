@@ -97,14 +97,18 @@ export const ACTIVITY_CSV_COLUMNS = Object.freeze(['Student ID', 'Student name',
   'Schedule version', 'Staff name', 'Staff GUC email', 'Staff role', 'Date and time', 'Reopening reason']);
 const ACTION_LABELS = Object.freeze({ PROCESSED: 'Processed', REOPENED: 'Reopened' });
 const ROLE_LABELS = Object.freeze({ advisor: 'Advisor', coordinator: 'Coordinator' });
+// Written as an escape so the byte order mark stays visible in the source.
+const UTF8_BOM = '\u{FEFF}';
 
-// The parts of a moment in Cairo local time, on a 24-hour clock.
+// One formatter for Cairo local time on a 24-hour clock, created once and reused for every row.
+const CAIRO_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+// The parts of a moment in Cairo local time.
 function cairoParts(date) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date);
-  return Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return Object.fromEntries(CAIRO_FORMAT.formatToParts(date).map((part) => [part.type, part.value]));
 }
 
 // 'YYYY-MM-DD HH:mm' in Cairo time; empty for a missing or invalid date.
@@ -146,7 +150,7 @@ export function toActivityCsv(entries, termNamesById = new Map()) {
     formatCairoDateTime(entry.at),
     entry.reason,
   ]);
-  return `﻿${[ACTIVITY_CSV_COLUMNS, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
+  return `${UTF8_BOM}${[ACTIVITY_CSV_COLUMNS, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
 
 // GET /schedule-activity/export: the same entries as the list for the same query, newest first,
