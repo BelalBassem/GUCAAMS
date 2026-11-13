@@ -23,6 +23,7 @@ const attempt = new mongoose.Schema({
   method: { type: String, enum: PAYMENT_METHODS, required: true },
   status: { type: String, enum: ATTEMPT_STATUSES, required: true },
   gatewaySessionId: { type: String, trim: true, default: null },
+  walletTransactionId: ref('WalletTransaction', { default: null }),
   failureReason: { type: String, trim: true, maxlength: 500, default: null },
   startedAt: { type: Date, required: true },
   completedAt: { type: Date, default: null },

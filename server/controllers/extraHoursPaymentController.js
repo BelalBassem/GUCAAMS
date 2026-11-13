@@ -1,8 +1,9 @@
+import Joi from 'joi';
 import mongoose from 'mongoose';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
-import { paymentError, toChargeView } from './extraHoursPaymentService.js';
+import { payWithWallet, paymentError, toChargeView } from './extraHoursPaymentService.js';
 
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
 // advising student and only ever reads that student's own approved requests.
@@ -54,4 +55,19 @@ export const getMyCharge = endpoint(async (req, res) => {
   if (!request) throw paymentError(404, 'EXTRA_HOURS_NOT_FOUND', 'Approved extra-hours request not found');
   const charge = await ExtraHoursCharge.findOne({ request: request._id }).lean();
   res.json({ charge: toChargeView(request, charge) });
+});
+
+const payBody = Joi.object({
+  // GATEWAY (Paymob) is added with #91's gateway commits.
+  method: Joi.string().valid('WALLET').required(),
+}).unknown(false);
+
+// POST /api/extra-hours/requests/:requestId/pay - #91
+// Body { method: 'WALLET' }. Returns { charge, receiptId, walletBalance }.
+// 409 INSUFFICIENT_BALANCE, CHOICE_ALREADY_MADE, CHARGE_CANCELLED, PAYMENT_IN_PROGRESS.
+export const payMyCharge = endpoint(async (req, res) => {
+  checkId(req.params.requestId);
+  const { error } = payBody.validate(req.body ?? {});
+  if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
+  res.json(await payWithWallet(req.params.requestId, req.user));
 });
