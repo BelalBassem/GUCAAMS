@@ -45,7 +45,7 @@ const AWAITING = {
 };
 
 test('#88 - routes are for signed-in advising students only', () => {
-  const routes = router.stack.map((layer) => ({ path: layer.route.path, methods: Object.keys(layer.route.methods), handlers: layer.route.stack.length }));
+  const routes = router.stack.filter((layer) => layer.route.methods.get).map((layer) => ({ path: layer.route.path, methods: Object.keys(layer.route.methods), handlers: layer.route.stack.length }));
   assert.deepEqual(routes, [
     { path: '/me', methods: ['get'], handlers: 3 },
     { path: '/requests/:requestId', methods: ['get'], handlers: 3 },

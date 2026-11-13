@@ -1,5 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
+import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
+import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { debitWallet } from './walletService.js';
 
 // Extra-hours settlement (Mariam, #88, #90-#94, #97-#102). The charge for an approved
 // request is created the first time it is needed, so Mazen's approval code (#87)
@@ -113,4 +116,51 @@ export function choosableFilter(chargeId, now = new Date()) {
     ],
     attempts: { $not: { $elemMatch: { status: 'OPEN', startedAt: { $gt: new Date(now.getTime() - CHECKOUT_TIMEOUT_MS) } } } },
   };
+}
+
+const APPROVED_OWN = (requestId, student) => ({ _id: requestId, student: student._id, status: 'APPROVED' });
+const notFound = () => paymentError(404, 'EXTRA_HOURS_NOT_FOUND', 'Approved extra-hours request not found');
+const alreadyChosen = () => paymentError(409, 'CHOICE_ALREADY_MADE', 'A payment choice was already confirmed for this request.');
+
+// Runs a settlement under the same curriculum/term transaction as Mazen's approval
+// (#87) and the builder, re-reading the student's own approved request inside it.
+async function settleUnderTermLock(requestId, student, work) {
+  const initial = await ExtraHoursRequest.findOne(APPROVED_OWN(requestId, student)).select('academicTerm').lean();
+  if (!initial) throw notFound();
+  return withOfferingTermTransaction(idOf(initial.academicTerm), async (session) => {
+    const request = await ExtraHoursRequest.findOne(APPROVED_OWN(requestId, student)).populate('academicTerm', 'name').session(session).lean();
+    if (!request) throw notFound();
+    const charge = await ensureChargeForRequest(request, session);
+    return work({ request, charge, session });
+  }, { lockCurriculum: true });
+}
+
+// #91: pay the whole approved amount from the wallet. The wallet debit, the charge, the
+// receipt and Mazen's isPaid/paidAt/paymentReference commit together or not at all.
+// A short balance refuses the payment (no split payments) and changes nothing.
+export async function payWithWallet(requestId, student, now = new Date()) {
+  return settleUnderTermLock(requestId, student, async ({ request, charge, session }) => {
+    assertChoosable(charge, now);
+    const transactionReference = newReference(REFERENCE_PREFIXES.TRANSACTION, now);
+    const { wallet, transaction } = await debitWallet({
+      userId: student._id, amount: charge.totalAmount,
+      description: `Extra-hours payment for ${request.academicTerm?.name ?? 'the term'} (${transactionReference})`,
+      referenceId: transactionReference, relatedType: 'EXTRA_HOURS_CHARGE', relatedId: charge._id,
+    }, session);
+    const settled = await ExtraHoursCharge.findOneAndUpdate(choosableFilter(charge._id, now), {
+      $set: {
+        settlementOption: 'PAY_NOW', settlementStatus: 'PAID', paymentMethod: 'WALLET', transactionReference,
+        receipt: { number: newReference(REFERENCE_PREFIXES.RECEIPT, now), kind: 'PAYMENT', issuedAt: now }, settledAt: now,
+      },
+      $push: { attempts: { method: 'WALLET', status: 'SUCCEEDED', walletTransactionId: transaction._id, startedAt: now, completedAt: now } },
+    }, { session, returnDocument: 'after', runValidators: true });
+    if (!settled) throw alreadyChosen();
+    const paid = await ExtraHoursRequest.updateOne(
+      { _id: request._id, status: 'APPROVED', isPaid: { $ne: true } },
+      { $set: { isPaid: true, paidAt: now, paymentReference: transactionReference } },
+      { session, runValidators: true },
+    );
+    if (paid.modifiedCount !== 1) throw alreadyChosen();
+    return { charge: toChargeView(request, settled), receiptId: settled.receipt.number, walletBalance: wallet.balance };
+  });
 }
