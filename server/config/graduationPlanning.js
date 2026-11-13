@@ -60,6 +60,7 @@ export function placementSeasons(offeringTermNames = []) {
 
 // What the plan has to cover. Required: every unpassed, non-archived, non-elective curriculum course that is not
 // being taken now. Electives are pooled: any unpassed elective of the major fills one of the remaining slots.
+// The bachelor project is not a catalogue course (semester 8 is reserved for it), so a plan never includes it.
 export function planRequirements({ student, courses, records, electivesToRegister }) {
   const passed = new Set(records.filter((row) => row.status === 'completed' && PASSING_GRADES.includes(normalizeGermanGrade(row.grade)))
     .map((row) => idOf(row.course)));
