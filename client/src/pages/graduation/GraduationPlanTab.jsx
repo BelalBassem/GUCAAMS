@@ -21,6 +21,7 @@ import {
 } from '../../services/graduationPlanService.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 import { EXIT_EXAM_STATUS, GRADUATION_PLAN_STATUS } from '../../utils/statuses.js'
+import ExitExamRequestDialog from './ExitExamRequestDialog.jsx'
 
 function courseProblems(course, term, terms, coursesByCode, assignedTerms) {
   const problems = []
@@ -39,6 +40,7 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
   const client = useQueryClient()
   const [edits, setEdits] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
+  const [exitExamOpen, setExitExamOpen] = useState(false)
   const [notice, setNotice] = useState('')
   const placements = edits ?? plan?.placements ?? []
   const editable = !plan || [GRADUATION_PLAN_STATUS.DRAFT, GRADUATION_PLAN_STATUS.REJECTED].includes(plan.status)
@@ -58,6 +60,14 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
   const invalid = groups.some(({ overLimit }) => overLimit) || [...errors.values()].some(Boolean)
   const coveredByExam = unplaced.length === 1 && unplaced[0].failed && plan?.exitExam?.status === EXIT_EXAM_STATUS.APPROVED
     && plan.exitExam.courseId === unplaced[0].courseId
+  const failedCourses = courses.filter((course) => course.failed)
+  const examCourse = failedCourses.length === 1 && unplaced.includes(failedCourses[0]) ? failedCourses[0] : null
+  const examRequestAvailable = editable && plan && examCourse && (!plan.exitExam || plan.exitExam.status === EXIT_EXAM_STATUS.REJECTED)
+  const examCourseFits = examRequestAvailable && groups.some(({ term, hours }) => hours + examCourse.creditHours <= term.creditLimit
+    && !courseProblems(examCourse, term, terms, coursesByCode, assignedTerms).length)
+  const examDisabled = edits ? 'Save your changes before requesting an exit exam.'
+    : invalid ? 'Resolve the placement errors first.'
+      : examCourseFits ? 'The failed course can still be placed in the plan.' : undefined
   const saveDisabled = invalid ? 'Resolve the placement errors first.' : plan && !edits ? 'Make a change before saving.' : undefined
   const submitDisabled = !plan || edits ? 'Save the draft before submitting.'
     : invalid || plan.problems.length ? 'Resolve the placement errors first.'
@@ -138,11 +148,24 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
       ) : null}
       {editable ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
+          {examRequestAvailable ? <Button variant="secondary" disabled={mutation.isPending} disabledReason={examDisabled} onClick={() => { setNotice(''); setExitExamOpen(true) }}>Request exit exam</Button> : null}
           {plan ? <Button variant="danger-quiet" disabled={mutation.isPending} onClick={() => startConfirmation('delete')}>Delete draft</Button> : null}
           {edits ? <Button variant="ghost" disabled={mutation.isPending} onClick={() => { setEdits(null); mutation.reset() }}>Cancel changes</Button> : null}
           <Button variant="secondary" loading={mutation.isPending && mutation.variables === 'save'} disabled={mutation.isPending} disabledReason={saveDisabled} onClick={() => { setNotice(''); mutation.mutate('save') }}>Save draft</Button>
           <Button variant="primary" disabled={mutation.isPending} disabledReason={submitDisabled} onClick={() => startConfirmation('submit')}>Submit for review</Button>
         </div>
+      ) : null}
+      {exitExamOpen && examRequestAvailable ? (
+        <ExitExamRequestDialog
+          planId={plan.id}
+          course={examCourse}
+          onClose={() => setExitExamOpen(false)}
+          onSuccess={(next) => {
+            client.setQueryData(queryKey, next)
+            setExitExamOpen(false)
+            setNotice('Exit-exam request sent.')
+          }}
+        />
       ) : null}
       <ConfirmDialog
         open={Boolean(confirmation)}
