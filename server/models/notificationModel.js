@@ -7,6 +7,22 @@ export const NOTIFICATION_TYPES = [
   'ADVISING_STUDENT_ASSIGNED', // #119
   'SLOT_CHANGE_SUBMITTED', // #119 (sent by #40)
   'SLOT_CHANGE_WITHDRAWN', // #119 (sent by #42)
+  // #117 - sent to students
+  'SWAP_REQUEST_OPENED', // #35
+  'SWAP_REQUEST_COMPLETED', // #37, to the requester and the student who took it
+  'SCHEDULE_READY_FOR_REVIEW', // #80
+  'SLOT_CHANGE_APPROVED', // #48
+  'SLOT_CHANGE_REJECTED', // #48
+  'SCHEDULE_PROCESSED', // #81
+  'SCHEDULE_REOPENED', // #82
+  'EXTRA_HOURS_APPROVED', // #87
+  'EXTRA_HOURS_REJECTED', // #87
+  'EXTRA_HOURS_PAID', // #91
+  'EXTRA_HOURS_DEFERRED', // #92
+  'GRADUATION_PLAN_ACCEPTED', // #113
+  'GRADUATION_PLAN_REJECTED', // #113
+  'EXIT_EXAM_APPROVED', // #109
+  'EXIT_EXAM_REJECTED', // #109
 ];
 
 const notificationSchema = new mongoose.Schema(

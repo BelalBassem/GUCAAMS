@@ -7,6 +7,7 @@ import { creditSummary } from '../config/advisingEligibility.js';
 import { EXTRA_PRICES } from '../config/extraHours.js';
 import { idOf } from '../config/generatedTimetable.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { notifyExtraHoursDecision } from '../config/notifications.js';
 
 const objectId = Joi.string().hex().length(24);
 const createSchema = Joi.object({ courses: Joi.array().min(1).max(30).unique('courseId').items(Joi.object({
@@ -216,5 +217,7 @@ export const decideExtraHoursRequest = (status) => endpoint(async (req, res) => 
     } }, { session, returnDocument: 'after', runValidators: true });
     if (!updated) throw advisingError(409, 'NOT_PENDING', 'This request has already been decided.');
   }, { lockCurriculum: true });
+  // #117 - after the decision is committed, so a failed notification never undoes it.
+  await notifyExtraHoursDecision({ studentId: initial.student, status, totalHours: initial.totalHours, note: value.note });
   res.json({ request: await readDetail(req.params.id, req.user) });
 });
