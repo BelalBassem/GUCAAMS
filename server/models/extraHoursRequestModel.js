@@ -25,6 +25,10 @@ const schema = new mongoose.Schema({
   // deliberately no HTTP operation for staff to mark a request paid.
   isPaid: { type: Boolean, default: false, required: true }, paidAt: Date,
   paymentReference: { type: String, trim: true, default: null },
+  // Mariam #91/#92: the approved hours are usable once paid (wallet or gateway) or deferred
+  // to the next installment; a refund or cancellation (#102) sets this back to false.
+  // isPaid keeps its literal meaning (money received), so a deferral activates with isPaid false.
+  hoursActivated: { type: Boolean, default: false }, hoursActivatedAt: Date,
 }, { strict: 'throw', timestamps: true });
 schema.index({ student: 1, academicTerm: 1 }, { unique: true, name: 'one_pending_extra_hours_per_student_term', partialFilterExpression: { status: 'PENDING' } });
 schema.index({ draft: 1, createdAt: -1 });

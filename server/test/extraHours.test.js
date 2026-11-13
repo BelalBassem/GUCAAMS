@@ -79,6 +79,18 @@ test('partial extra hours are priced per course, persisted and unpaid without mo
   assert.deepEqual(f.draft, before); assert.deepEqual(f.writes, ['ExtraHoursRequest', 'ExtraHoursRequest']);
 });
 
+test('deferred (activated but unpaid) extra hours count as usable, like paid ones (Mariam #92)', async (t) => {
+  const f = builderFixture(t); const course = f.addCourse({ hours: [2, 2, 0] });
+  const request = (await create(f, [line(course.course, 2)])).body.request; await decide(f, request);
+  assert.equal((await getBuilder(f.draft._id, f.advisor)).creditHours.extra, 0);
+  Object.assign(f.store.get(Extra)[0], { hoursActivated: true, hoursActivatedAt: new Date() });
+  const builder = await getBuilder(f.draft._id, f.advisor);
+  assert.equal(builder.creditHours.extra, 2); assert.equal(builder.creditHours.unpaidExtra, 0);
+  assert.equal(f.store.get(Extra)[0].isPaid, false, 'a deferral is not a payment');
+  f.store.get(Extra)[0].hoursActivated = false;
+  assert.equal((await getBuilder(f.draft._id, f.advisor)).creditHours.extra, 0, 'revoking activation removes the hours (#102)');
+});
+
 test('probation boundary, semester limits, graduation default and trusted graduation flag govern requests', async (t) => {
   const f = builderFixture(t); const course = f.addCourse();
   assert.equal(User.schema.path('graduatingWithinOneYear').defaultValue, false);
