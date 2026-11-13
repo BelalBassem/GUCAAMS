@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import EmptyState from '../../components/EmptyState.jsx'
+import ErrorState from '../../components/ErrorState.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -13,6 +14,7 @@ import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { getAdvisingSummary } from '../../services/advisingSummaryService.js'
 import { assignAdvisor, unassignAdvisor, getAdvisors } from '../../services/advisorService.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
@@ -24,6 +26,36 @@ import { overviewAdvisingEvidence } from '../../utils/advisingEvidence.js'
 const AccountStatusAction = lazy(() => import('../account/AccountStatusAction.jsx').then((module) => ({
   default: module.default ?? (() => <p className="text-small text-ink-muted">Account controls are not available yet.</p>),
 })))
+
+function AdvisingSummaryDetails({ query, workflowStatus }) {
+  const { data, error, isPending, refetch } = query
+  if (isPending) return <div aria-busy="true" aria-label="Loading advising summary"><Skeleton className="h-20 w-full" /></div>
+  if (error) return <ErrorState compact title="Couldn't load advising summary" error={error} onRetry={refetch} />
+
+  const { allowance, bachelorEligibility } = data
+  const scheduleStatus = data.scheduleStatus || workflowStatus
+
+  return (
+    <dl className="grid gap-5 sm:grid-cols-2">
+      <Detail label="Credit-hour allowance">
+        {allowance?.allowed == null ? 'Not available' : `${allowance.allowed} credit hours`}
+        {allowance?.base != null ? <span className="block text-small text-ink-muted">
+          Semester {allowance.semester} starts at {allowance.base} credit hours.
+          {allowance.probation ? ' Probation reduces this by 25%, rounded up, and the allowance cannot be increased.' : ''}
+        </span> : null}
+      </Detail>
+      <Detail label="Schedule status">{scheduleStatus ? <StatusBadge status={scheduleStatus} /> : 'Not available'}</Detail>
+      <Detail label="Bachelor-project eligibility" className="sm:col-span-2">
+        {bachelorEligibility == null ? 'Not available' : bachelorEligibility.eligible ? 'Eligible' : 'Ineligible'}
+        {bachelorEligibility?.eligible === false && bachelorEligibility.missing?.length ? (
+          <ul aria-label="Missing bachelor-project requirements" className="mt-1 list-disc space-y-1 pl-5 text-small text-ink-muted">
+            {bachelorEligibility.missing.map((requirement) => <li key={requirement}>{requirement}</li>)}
+          </ul>
+        ) : null}
+      </Detail>
+    </dl>
+  )
+}
 
 // Overview for requirements 9, 53 and 14. The student comes from the hub; a
 // coordinator can assign, reassign, or remove an advising student's advisor, chosen
@@ -41,6 +73,14 @@ export default function StudentOverviewTab({ student }) {
   const [removingBusy, setRemovingBusy] = useState(false)
   const [removeError, setRemoveError] = useState(null)
   const advising = student?.studentType === STUDENT_TYPES.ADVISING
+  const canViewSummary = advising && [ROLES.ADVISOR, ROLES.COORDINATOR, ROLES.ADMINISTRATOR].includes(user?.role)
+  const summaryQuery = useQuery({
+    queryKey: ['student', student?.id, 'advising-summary', user?.role],
+    queryFn: () => getAdvisingSummary(student.id),
+    enabled: canViewSummary && Boolean(student?.id),
+    retry: false,
+  })
+  const advisingReasons = (canViewSummary && summaryQuery.data?.advisingReasons) || student?.advisingReasons
   const advisingEvidence = overviewAdvisingEvidence(student)
   const canAssign = user?.role === ROLES.COORDINATOR && advising
   // Only coordinators may read the advisor list, and only they need it.
@@ -138,10 +178,12 @@ export default function StudentOverviewTab({ student }) {
         </Card>
         <div className="flex flex-col gap-5">
           {advising ? <Card>
-            <Card.Header title="Advising reasons" />
+            <Card.Header title={canViewSummary ? 'Advising summary' : 'Advising reasons'} />
             <Card.Body className="flex flex-col gap-3">
-              {student.advisingReasons?.length ? <ul className="list-disc space-y-1 pl-5">{student.advisingReasons.map((reason) => <li key={reason}>{advisingReasonLabel(reason)}{reason === 'PROBATION' && student.gpa != null ? ` — GPA ${Number(student.gpa).toFixed(3)} is at or above 3.7` : reason === 'SPRING_INTAKE' ? ` — student ID ${student.studentId}` : ''}</li>)}</ul> : <p>No current reason. The previous advising classification is retained.</p>}
-              {student.advisingReasons?.includes('PROBATION') ? <p className="text-small text-ink-muted">Probation is based on GPA from completed, graded courses. Current registrations without final grades do not count toward GPA.</p> : null}
+              {canViewSummary && student.id ? <AdvisingSummaryDetails query={summaryQuery} workflowStatus={student.workflowStatus} /> : null}
+              {canViewSummary ? <h3 className="text-small font-medium text-ink-muted">Advising reasons</h3> : null}
+              {advisingReasons?.length ? <ul className="list-disc space-y-1 pl-5">{advisingReasons.map((reason) => <li key={reason}>{advisingReasonLabel(reason)}{reason === 'PROBATION' && student.gpa != null ? ` - GPA ${Number(student.gpa).toFixed(3)} is at or above 3.7` : reason === 'SPRING_INTAKE' ? ` - student ID ${student.studentId}` : ''}</li>)}</ul> : <p>No current reason. The previous advising classification is retained.</p>}
+              {advisingReasons?.includes('PROBATION') ? <p className="text-small text-ink-muted">Probation is based on GPA from completed, graded courses. Current registrations without final grades do not count toward GPA.</p> : null}
               {advisingEvidence.length ? <ul aria-label="Courses supporting current advising reasons" className="space-y-2 text-small text-ink-muted">{advisingEvidence.map((item, index) => <li key={`${item.courseId}-${item.source}-${index}`}>
                 {item.courseCode ?? 'Registered course'}: {item.source === 'PREREQUISITE_BLOCKED' ? 'blocked by an overdue prerequisite' : item.source === 'ADVANCED_COURSES' ? 'registered ahead of its curriculum semester' : item.source === 'UNREGISTERED' ? 'overdue course with no registration' : 'overdue course without a passing result'}
                 {item.prerequisiteCodes?.length ? ` (${item.prerequisiteCodes.join(', ')})` : ''}{item.termName ? ` · ${item.termName}` : ''}
