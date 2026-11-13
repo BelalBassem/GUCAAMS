@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
-import { payWithWallet, paymentError, toChargeView } from './extraHoursPaymentService.js';
+import { deferToNextInstallment, payWithWallet, paymentError, toChargeView } from './extraHoursPaymentService.js';
 
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
 // advising student and only ever reads that student's own approved requests.
@@ -70,4 +70,14 @@ export const payMyCharge = endpoint(async (req, res) => {
   const { error } = payBody.validate(req.body ?? {});
   if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
   res.json(await payWithWallet(req.params.requestId, req.user));
+});
+
+// POST /api/extra-hours/requests/:requestId/defer - #92
+// No body (or {}): the student confirms the amount goes to the next installment.
+// Returns { charge, receiptId } with the DEF reference and installment label.
+// 409 CHOICE_ALREADY_MADE, CHARGE_CANCELLED, PAYMENT_IN_PROGRESS.
+export const deferMyCharge = endpoint(async (req, res) => {
+  checkId(req.params.requestId);
+  if (Object.keys(req.body ?? {}).length) throw paymentError(400, 'INVALID_REQUEST', 'Deferring takes no request body');
+  res.json(await deferToNextInstallment(req.params.requestId, req.user));
 });

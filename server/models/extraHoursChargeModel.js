@@ -55,9 +55,11 @@ const schema = new mongoose.Schema({
   paymentMethod: { type: String, enum: [...PAYMENT_METHODS, null], default: null },
   transactionReference: { type: String, trim: true, default: null },
   deferredChargeReference: { type: String, trim: true, default: null },
+  // #92: the label comes from the season order (Winter Y -> Spring Y+1, otherwise
+  // Winter Y); the term is linked only when that term already exists (Mariam, 13 Nov 2026).
   installment: {
     type: new mongoose.Schema({
-      academicTerm: ref('AcademicTerm', { required: true }),
+      academicTerm: ref('AcademicTerm', { default: null }),
       label: { type: String, required: true },
     }, { _id: false, strict: 'throw' }),
     default: null,

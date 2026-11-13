@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
+import AcademicTerm from '../models/termModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { deriveTermDetails } from '../config/termDetails.js';
 import { debitWallet } from './walletService.js';
 
 // Extra-hours settlement (Mariam, #88, #90-#94, #97-#102). The charge for an approved
@@ -162,5 +164,44 @@ export async function payWithWallet(requestId, student, now = new Date()) {
     );
     if (paid.modifiedCount !== 1) throw alreadyChosen();
     return { charge: toChargeView(request, settled), receiptId: settled.receipt.number, walletBalance: wallet.balance };
+  });
+}
+
+// #92: installments belong to the main semesters only (Winter and Spring; Mariam,
+// 13 Nov 2026). Winter Y is followed by Spring Y+1. Every other term named Y (Spring,
+// the summer rounds and the makeups, all in academic year Y-1/Y) is followed by Winter Y.
+export function nextInstallmentName(termName) {
+  const details = deriveTermDetails(termName);
+  if (!details) return null;
+  const year = Number(termName.slice(-4));
+  return details.season === 'Winter' ? `Spring ${year + 1}` : `Winter ${year}`;
+}
+
+// #92: add the approved amount to the next university installment. No money moves: the
+// wallet and the gateway are never touched and isPaid stays false, but the hours are
+// activated at once. The charge, the DEF reference, the deferral confirmation and the
+// activation commit together or not at all.
+export async function deferToNextInstallment(requestId, student, now = new Date()) {
+  return settleUnderTermLock(requestId, student, async ({ request, charge, session }) => {
+    assertChoosable(charge, now);
+    const label = nextInstallmentName(request.academicTerm?.name);
+    if (!label) throw paymentError(409, 'NEXT_INSTALLMENT_UNAVAILABLE', 'The next installment term could not be determined for this request.');
+    const term = await AcademicTerm.findOne({ name: label }).select('_id').session(session).lean();
+    const settled = await ExtraHoursCharge.findOneAndUpdate(choosableFilter(charge._id, now), {
+      $set: {
+        settlementOption: 'NEXT_INSTALLMENT', settlementStatus: 'DEFERRED_TO_NEXT_INSTALLMENT', paymentMethod: null,
+        deferredChargeReference: newReference(REFERENCE_PREFIXES.DEFERRED_CHARGE, now),
+        installment: { academicTerm: term?._id ?? null, label },
+        receipt: { number: newReference(REFERENCE_PREFIXES.RECEIPT, now), kind: 'DEFERRAL', issuedAt: now }, settledAt: now,
+      },
+    }, { session, returnDocument: 'after', runValidators: true });
+    if (!settled) throw alreadyChosen();
+    const activated = await ExtraHoursRequest.updateOne(
+      { _id: request._id, status: 'APPROVED', isPaid: { $ne: true }, hoursActivated: { $ne: true } },
+      { $set: { hoursActivated: true, hoursActivatedAt: now } },
+      { session, runValidators: true },
+    );
+    if (activated.modifiedCount !== 1) throw alreadyChosen();
+    return { charge: toChargeView(request, settled), receiptId: settled.receipt.number };
   });
 }
