@@ -1,5 +1,7 @@
 # Advising builder and mandatory-course API handoff
 
+Slot-change backend extension, 13 November 2026: [the #48 handoff](SLOT_CHANGE_DECISIONS_HANDOFF.md) supersedes the earlier staff-decision exclusion below. New student requests identify one original meeting; staff approval changes only that student's assignment to another existing published meeting. Frontend decision integration remains separate.
+
 Extra-hours extension, 12 November 2026: [the #83/#87 handoff](EXTRA_HOURS_HANDOFF.md) now supersedes this document’s original zero-extra-hours boundary. Pending/approved-unpaid requests remain unusable; approved-paid hours fund only their named courses. Builder responses expose approved/unpaid/funded-selected totals, and slot saves plus sharing validate course-specific funding. Other builder contracts below remain unchanged.
 
 Backend contract confirmed 11 November 2026; frontend integration authorized 12 November 2026, requirements #62–80. This contract supersedes the earlier course-only builder proposal. Human ownership remains Mazen (#63–70), Habiba (#75–78 and shared seats), Belal (#62, #71–74, #79–80), and Karam (student slot-change requests). No schema migration or live database population accompanies the frontend work.

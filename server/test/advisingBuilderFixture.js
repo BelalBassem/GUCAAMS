@@ -100,6 +100,11 @@ export function builderFixture(t) {
               if (target && result[path]) result[path] = copy(store.get(target).find((value) => idOf(value) === idOf(result[path])) ?? null);
             }
           }
+          if (Model === SlotRequest) {
+            const { path } = typeof population === 'string' ? { path: population } : population;
+            if (path === 'advisor') result.advisor = copy(store.get(User).find((user) => idOf(user) === idOf(result.advisor)) ?? null);
+            if (path === 'response.decidedBy' && result.response) result.response.decidedBy = copy(store.get(User).find((user) => idOf(user) === idOf(result.response.decidedBy)) ?? null);
+          }
         }
         return lean ? result : Model.hydrate(result);
       };
@@ -137,6 +142,19 @@ export function builderFixture(t) {
     t.mock.method(Model, 'findOneAndUpdate', (filter, update) => query(() => {
       const row = store.get(Model).find((row) => matches(row, filter)); if (!row) return []; write(); apply(row, update); return [row];
     }, true));
+    if (Model === User) t.mock.method(User.collection, 'updateOne', async (filter, pipeline, options) => {
+      assert.equal(options.session, session);
+      const row = store.get(User).find((entry) => matches(entry, filter));
+      if (!row) return { matchedCount: 0 };
+      write();
+      const expression = pipeline[0].$set.pendingRequestTypes;
+      if (expression.$setUnion) row.pendingRequestTypes = [...new Set([...(row.pendingRequestTypes ?? []).filter((type) => type !== 'NONE'), 'SLOT_CHANGE'])];
+      else if (expression.$let) {
+        row.pendingRequestTypes = (row.pendingRequestTypes ?? []).filter((type) => type !== 'SLOT_CHANGE');
+        if (!row.pendingRequestTypes.length) row.pendingRequestTypes = ['NONE'];
+      } else throw new Error('Unsupported pending-request fixture update');
+      return { matchedCount: 1 };
+    });
     t.mock.method(Model.prototype, 'save', async function () { await this.validate(); write(); store.get(Model).push(copy(this.toObject())); return this; });
   }
   state.addCourse = ({ number = store.get(Course).length + 10, semester = 6, hours = [2, 2, 2], prerequisites = [], type = 'CORE', published = true } = {}) => {

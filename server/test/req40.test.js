@@ -6,6 +6,7 @@ import AcademicTerm from '../models/termModel.js';
 import Notification from '../models/notificationModel.js';
 import SlotChangeRequest from '../models/slotChangeRequestModel.js';
 import DraftSchedule from '../models/draftScheduleModel.js';
+import OfferingTermLock from '../models/offeringTermLockModel.js';
 import { advisingScheduleReader } from '../config/slotChangeSchedule.js';
 import { createSlotChangeRequest, getMySlotChangeOptions } from '../controllers/slotChangeRequestController.js';
 
@@ -21,12 +22,16 @@ const MATH301 = oid(6);
 const TUT_12 = oid(7);
 const LEC_3 = oid(8);
 
-const group = (groupId, groupNumber, day) => ({ groupId, groupNumber, meetings: [{ day, slot: 2, room: 'C7.201', weekPattern: 'EVERY_WEEK' }] });
+const group = (groupId, groupNumber, day, componentType = 'LECTURE') => ({ slots: [{
+  slotId: `slot:${groupId}:${componentType}`, sourceTemplateId: groupId,
+  sourceKind: componentType === 'LECTURE' ? 'LECTURE' : 'TUTORIAL', offeringId: oid(100), componentType,
+  groupNumber, day, slot: 2, room: 'C7.201', weekPattern: 'EVERY_WEEK',
+}] });
 const reviewSchedule = (overrides = {}) => ({
   id: SCHEDULE,
   status: 'READY_FOR_STUDENT_REVIEW',
   courses: [
-    { courseId: CSEN501, code: 'CSEN 501', name: 'Data Base I', components: { LECTURE: group(LEC_3, 3, 'Sunday'), TUTORIAL: group(TUT_12, 12, 'Saturday'), LAB: null } },
+    { courseId: CSEN501, code: 'CSEN 501', name: 'Data Base I', components: { LECTURE: group(LEC_3, 3, 'Sunday'), TUTORIAL: group(TUT_12, 12, 'Saturday', 'TUTORIAL'), LAB: null } },
     { courseId: MATH301, code: 'MATH 301', name: 'Mathematics III', components: { LECTURE: group(oid(9), 1, 'Monday') } },
   ],
   ...overrides,
@@ -43,10 +48,13 @@ const query = (value) => {
 
 function setup(t, { term = activeTerm(), schedule = reviewSchedule(), student = {}, pending = false, createError = null, notifyFails = false } = {}) {
   const studentDoc = { _id: STUDENT, fullName: 'Shahd Reda', email: 'shahd.reda@student.guc.edu.eg', studentId: '49-5939',
-    role: 'advising_student', assignedAdvisor: ADVISOR, ...student };
+    role: 'advising_student', isActive: true, assignedAdvisor: ADVISOR, ...student };
   const advisorDoc = { _id: ADVISOR, fullName: 'Dallal Abdelaziz', email: 'dallal.abdelaziz@guc.edu.eg' };
   t.mock.method(mongoose, 'startSession', async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }));
+  t.mock.method(OfferingTermLock, 'init', async () => {});
+  t.mock.method(OfferingTermLock, 'updateOne', async () => ({ matchedCount: 1 }));
   t.mock.method(User, 'findById', (id) => query(String(id) === String(STUDENT) ? studentDoc : String(id) === String(ADVISOR) ? advisorDoc : null));
+  t.mock.method(User, 'findOneAndUpdate', () => query(studentDoc));
   t.mock.method(AcademicTerm, 'findOne', () => query(term));
   t.mock.method(advisingScheduleReader, 'read', async () => schedule);
   t.mock.method(SlotChangeRequest, 'exists', () => query(pending ? { _id: oid(99) } : null));
@@ -105,8 +113,9 @@ test('a valid request is saved as Pending with a copy of the current slot', asyn
   assert.equal(String(saved.advisingSchedule), String(SCHEDULE));
   assert.equal(saved.courseCode, 'CSEN 501');
   assert.equal(saved.componentType, 'TUTORIAL');
-  assert.equal(saved.currentGroup.groupNumber, 12);
-  assert.equal(String(saved.currentGroup.groupId), String(TUT_12));
+  assert.equal(saved.currentSlots.length, 1);
+  assert.equal(saved.currentSlots[0].groupNumber, 12);
+  assert.equal(String(saved.currentSlots[0].sourceTemplateId), String(TUT_12));
   assert.equal(saved.note, 'Thursday would be better.');
   const { request } = res.body;
   assert.equal(request.status, 'PENDING');
@@ -200,7 +209,7 @@ test('options list the review-ready schedule with each component and its current
   assert.ok(res.body.advisingDeadline instanceof Date);
   const [csen, math] = res.body.courses;
   assert.deepEqual(csen.components.map((c) => c.type), ['LECTURE', 'TUTORIAL', 'LAB']);
-  assert.equal(csen.components[1].group.groupNumber, 12);
+  assert.equal(csen.components[1].slots[0].groupNumber, 12);
   assert.equal(csen.components[2].group, null);
   assert.deepEqual(math.components.map((c) => c.type), ['LECTURE']);
 });
