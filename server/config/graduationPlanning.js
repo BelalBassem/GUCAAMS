@@ -3,13 +3,15 @@ import { recommendedSemester } from './studentStanding.js';
 import { isElective } from './electiveProgress.js';
 import { ACADEMIC_STANDINGS, PASSING_GRADES, normalizeGermanGrade } from './studentGpa.js';
 
-// #103 - A graduation plan places courses in the next Spring, Summer and Winter terms after the active term.
-// Summer covers both Summer rounds. The terms are named by the plan; they need not exist yet.
-export const PLAN_SEASONS = ['Winter', 'Spring', 'Summer'];
+// #103 - A graduation plan places courses in the next Spring, Summer Round 1, Summer Round 2 and Winter terms after
+// the active term (team clarification, 13 November 2026: Summer is two rounds). The terms are named by the plan; they
+// need not exist yet.
+export const PLAN_SEASONS = ['Winter', 'Spring', 'Summer Round 1', 'Summer Round 2'];
 // Calendar order within a year: Spring (Feb), its makeup, Summer rounds, Summer makeup, Winter (Sep)
 const CALENDAR_POSITION = { Spring: 1, 'Spring Makeup': 2, 'Summer Round 1': 3, 'Summer Round 2': 4, 'Summer Makeup': 5, Winter: 6 };
-const PLAN_POSITION = { Spring: 1, Summer: 3, Winter: 6 };
-const PLAN_SEASON_OF = { Winter: 'Winter', Spring: 'Spring', 'Summer Round 1': 'Summer', 'Summer Round 2': 'Summer' };
+// Each Summer round allows 10 credit hours (team clarification, 13 November 2026)
+export const SUMMER_ROUND_LIMIT = 10;
+const isSummer = (season) => season.startsWith('Summer');
 
 const idOf = (value) => String(value?._id ?? value);
 export const creditHours = (course) => (course.lectureHours ?? 0) + (course.tutorialHours ?? 0) + (course.labHours ?? 0);
@@ -19,36 +21,40 @@ export function planningTerms(activeTermName) {
   if (!details) return null;
   const year = Number(activeTermName.slice(-4));
   const position = CALENDAR_POSITION[details.season];
-  return PLAN_SEASONS.map((season) => ({ season, year: PLAN_POSITION[season] > position ? year : year + 1 }))
-    .sort((a, b) => a.year - b.year || PLAN_POSITION[a.season] - PLAN_POSITION[b.season])
+  return PLAN_SEASONS.map((season) => ({ season, year: CALENDAR_POSITION[season] > position ? year : year + 1 }))
+    .sort((a, b) => a.year - b.year || CALENDAR_POSITION[a.season] - CALENDAR_POSITION[b.season])
     .map(({ season, year: termYear }) => ({ name: `${season} ${termYear}`, season }));
 }
-export const seasonOfPlanTerm = (name) => PLAN_SEASONS.find((season) => name.startsWith(`${season} `)) ?? null;
-
-// #59 standard allowances. Semesters 1-2 have no stated allowance and use the semester 3-4 value.
-// Probation students receive 25% fewer hours, rounded up.
-export function standardCreditLimit(semester, academicStanding) {
-  const standard = semester <= 4 ? 34 : semester <= 6 ? 30 : semester === 7 ? 28 : 24;
-  return academicStanding === ACADEMIC_STANDINGS.PROBATION ? Math.ceil(standard * 0.75) : standard;
+export function seasonOfPlanTerm(name) {
+  const season = deriveTermDetails(name)?.season;
+  return PLAN_SEASONS.includes(season) ? season : null;
 }
 
-// Each Winter or Spring moves the student one semester on. A Summer keeps the semester of the term before it.
-// The Summer limit is the standard allowance until a separate Summer limit is confirmed.
-// Separately approved limits (#83, #87) are not available yet.
+// #59 Probation students receive 25% fewer hours, rounded up
+const reduceOnProbation = (hours, academicStanding) => (academicStanding === ACADEMIC_STANDINGS.PROBATION ? Math.ceil(hours * 0.75) : hours);
+
+// #59 standard allowances. Semesters 1-2 have no stated allowance and use the semester 3-4 value.
+export function standardCreditLimit(semester, academicStanding) {
+  return reduceOnProbation(semester <= 4 ? 34 : semester <= 6 ? 30 : semester === 7 ? 28 : 24, academicStanding);
+}
+
+// Each Winter or Spring moves the student one semester on. A Summer round keeps the semester of the term before it.
+// Extra hours (#83, #87) are approved for the active term's schedule only, so they never raise a plan term's limit.
 export function termCreditLimits(terms, student) {
   let semester = student.currentSemester;
   return terms.map((term) => {
-    if (term.season !== 'Summer') semester += 1;
-    return { ...term, semester, creditLimit: standardCreditLimit(semester, student.academicStanding) };
+    if (!isSummer(term.season)) semester += 1;
+    const creditLimit = isSummer(term.season)
+      ? reduceOnProbation(SUMMER_ROUND_LIMIT, student.academicStanding)
+      : standardCreditLimit(semester, student.academicStanding);
+    return { ...term, semester, creditLimit };
   });
 }
 
-// Seasons a course can be placed in: those of its published offerings, plus its curriculum season
-// (odd recommended semesters are taught in Winter, even ones in Spring)
-export function placementSeasons(course, major, offeringTermNames = []) {
-  const seasons = new Set(offeringTermNames.map((name) => PLAN_SEASON_OF[deriveTermDetails(name)?.season]).filter(Boolean));
-  const semester = recommendedSemester(course, major);
-  if (Number.isInteger(semester) && semester > 0) seasons.add(semester % 2 ? 'Winter' : 'Spring');
+// Seasons a course can be placed in: those of its published offerings (#27). The catalogue has no season of its own;
+// a course's season comes from its offerings' terms (team clarification, 4 October 2026).
+export function placementSeasons(offeringTermNames = []) {
+  const seasons = new Set(offeringTermNames.map((name) => deriveTermDetails(name)?.season));
   return PLAN_SEASONS.filter((season) => seasons.has(season));
 }
 

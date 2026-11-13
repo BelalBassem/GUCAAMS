@@ -97,7 +97,7 @@ async function loadPlanningContext(student, planTermNames = null) {
     requirements: planRequirements({ student, courses, records,
       electivesToRegister: electiveProgress.configured ? electiveProgress.remainingToRegister : 0 }),
     catalogue: new Map(courses.map((course) => [idOf(course), course])),
-    seasonsByCourse: new Map(courses.map((course) => [idOf(course), placementSeasons(course, student.major, offeringTerms.get(idOf(course)))])),
+    seasonsByCourse: new Map(courses.map((course) => [idOf(course), placementSeasons(offeringTerms.get(idOf(course)))])),
     exitExamCourseId: approvedExitExam ? idOf(approvedExitExam.course) : null,
   };
 }
@@ -334,6 +334,7 @@ export async function submitGraduationPlan(req, res) {
 
 // #113 - Accept or reject a submitted plan with a response note. A rejected plan returns to its creating Advisor
 // as a private draft that can be corrected and submitted again; the note stays in the plan's reviews.
+// Acceptance confirms the student graduates within one year, which the extra-hours limit reads (#83).
 export async function decideGraduationPlan(req, res) {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Graduation plan not found' });
   const { error, value } = decisionSchema.validate(req.body);
@@ -348,9 +349,21 @@ export async function decideGraduationPlan(req, res) {
   const update = value.decision === 'ACCEPTED'
     ? { $set: { status: 'ACCEPTED' }, $push: { reviews: review } }
     : { $set: { status: 'DRAFT' }, $unset: { submittedAt: 1 }, $push: { reviews: review } };
-  // Matching the status makes a concurrent second decision fail instead of overwriting the first
-  const decided = await GraduationPlan.findOneAndUpdate({ _id: plan._id, status: 'SUBMITTED' }, update,
-    { returnDocument: 'after', runValidators: true }).populate('advisor', 'fullName email');
+  // Matching the status makes a concurrent second decision fail instead of overwriting the first.
+  // The plan and the student's graduation flag change together or not at all.
+  let decided;
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      decided = await GraduationPlan.findOneAndUpdate({ _id: plan._id, status: 'SUBMITTED' }, update,
+        { returnDocument: 'after', runValidators: true, session }).populate('advisor', 'fullName email');
+      if (decided && value.decision === 'ACCEPTED') {
+        await User.updateOne({ _id: student._id }, { $set: { graduatingWithinOneYear: true } }, { session });
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
   if (!decided) return res.status(409).json({ error: 'This graduation plan has already been decided' });
   res.json(serializePlan(decided, student, context));
 }
