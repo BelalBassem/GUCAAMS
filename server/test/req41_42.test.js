@@ -126,6 +126,7 @@ test('#41 - the advisor and the deciding staff member are filled in', async (t) 
 
 function setupWithdraw(t, { own = true, current = 'PENDING', stillPending = false, notifyFails = false, advisor = ADVISOR } = {}) {
   t.mock.method(mongoose, 'startSession', async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }));
+  t.mock.method(User, 'findOneAndUpdate', () => query(ME));
   const updates = [];
   t.mock.method(SlotChangeRequest, 'exists', (filter) => query(filter._id ? (own ? { _id: REQUEST } : null) : (stillPending ? { _id: oid(60) } : null)));
   t.mock.method(SlotChangeRequest, 'findOneAndUpdate', (filter, update) => {
