@@ -50,18 +50,31 @@ async function seed() {
     }
     console.log(`User ready: ${user.email} (ID: ${user._id})`);
 
-    // 2. Setup Wallet for this specific user
+    // 2. Dummy transactions. Amounts are always positive; the type gives the direction.
+    // Each one stores the balance it leaves, and the wallet ends on the last balanceAfter,
+    // so the stored balance always equals the history.
+    const dummyEntries = [
+      { amount: 1000, type: 'credit', description: 'Initial Account Funding' },
+      { amount: 150, type: 'debit', description: 'Course Registration Fee' },
+      { amount: 50, type: 'debit', description: 'Student Activity Fee' },
+      { amount: 200, type: 'credit', description: 'Academic Excellence Scholarship' },
+      { amount: 30, type: 'debit', description: 'Printing Services' },
+    ];
+    let runningBalance = 0;
+    const firstDate = Date.now() - dummyEntries.length * 24 * 60 * 60 * 1000;
+    const timeline = dummyEntries.map((entry, index) => {
+      runningBalance += entry.type === 'credit' ? entry.amount : -entry.amount;
+      const at = new Date(firstDate + index * 24 * 60 * 60 * 1000);
+      return { ...entry, balanceAfter: runningBalance, createdAt: at, updatedAt: at };
+    });
+
     let wallet = await Wallet.findOne({ userId: user._id });
     if (!wallet) {
       console.log('Creating wallet...');
-      wallet = await Wallet.create({
-        userId: user._id,
-        balance: 1000,
-        currency: 'EGP',
-      });
+      wallet = await Wallet.create({ userId: user._id, balance: runningBalance, currency: 'EGP' });
     } else {
       // Reset balance for consistent testing
-      wallet.balance = 1000;
+      wallet.balance = runningBalance;
       await wallet.save();
     }
     console.log(`Wallet ready. Balance set to: ${wallet.balance} ${wallet.currency}`);
@@ -70,45 +83,9 @@ async function seed() {
     console.log('Cleaning old dummy transactions and adding new ones...');
     await WalletTransaction.deleteMany({ userId: user._id });
 
-    const dummyTransactions = [
-      {
-        walletId: wallet._id,
-        userId: user._id,
-        amount: 1000,
-        type: 'credit',
-        description: 'Initial Account Funding',
-      },
-      {
-        walletId: wallet._id,
-        userId: user._id,
-        amount: -150,
-        type: 'debit',
-        description: 'Course Registration Fee',
-      },
-      {
-        walletId: wallet._id,
-        userId: user._id,
-        amount: -50,
-        type: 'debit',
-        description: 'Student Activity Fee',
-      },
-      {
-        walletId: wallet._id,
-        userId: user._id,
-        amount: 200,
-        type: 'credit',
-        description: 'Academic Excellence Scholarship',
-      },
-      {
-        walletId: wallet._id,
-        userId: user._id,
-        amount: -30,
-        type: 'debit',
-        description: 'Printing Services',
-      },
-    ];
-
-    await WalletTransaction.insertMany(dummyTransactions);
+    const dummyTransactions = timeline.map((entry) => ({ walletId: wallet._id, userId: user._id, ...entry }));
+    // timestamps:false keeps the explicit dates, so the history has a real order.
+    await WalletTransaction.insertMany(dummyTransactions, { timestamps: false });
     console.log(`${dummyTransactions.length} transactions added successfully!`);
 
     console.log('\n==================================================');
