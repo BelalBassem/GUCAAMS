@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import User from '../models/userModel.js';
+import AcademicTerm from '../models/termModel.js';
 import ScheduleActivity, { SCHEDULE_ACTIONS } from '../models/scheduleActivityModel.js';
 
 // #123: read-only schedule activity history (Coordinators and Administrators).
@@ -7,7 +8,8 @@ import ScheduleActivity, { SCHEDULE_ACTIONS } from '../models/scheduleActivityMo
 // transaction as processing or reopening; this service never creates, edits or deletes them.
 //
 // Prepared for #124 (filter by action and date range) and #125 (search by student ID,
-// staff name or staff email). Input is expected to be validated by the controller first.
+// staff name or staff email). #126 exports the same entries as CSV.
+// Input is expected to be validated by the controller first.
 
 export { SCHEDULE_ACTIONS };
 
@@ -71,15 +73,93 @@ export function toActivityEntry(entry, studentsById = new Map()) {
   };
 }
 
-// GET /schedule-activity: every matching entry, newest first, as { entries }.
-export async function listScheduleActivity(query = {}) {
+const LIST_FIELDS = 'student action scheduleRevision performedBy reason createdAt';
+
+// The matching entries, newest first, with their students' names and student IDs. Shared by the list
+// and the export, so both apply exactly the same filters, search and order. Reads only.
+async function readActivity(query, fields) {
   const filter = await scheduleActivityFilter(query);
-  const rows = await ScheduleActivity.find(filter)
-    .select('student action scheduleRevision performedBy reason createdAt')
-    .sort({ createdAt: -1, _id: -1 })
-    .lean();
+  const rows = await ScheduleActivity.find(filter).select(fields).sort({ createdAt: -1, _id: -1 }).lean();
   const ids = [...new Set(rows.map((row) => String(row.student)))];
   const students = ids.length ? await User.find({ _id: { $in: ids } }).select('fullName studentId').lean() : [];
-  const studentsById = new Map(students.map((student) => [String(student._id), student]));
+  return { rows, studentsById: new Map(students.map((student) => [String(student._id), student])) };
+}
+
+// GET /schedule-activity: every matching entry, newest first, as { entries }.
+export async function listScheduleActivity(query = {}) {
+  const { rows, studentsById } = await readActivity(query, LIST_FIELDS);
   return { entries: rows.map((row) => toActivityEntry(row, studentsById)) };
+}
+
+// ---- #126: export the displayed history as CSV
+
+export const ACTIVITY_CSV_COLUMNS = Object.freeze(['Student ID', 'Student name', 'Academic term', 'Action',
+  'Schedule version', 'Staff name', 'Staff GUC email', 'Staff role', 'Date and time', 'Reopening reason']);
+const ACTION_LABELS = Object.freeze({ PROCESSED: 'Processed', REOPENED: 'Reopened' });
+const ROLE_LABELS = Object.freeze({ advisor: 'Advisor', coordinator: 'Coordinator' });
+// Written as an escape so the byte order mark stays visible in the source.
+const UTF8_BOM = '\u{FEFF}';
+
+// One formatter for Cairo local time on a 24-hour clock, created once and reused for every row.
+const CAIRO_FORMAT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+// The parts of a moment in Cairo local time.
+function cairoParts(date) {
+  return Object.fromEntries(CAIRO_FORMAT.formatToParts(date).map((part) => [part.type, part.value]));
+}
+
+// 'YYYY-MM-DD HH:mm' in Cairo time; empty for a missing or invalid date.
+export function formatCairoDateTime(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (value == null || !Number.isFinite(date.getTime())) return '';
+  const { year, month, day, hour, minute } = cairoParts(date);
+  return `${year}-${month}-${day} ${hour}:${minute}`;
+}
+
+// schedule-activity-history-YYYY-MM-DD.csv, dated by the export day in Cairo.
+export function scheduleActivityFileName(now = new Date()) {
+  const { year, month, day } = cairoParts(now);
+  return `schedule-activity-history-${year}-${month}-${day}.csv`;
+}
+
+// One CSV cell. Text that a spreadsheet would run as a formula (starting with =, +, -, @, tab or
+// carriage return, also after leading spaces) is prefixed with an apostrophe so it stays plain text.
+// Every cell is quoted and inner quotes are doubled, so commas and line breaks stay inside the cell.
+export function csvCell(value) {
+  if (value == null) return '""';
+  let text = String(value);
+  if (typeof value === 'string' && /^[\s]*[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+// The CSV text: a UTF-8 byte order mark (so Excel reads Arabic names correctly), the header row,
+// then one row per entry, with CRLF line endings.
+export function toActivityCsv(entries, termNamesById = new Map()) {
+  const rows = entries.map((entry) => [
+    entry.student.studentId,
+    entry.student.fullName,
+    termNamesById.get(String(entry.academicTerm)) ?? null,
+    ACTION_LABELS[entry.action] ?? entry.action,
+    entry.version,
+    entry.staff.fullName,
+    entry.staff.email,
+    ROLE_LABELS[entry.staff.role] ?? entry.staff.role,
+    formatCairoDateTime(entry.at),
+    entry.reason,
+  ]);
+  return `${UTF8_BOM}${[ACTIVITY_CSV_COLUMNS, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`;
+}
+
+// GET /schedule-activity/export: the same entries as the list for the same query, newest first,
+// as { fileName, content }. Term names are read in one query; the JSON list is unchanged.
+export async function exportScheduleActivityCsv(query = {}, now = new Date()) {
+  const { rows, studentsById } = await readActivity(query, `${LIST_FIELDS} academicTerm`);
+  const termIds = [...new Set(rows.map((row) => String(row.academicTerm)).filter((id) => id !== 'undefined' && id !== 'null'))];
+  const terms = termIds.length ? await AcademicTerm.find({ _id: { $in: termIds } }).select('name').lean() : [];
+  const termNamesById = new Map(terms.map((term) => [String(term._id), term.name]));
+  const entries = rows.map((row) => ({ ...toActivityEntry(row, studentsById), academicTerm: row.academicTerm }));
+  return { fileName: scheduleActivityFileName(now), content: toActivityCsv(entries, termNamesById) };
 }

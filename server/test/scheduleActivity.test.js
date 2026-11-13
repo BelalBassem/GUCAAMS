@@ -3,13 +3,16 @@ import test, { after } from 'node:test';
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import User from '../models/userModel.js';
+import AcademicTerm from '../models/termModel.js';
 import ScheduleActivity from '../models/scheduleActivityModel.js';
 import router from '../routes/scheduleActivityRoutes.js';
-import { listScheduleActivityHandler } from '../controllers/scheduleActivityController.js';
-import { scheduleActivityFilter, toActivityEntry } from '../controllers/scheduleActivityService.js';
+import { exportScheduleActivityHandler, listScheduleActivityHandler } from '../controllers/scheduleActivityController.js';
+import {
+  ACTIVITY_CSV_COLUMNS, csvCell, formatCairoDateTime, scheduleActivityFileName, scheduleActivityFilter, toActivityCsv, toActivityEntry,
+} from '../controllers/scheduleActivityService.js';
 
 // Run with: node --import ./test/noDatabase.js --test test/scheduleActivity.test.js
-// #123 schedule activity history (read-only), #124 action and date filters, #125 search.
+// #123 schedule activity history (read-only), #124 action and date filters, #125 search, #126 CSV export.
 // Models are mocked with an in-memory evaluator for the filters the service sends; no database is used.
 
 const SECRET = 'schedule-activity-test-secret';
@@ -28,6 +31,7 @@ const DELETED_STUDENT = oid(3);
 const ADVISOR_ACCOUNT = { _id: oid(10), fullName: 'Dallal Renamed', email: 'new.address@guc.edu.eg', role: 'advisor' };
 const USERS = [STUDENT_A, STUDENT_B, ADVISOR_ACCOUNT];
 const TERM = oid(20);
+const TERMS = [{ _id: TERM, name: 'Winter 2026' }];
 
 const ADVISOR_SNAPSHOT = { user: oid(10), fullName: 'Dallal Abdelaziz', email: 'dallal.abdelaziz@guc.edu.eg', role: 'advisor' };
 const COORDINATOR_SNAPSHOT = { user: oid(11), fullName: 'Marwa Ezzat', email: 'marwa.ezzat@guc.edu.eg', role: 'coordinator' };
@@ -111,8 +115,13 @@ function fakeQuery(value, calls = [], failure = null) {
 const WRITE_METHODS = ['create', 'insertMany', 'updateOne', 'updateMany', 'replaceOne', 'findOneAndUpdate',
   'findByIdAndUpdate', 'findOneAndReplace', 'deleteOne', 'deleteMany', 'findOneAndDelete', 'findByIdAndDelete', 'bulkWrite'];
 
-function setup(t, { rows = ENTRIES, users = USERS, findError = null, userFindError = null, accounts = [] } = {}) {
-  const calls = { find: [], findChain: [], userFind: [], userChain: [], distinct: [], writes: [] };
+function setup(t, { rows = ENTRIES, users = USERS, terms = TERMS, findError = null, userFindError = null,
+  termFindError = null, accounts = [] } = {}) {
+  const calls = { find: [], findChain: [], userFind: [], userChain: [], distinct: [], termFind: [], termChain: [], writes: [] };
+  t.mock.method(AcademicTerm, 'find', (filter) => {
+    calls.termFind.push(filter);
+    return fakeQuery(terms.filter((term) => matches(term, filter)), calls.termChain, termFindError);
+  });
   t.mock.method(ScheduleActivity, 'find', (filter) => {
     calls.find.push(filter);
     return fakeQuery(rows.filter((row) => matches(row, filter)), calls.findChain, findError);
@@ -126,7 +135,7 @@ function setup(t, { rows = ENTRIES, users = USERS, findError = null, userFindErr
     return fakeQuery(users.filter((user) => matches(user, filter)), calls.userChain, userFindError);
   });
   t.mock.method(User, 'findById', (id) => fakeQuery(accounts.find((account) => String(account._id) === String(id)) ?? null));
-  for (const model of [ScheduleActivity, User]) {
+  for (const model of [ScheduleActivity, User, AcademicTerm]) {
     for (const method of WRITE_METHODS) {
       if (typeof model[method] !== 'function') continue;
       t.mock.method(model, method, () => { calls.writes.push(`${model.modelName}.${method}`); throw new Error('Writes are forbidden'); });
@@ -137,8 +146,10 @@ function setup(t, { rows = ENTRIES, users = USERS, findError = null, userFindErr
 }
 
 function response() {
-  return { statusCode: 200, body: undefined,
+  return { statusCode: 200, body: undefined, headers: {},
     status(code) { this.statusCode = code; return this; },
+    set(name, value) { this.headers[name.toLowerCase()] = value; return this; },
+    send(body) { this.body = body; return this; },
     json(body) { this.body = body; return this; } };
 }
 
@@ -163,16 +174,16 @@ function expectInvalid(res, label) {
 
 // ---- routes, authentication and authorization
 
-const routeLayer = () => router.stack.find((layer) => layer.route?.path === '/' && layer.route.methods.get);
+const routeLayer = (path = '/') => router.stack.find((layer) => layer.route?.path === path && layer.route.methods.get);
 
 const account = (n, role, overrides = {}) => ({ _id: oid(n), role, isActive: true, tokenVersion: 0, fullName: `User ${n}`, ...overrides });
 const tokenFor = (user) => jwt.sign({ sub: String(user._id), ver: 0 }, SECRET);
 
-// Runs the real middleware chain of GET / in order, stopping where a layer answers.
-async function runRoute(headers = {}, query = {}) {
+// Runs the real middleware chain of GET <path> in order, stopping where a layer answers.
+async function runRoute(headers = {}, query = {}, path = '/') {
   const req = { query, params: {}, get: (name) => headers[name.toLowerCase()] };
   const res = response();
-  for (const { handle } of routeLayer().route.stack) {
+  for (const { handle } of routeLayer(path).route.stack) {
     let proceed = false;
     let failure;
     await handle(req, res, (error) => { proceed = true; failure = error; });
@@ -182,22 +193,25 @@ async function runRoute(headers = {}, query = {}) {
   return res;
 }
 
-test('routes: only GET / is registered; there are no write routes', () => {
+test('routes: only GET / and GET /export are registered; there are no write routes', () => {
   const routes = router.stack.filter((layer) => layer.route);
-  assert.equal(routes.length, 1);
-  assert.equal(routes[0].route.path, '/');
-  assert.deepEqual(Object.keys(routes[0].route.methods).filter((method) => routes[0].route.methods[method]), ['get']);
+  assert.deepEqual(routes.map((layer) => layer.route.path), ['/', '/export']);
+  for (const layer of routes) {
+    assert.deepEqual(Object.keys(layer.route.methods).filter((method) => layer.route.methods[method]), ['get'], layer.route.path);
+  }
 });
 
-test('routes: Coordinators and Administrators pass the role check; Advisors, students and other staff are refused', () => {
-  const roleCheck = routeLayer().route.stack[1].handle;
-  for (const [role, allowed] of [['coordinator', true], ['administrator', true], ['advisor', false],
-    ['advising_student', false], ['normal_student', false], ['staff', false]]) {
-    let passed = false;
-    const res = response();
-    roleCheck({ user: { role } }, res, () => { passed = true; });
-    assert.equal(passed, allowed, role);
-    if (!allowed) assert.equal(res.statusCode, 403, role);
+test('routes: on both routes Coordinators and Administrators pass the role check; Advisors, students and other staff are refused', () => {
+  for (const path of ['/', '/export']) {
+    const roleCheck = routeLayer(path).route.stack[1].handle;
+    for (const [role, allowed] of [['coordinator', true], ['administrator', true], ['advisor', false],
+      ['advising_student', false], ['normal_student', false], ['staff', false]]) {
+      let passed = false;
+      const res = response();
+      roleCheck({ user: { role } }, res, () => { passed = true; });
+      assert.equal(passed, allowed, `${path} ${role}`);
+      if (!allowed) assert.equal(res.statusCode, 403, `${path} ${role}`);
+    }
   }
 });
 
@@ -483,4 +497,273 @@ test('a failed student lookup goes to the error handler and sends no response', 
   const { res, nextError } = await callRaw(listScheduleActivityHandler, { query: {} });
   assert.equal(nextError, failure);
   assert.equal(res.body, undefined);
+});
+
+// ---- #126 CSV export
+
+const BOM = String.fromCharCode(0xfeff);
+const HEADER_LINE = '"Student ID","Student name","Academic term","Action","Schedule version","Staff name","Staff GUC email","Staff role","Date and time","Reopening reason"';
+
+async function exportCsv(query = {}) {
+  const { res, nextError } = await callRaw(exportScheduleActivityHandler, { query });
+  if (nextError) throw nextError;
+  return res;
+}
+
+// A strict RFC 4180 reader: quoted cells may hold commas, doubled quotes and line breaks.
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quoted) {
+      if (char === '"' && text[i + 1] === '"') { cell += '"'; i += 1; } else if (char === '"') quoted = false;
+      else cell += char;
+    } else if (char === '"') quoted = true;
+    else if (char === ',') { row.push(cell); cell = ''; }
+    else if (char === '\r' && text[i + 1] === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; i += 1; }
+    else cell += char;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+// The parsed rows of a CSV response, after checking its single leading byte order mark.
+function csvRows(content) {
+  assert.equal(typeof content, 'string');
+  assert.equal(content.charCodeAt(0), 0xfeff);
+  assert.notEqual(content.charCodeAt(1), 0xfeff);
+  return parseCsv(content.slice(1));
+}
+
+test('#126 the header row has the 10 agreed columns in the agreed order', async (t) => {
+  setup(t);
+  assert.deepEqual([...ACTIVITY_CSV_COLUMNS], ['Student ID', 'Student name', 'Academic term', 'Action', 'Schedule version',
+    'Staff name', 'Staff GUC email', 'Staff role', 'Date and time', 'Reopening reason']);
+  const res = await exportCsv();
+  assert.equal(res.body.slice(1).split('\r\n')[0], HEADER_LINE);
+  assert.deepEqual(csvRows(res.body)[0], [...ACTIVITY_CSV_COLUMNS]);
+});
+
+test('#126 one row per entry, newest first, with term names, labels and Cairo times', async (t) => {
+  setup(t);
+  const [, ...rows] = csvRows((await exportCsv()).body);
+  const dallal = ['Dallal Abdelaziz', 'dallal.abdelaziz@guc.edu.eg', 'Advisor'];
+  const marwa = ['Marwa Ezzat', 'marwa.ezzat@guc.edu.eg', 'Coordinator'];
+  assert.deepEqual(rows, [
+    ['61-1234', 'Omar Hany', 'Winter 2026', 'Reopened', '3', ...dallal, '2026-11-13 00:00', 'Wrong tutorial'],
+    ['49-5939', 'Shahd Reda', 'Winter 2026', 'Processed', '6', ...marwa, '2026-11-12 23:59', ''],
+    ['61-1234', 'Omar Hany', 'Winter 2026', 'Processed', '2', ...marwa, '2026-11-12 23:59', ''],
+    ['49-5939', 'Shahd Reda', 'Winter 2026', 'Reopened', '5', ...marwa, '2026-11-11 00:30', 'Makeup result changed'],
+    ['49-5939', 'Shahd Reda', 'Winter 2026', 'Processed', '4', ...dallal, '2026-11-10 10:00', ''],
+    // The deleted student keeps the row, with empty student cells.
+    ['', '', 'Winter 2026', 'Processed', '1', ...dallal, '2026-11-09 12:00', ''],
+  ]);
+});
+
+test('#126 the file starts with one UTF-8 byte order mark and uses CRLF line endings throughout', async (t) => {
+  setup(t);
+  const { body } = await exportCsv();
+  assert.equal(body.charCodeAt(0), 0xfeff);
+  assert.ok(body.startsWith(`${BOM}${HEADER_LINE}\r\n`));
+  assert.equal(body.split(BOM).length, 2, 'exactly one byte order mark');
+  assert.ok(body.endsWith('\r\n'));
+  assert.ok(!body.endsWith('\r\n\r\n'));
+  assert.equal(body.replace(/\r\n/g, '').includes('\n'), false, 'no bare LF');
+  assert.equal(body.replace(/\r\n/g, '').includes('\r'), false, 'no bare CR');
+  assert.equal(body.slice(1).split('\r\n').length, ENTRIES.length + 2, 'header, six rows and the final line ending');
+});
+
+test('#126 escaping: commas, quotes and line breaks stay inside one cell', async (t) => {
+  assert.equal(csvCell('Ezzat, Marwa'), '"Ezzat, Marwa"');
+  assert.equal(csvCell('say "hi"'), '"say ""hi"""');
+  assert.equal(csvCell('line 1\r\nline 2\nline 3'), '"line 1\r\nline 2\nline 3"');
+  assert.equal(csvCell(null), '""');
+  assert.equal(csvCell(undefined), '""');
+  assert.equal(csvCell(7), '"7"');
+  assert.equal(csvCell(''), '""');
+  const reason = 'Moved to "T2", then back\r\nSee note\nLine 3';
+  setup(t, { rows: [entry(301, STUDENT_A._id, 'REOPENED', 7, { ...COORDINATOR_SNAPSHOT, fullName: 'Ezzat, Marwa' }, '2026-11-12T08:00:00Z', reason)] });
+  const { body } = await exportCsv();
+  assert.ok(body.includes('"Ezzat, Marwa"'));
+  assert.ok(body.includes('"Moved to ""T2"", then back\r\nSee note\nLine 3"'));
+  const [, ...rows] = csvRows(body);
+  assert.equal(rows.length, 1, 'line breaks inside a cell do not start a new row');
+  assert.deepEqual(rows[0], ['49-5939', 'Shahd Reda', 'Winter 2026', 'Reopened', '7', 'Ezzat, Marwa', 'marwa.ezzat@guc.edu.eg',
+    'Coordinator', '2026-11-12 10:00', reason]);
+});
+
+test('#126 formula injection: =, +, -, @, tab and CR are neutralised, also after leading whitespace', async (t) => {
+  for (const value of ['=1+1', '+1', '-1', '@SUM(A1)', '  =cmd', '   @cmd', '\t=cmd', '\n=cmd', '\tabc', '\rabc', ' \t -x']) {
+    assert.equal(csvCell(value), `"'${value.replace(/"/g, '""')}"`, JSON.stringify(value));
+  }
+  for (const value of ['Normal text', '49-5939', 'a=b', 'name@guc.edu.eg', '2026-11-12 23:59', 'Coordinator']) {
+    assert.equal(csvCell(value), `"${value}"`, JSON.stringify(value));
+  }
+  assert.equal(csvCell(-1), '"-1"', 'numbers are not text formulas');
+  setup(t, { rows: [entry(302, STUDENT_B._id, 'REOPENED', 8,
+    { ...ADVISOR_SNAPSHOT, fullName: '=HYPERLINK("http://evil.example","x")', email: '@evil.example' },
+    '2026-11-12T08:00:00Z', '  +SUM(1,2)')] });
+  const { body } = await exportCsv();
+  assert.ok(body.includes('"\'=HYPERLINK(""http://evil.example"",""x"")"'));
+  const [, row] = csvRows(body);
+  assert.equal(row[5], '\'=HYPERLINK("http://evil.example","x")');
+  assert.equal(row[6], '\'@evil.example');
+  assert.equal(row[9], '\'  +SUM(1,2)');
+  assert.equal(row[0], '61-1234', 'an ordinary student ID is unchanged');
+});
+
+test('#126 date and time are Cairo local time, YYYY-MM-DD HH:mm on a 24-hour clock', () => {
+  assert.equal(formatCairoDateTime(new Date('2026-11-12T21:59:00Z')), '2026-11-12 23:59');
+  assert.equal(formatCairoDateTime(new Date('2026-11-12T22:00:00Z')), '2026-11-13 00:00');
+  assert.equal(formatCairoDateTime(new Date('2026-11-10T22:30:00Z')), '2026-11-11 00:30');
+  assert.equal(formatCairoDateTime(new Date('2026-11-09T10:00:00Z')), '2026-11-09 12:00');
+  assert.equal(formatCairoDateTime(new Date('2026-11-09T13:05:00Z')), '2026-11-09 15:05');
+  assert.equal(formatCairoDateTime('2026-11-12T21:59:00Z'), '2026-11-12 23:59', 'a date string is accepted');
+  for (const value of [null, undefined, 'not a date', new Date(Number.NaN)]) assert.equal(formatCairoDateTime(value), '', String(value));
+});
+
+test('#126 the file name is schedule-activity-history-YYYY-MM-DD.csv, dated by the Cairo export day', () => {
+  assert.equal(scheduleActivityFileName(new Date('2026-11-12T21:59:00Z')), 'schedule-activity-history-2026-11-12.csv');
+  assert.equal(scheduleActivityFileName(new Date('2026-11-12T22:00:00Z')), 'schedule-activity-history-2026-11-13.csv', 'Cairo date, not UTC');
+  assert.match(scheduleActivityFileName(), /^schedule-activity-history-\d{4}-\d{2}-\d{2}\.csv$/);
+});
+
+test('#126 actions and staff roles are written as labels; unknown values are kept as stored', () => {
+  const base = { student: { studentId: '49-5939', fullName: 'Shahd Reda' }, version: 1, academicTerm: TERM,
+    at: new Date('2026-11-12T08:00:00Z'), reason: null };
+  const staff = (role) => ({ fullName: 'Staff', email: 'staff@guc.edu.eg', role });
+  const content = toActivityCsv([
+    { ...base, action: 'PROCESSED', staff: staff('advisor') },
+    { ...base, action: 'REOPENED', staff: staff('coordinator') },
+    { ...base, action: 'SOMETHING_ELSE', staff: staff('staff') },
+  ], new Map([[String(TERM), 'Winter 2026']]));
+  const [, ...rows] = csvRows(content);
+  assert.deepEqual(rows.map((row) => [row[3], row[7]]), [['Processed', 'Advisor'], ['Reopened', 'Coordinator'], ['SOMETHING_ELSE', 'staff']]);
+});
+
+test('#126 the export contains exactly the entries the history list shows for the same filters and search', async (t) => {
+  setup(t);
+  const queries = [
+    {},
+    { studentId: String(STUDENT_A._id) },
+    { action: 'REOPENED' },
+    { fromDate: '2026-11-11', toDate: '2026-11-12' },
+    { search: 'marwa' },
+    { search: '49-5939', fromDate: '2026-11-11' },
+    { studentId: String(STUDENT_B._id), search: 'dallal' },
+    { search: 'DALLAL.ABDELAZIZ@GUC.EDU.EG', action: 'PROCESSED', toDate: '2026-11-10' },
+    { search: 'nobody-matches-this' },
+  ];
+  for (const query of queries) {
+    const listed = (await list(query)).body.entries.map((row) => [row.student.studentId ?? '', String(row.version)]);
+    const exported = csvRows((await exportCsv(query)).body).slice(1).map((row) => [row[0], row[4]]);
+    assert.deepEqual(exported, listed, JSON.stringify(query));
+  }
+});
+
+test('#126 invalid queries are refused exactly like the list, with no read and no CSV', async (t) => {
+  const calls = setup(t);
+  for (const query of [{ fromDate: '2026-02-30' }, { fromDate: '2026-11-13', toDate: '2026-11-12' }, { action: 'processed' },
+    { studentId: '49-5939' }, { page: '1' }, { search: 'x'.repeat(101) }]) {
+    const res = await exportCsv(query);
+    expectInvalid(res, JSON.stringify(query));
+    assert.deepEqual(res.headers, {}, JSON.stringify(query));
+  }
+  assert.equal(calls.find.length, 0);
+});
+
+test('#126 HTTP response: text/csv in UTF-8, downloaded as an attachment with the dated file name', async (t) => {
+  setup(t);
+  const before = scheduleActivityFileName();
+  const res = await exportCsv();
+  const after = scheduleActivityFileName();
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.headers['content-type'], 'text/csv; charset=utf-8');
+  const [, fileName] = res.headers['content-disposition'].match(/^attachment; filename="([^"]+)"$/) ?? [];
+  assert.ok([before, after].includes(fileName), res.headers['content-disposition']);
+  assert.equal(typeof res.body, 'string');
+  assert.equal(res.body.charCodeAt(0), 0xfeff);
+});
+
+test('#126 full route: Coordinators and Administrators download; Advisors and students get 403; no token gets 401', async (t) => {
+  const allowed = [account(40, 'coordinator'), account(41, 'administrator')];
+  const refused = [account(42, 'advisor'), account(43, 'advising_student'), account(44, 'normal_student')];
+  const calls = setup(t, { accounts: [...allowed, ...refused] });
+  for (const user of refused) {
+    const res = await runRoute({ authorization: `Bearer ${tokenFor(user)}` }, {}, '/export');
+    assert.equal(res.statusCode, 403, user.role);
+    assert.equal(res.headers['content-type'], undefined, user.role);
+  }
+  assert.equal((await runRoute({}, {}, '/export')).statusCode, 401);
+  assert.equal((await runRoute({ authorization: 'Bearer not-a-token' }, {}, '/export')).statusCode, 401);
+  assert.equal(calls.find.length, 0, 'nothing is read before access is granted');
+  for (const user of allowed) {
+    const res = await runRoute({ authorization: `Bearer ${tokenFor(user)}` }, { action: 'REOPENED' }, '/export');
+    assert.equal(res.statusCode, 200, user.role);
+    assert.equal(res.headers['content-type'], 'text/csv; charset=utf-8', user.role);
+    assert.deepEqual(csvRows(res.body).slice(1).map((row) => row[4]), ['3', '5'], user.role);
+  }
+});
+
+test('#126 an empty history exports the byte order mark and the header row only, with no extra lookups', async (t) => {
+  const calls = setup(t, { rows: [] });
+  const res = await exportCsv();
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body, `${BOM}${HEADER_LINE}\r\n`);
+  assert.deepEqual(csvRows(res.body), [[...ACTIVITY_CSV_COLUMNS]]);
+  assert.equal(calls.userFind.length, 0);
+  assert.equal(calls.termFind.length, 0);
+});
+
+test('#126 term names are read once for the distinct terms; a missing term leaves an empty cell; the list never reads terms', async (t) => {
+  const spring = oid(21);
+  const missing = oid(22);
+  const rows = [
+    { ...ENTRIES[0], academicTerm: TERM },
+    { ...ENTRIES[1], academicTerm: spring },
+    { ...ENTRIES[2], academicTerm: missing },
+    { ...ENTRIES[3], academicTerm: TERM },
+  ];
+  const calls = setup(t, { rows, terms: [...TERMS, { _id: spring, name: 'Spring 2027' }] });
+  const listed = await list();
+  assert.equal(calls.termFind.length, 0);
+  assert.ok(listed.body.entries.every((row) => !('academicTerm' in row)), 'the JSON list is unchanged');
+  const [, ...exported] = csvRows((await exportCsv()).body);
+  assert.deepEqual(exported.map((row) => row[2]), ['Winter 2026', '', 'Spring 2027', 'Winter 2026']);
+  assert.equal(calls.termFind.length, 1);
+  assert.deepEqual([...calls.termFind[0]._id.$in].sort(), [String(TERM), String(spring), String(missing)].sort());
+  assert.deepEqual(calls.termChain.find((row) => row[0] === 'select'), ['select', 'name']);
+});
+
+test('#126 read-only: exporting never writes and leaves stored entries unchanged', async (t) => {
+  const calls = setup(t);
+  const before = JSON.stringify(ENTRIES);
+  await exportCsv();
+  await exportCsv({ studentId: String(STUDENT_A._id), action: 'PROCESSED' });
+  await exportCsv({ search: 'marwa', fromDate: '2026-11-10', toDate: '2026-11-13' });
+  await exportCsv({ fromDate: '2026-11-13', toDate: '2026-11-12' });
+  assert.deepEqual(calls.writes, []);
+  assert.equal(JSON.stringify(ENTRIES), before);
+  assert.equal(calls.find.length, 3);
+});
+
+test('#126 a failed history read goes to the error handler with no CSV and no download headers', async (t) => {
+  const failure = new Error('read failed');
+  setup(t, { findError: failure });
+  const { res, nextError } = await callRaw(exportScheduleActivityHandler, { query: {} });
+  assert.equal(nextError, failure);
+  assert.equal(res.body, undefined);
+  assert.deepEqual(res.headers, {});
+});
+
+test('#126 a failed term lookup goes to the error handler with no CSV and no download headers', async (t) => {
+  const failure = new Error('term read failed');
+  setup(t, { termFindError: failure });
+  const { res, nextError } = await callRaw(exportScheduleActivityHandler, { query: {} });
+  assert.equal(nextError, failure);
+  assert.equal(res.body, undefined);
+  assert.deepEqual(res.headers, {});
 });

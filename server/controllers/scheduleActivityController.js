@@ -1,7 +1,7 @@
 import Joi from 'joi';
-import { listScheduleActivity, SCHEDULE_ACTIONS } from './scheduleActivityService.js';
+import { exportScheduleActivityCsv, listScheduleActivity, SCHEDULE_ACTIONS } from './scheduleActivityService.js';
 
-// #123-125: schedule activity history (processing and reopening), read-only.
+// #123-126: schedule activity history (processing and reopening), read-only, with a CSV export.
 // Coordinators and Administrators; the route applies the role check.
 
 const objectId = Joi.string().trim().hex().length(24);
@@ -19,18 +19,49 @@ const listSchema = Joi.object({
   search: Joi.string().trim().max(100).allow(''),
 }).unknown(false);
 
+// The validated query shared by the list and the export, or null after a 400 INVALID_QUERY was sent.
+function validatedQuery(req, res) {
+  const { error, value } = listSchema.validate(req.query ?? {});
+  if (error) {
+    res.status(400).json({ error: error.details[0].message, code: 'INVALID_QUERY' });
+    return null;
+  }
+  if (value.fromDate && value.toDate && value.fromDate > value.toDate) {
+    res.status(400).json({ error: 'fromDate must be on or before toDate', code: 'INVALID_QUERY' });
+    return null;
+  }
+  return value;
+}
+
+// Service errors that carry an HTTP status and code are returned as they are; anything else goes to next().
+function handleServiceError(serviceError, res, next) {
+  if (serviceError.status && serviceError.code) return res.status(serviceError.status).json({ error: serviceError.message, code: serviceError.code });
+  return next(serviceError);
+}
+
 // GET /api/schedule-activity?studentId=&action=&fromDate=&toDate=&search=
 // Every matching entry, newest first: { entries }.
 export async function listScheduleActivityHandler(req, res, next) {
-  const { error, value } = listSchema.validate(req.query ?? {});
-  if (error) return res.status(400).json({ error: error.details[0].message, code: 'INVALID_QUERY' });
-  if (value.fromDate && value.toDate && value.fromDate > value.toDate) {
-    return res.status(400).json({ error: 'fromDate must be on or before toDate', code: 'INVALID_QUERY' });
-  }
+  const value = validatedQuery(req, res);
+  if (!value) return undefined;
   try {
     return res.json(await listScheduleActivity(value));
   } catch (listError) {
-    if (listError.status && listError.code) return res.status(listError.status).json({ error: listError.message, code: listError.code });
-    return next(listError);
+    return handleServiceError(listError, res, next);
+  }
+}
+
+// #126: GET /api/schedule-activity/export?studentId=&action=&fromDate=&toDate=&search=
+// The same entries as the list for the same query, as a CSV download (UTF-8 with a byte order mark).
+export async function exportScheduleActivityHandler(req, res, next) {
+  const value = validatedQuery(req, res);
+  if (!value) return undefined;
+  try {
+    const { fileName, content } = await exportScheduleActivityCsv(value);
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="${fileName}"`);
+    return res.send(content);
+  } catch (exportError) {
+    return handleServiceError(exportError, res, next);
   }
 }
