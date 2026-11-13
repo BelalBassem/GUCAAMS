@@ -40,7 +40,7 @@ export async function getTransactionHistory(req, res) {
     const skip = (page - 1) * limit;
 
     const transactions = await WalletTransaction.find({ userId })
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(limit);
 
