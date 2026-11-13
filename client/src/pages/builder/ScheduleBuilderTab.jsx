@@ -8,8 +8,13 @@ import MandatoryRemovalDialog from '../../components/MandatoryRemovalDialog.jsx'
 import ExtraHoursRequestDialog from '../../components/ExtraHoursRequestDialog.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Alert from '../../components/ui/Alert.jsx'
+import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
+import Field from '../../components/ui/Field.jsx'
+import Textarea from '../../components/ui/Textarea.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
+import { useToast } from '../../hooks/useToast.js'
 import useAdvisingBuilder from '../../hooks/useAdvisingBuilder.js'
+import { PROCESSING_BLOCKERS } from '../../services/builderService.js'
 import { ROLES } from '../../utils/roles.js'
 import { ADVISING_STATUS, REQUEST_STATUS } from '../../utils/statuses.js'
 import { componentLabel, componentProgress } from '../../utils/advisingSchedule.js'
@@ -17,6 +22,162 @@ import { formatDateTime } from '../../utils/formatters.js'
 import { dayLabel } from '../../utils/timetable.js'
 import SlotPicker from './SlotPicker.jsx'
 import BuilderValidationPanel from './BuilderValidationPanel.jsx'
+
+// Where each processing blocker (81) is resolved. Only Coordinators can open the
+// term-exemption and extra-hours queues; an Advisor sees the student's own tab instead.
+function blockerAction(blocker, student, draftId, coordinator) {
+  const queue = (path) => `${path}?${new URLSearchParams({ search: student.studentId ?? '', status: 'PENDING' })}`
+  const extraHoursTab = { to: `/students/${student.id}/extra-hours?${new URLSearchParams({ draftId })}`, label: 'View extra hours' }
+  switch (blocker.code) {
+    case PROCESSING_BLOCKERS.SLOT_CHANGE_PENDING:
+      return { to: queue('/slot-change-requests'), label: 'Open slot-change requests' }
+    case PROCESSING_BLOCKERS.MANDATORY_REMOVAL_PENDING:
+      return coordinator ? { to: queue('/mandatory-removal-requests'), label: 'Open term exemptions' } : { hint: 'A Coordinator must decide it.' }
+    case PROCESSING_BLOCKERS.EXTRA_HOURS_PENDING:
+      return coordinator ? { to: queue('/extra-hours-requests'), label: 'Open extra-hours requests' } : { ...extraHoursTab, hint: 'A Coordinator must decide it.' }
+    case PROCESSING_BLOCKERS.EXTRA_HOURS_PAYMENT_PENDING:
+      return { ...extraHoursTab, hint: 'The student chooses how to pay.' }
+    default:
+      return {}
+  }
+}
+
+// The server's refusal to process or reopen, with what to do next.
+function statusChangeError(error) {
+  if (!error) return null
+  return (
+    {
+      PROCESSING_BLOCKED: 'Resolve the pending requests above, then process again.',
+      SCHEDULE_INVALID: 'Fix the blocking validation issues above, then process again.',
+      SCHEDULE_CHANGED: 'The schedule changed after this page loaded. The latest version has been loaded: check it, then try again.',
+      SCHEDULE_NOT_READY: 'The schedule is no longer Ready for Student Review. The latest version has been loaded.',
+      SCHEDULE_NOT_PROCESSED: 'The schedule is no longer processed. The latest version has been loaded.',
+    }[error.code] ?? error.message
+  )
+}
+
+// Req 81: confirm processing; a refusal lists every blocker with where to resolve it.
+function ProcessDialog({ student, builder, coordinator, onClose }) {
+  const toast = useToast()
+  const [error, setError] = useState(null)
+  const blockers = error?.code === 'PROCESSING_BLOCKED' ? (error.details?.blockers ?? []) : []
+  const issues = error?.code === 'SCHEDULE_INVALID' ? (error.details?.issues ?? []) : []
+  const confirm = async () => {
+    setError(null)
+    try {
+      await builder.process()
+      toast.success('Schedule processed', { description: `${student.fullName} now sees this as their final schedule and can download it.` })
+      onClose()
+    } catch (refusal) {
+      setError(refusal)
+    }
+  }
+  return (
+    <ConfirmDialog
+      open
+      tone="default"
+      icon="check-circle"
+      title={`Process ${student.fullName}'s schedule?`}
+      description="Processing makes this schedule final."
+      confirmLabel={blockers.length || issues.length ? 'Try again' : 'Process schedule'}
+      loading={builder.busy}
+      error={statusChangeError(error)}
+      onCancel={onClose}
+      onConfirm={confirm}
+    >
+      <ul className="flex list-disc flex-col gap-1 pl-5 text-small text-ink">
+        <li>The student sees it as their final schedule and can download it.</li>
+        <li>It can't be edited, and the student can't send new slot-change requests.</li>
+        <li>You can reopen it later with a reason.</li>
+      </ul>
+      {blockers.length ? (
+        <section aria-label="What blocks processing" className="flex flex-col gap-2 rounded-md border border-line bg-surface-sunken px-4 py-3">
+          <span className="text-small font-semibold text-ink-strong">Waiting on {blockers.length === 1 ? 'one thing' : `${blockers.length} things`}</span>
+          <ul className="flex flex-col divide-y divide-line">
+            {blockers.map((blocker) => {
+              const action = blockerAction(blocker, student, builder.schedule.id, coordinator)
+              return (
+                <li key={blocker.code} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="flex min-w-0 flex-col">
+                    <span className="text-small text-ink-strong">
+                      {blocker.message}
+                      {blocker.count > 1 ? ` (${blocker.count})` : ''}
+                    </span>
+                    {action.hint ? <span className="text-caption text-ink-muted">{action.hint}</span> : null}
+                  </span>
+                  {action.to ? (
+                    <Button size="sm" variant="ghost" icon="arrow-right" to={action.to}>
+                      {action.label}
+                    </Button>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ) : null}
+      {issues.length ? (
+        <ul aria-label="Blocking validation issues" className="flex list-disc flex-col gap-1 rounded-md bg-surface-sunken py-3 pr-4 pl-8 text-small text-ink">
+          {issues.map((issue, index) => (
+            <li key={`${issue.code}-${index}`}>{issue.message}</li>
+          ))}
+        </ul>
+      ) : null}
+    </ConfirmDialog>
+  )
+}
+
+// Req 82: reopening needs a reason, which is kept in the schedule's history.
+function ReopenDialog({ student, builder, onClose }) {
+  const toast = useToast()
+  const [reason, setReason] = useState('')
+  const [touched, setTouched] = useState(false)
+  const [error, setError] = useState(null)
+  const reasonError = touched && !reason.trim() ? 'Give a reason. It is kept in the schedule history.' : null
+  const confirm = async () => {
+    setTouched(true)
+    if (!reason.trim()) return
+    setError(null)
+    try {
+      await builder.reopen(reason.trim())
+      toast.success('Schedule reopened', { description: `It is back to Draft and hidden from ${student.fullName} until you mark it Ready again.` })
+      onClose()
+    } catch (refusal) {
+      setError(refusal)
+    }
+  }
+  return (
+    <ConfirmDialog
+      open
+      tone="danger"
+      icon="refresh"
+      title={`Reopen ${student.fullName}'s schedule?`}
+      description="It goes back to Draft so it can be changed."
+      confirmLabel="Reopen schedule"
+      loading={builder.busy}
+      error={statusChangeError(error)}
+      onCancel={onClose}
+      onConfirm={confirm}
+    >
+      <p className="text-small text-ink">
+        The student stops seeing this schedule until it is marked Ready for Student Review again. Selected meetings and seats stay as they are.
+      </p>
+      <Field label="Reason for reopening" required error={reasonError} help="Recorded in the schedule activity history with your name.">
+        {(props) => (
+          <Textarea
+            {...props}
+            rows={3}
+            value={reason}
+            disabled={builder.busy}
+            placeholder="For example, a late grade changed the student's eligible courses"
+            onChange={(event) => setReason(event.target.value)}
+            onBlur={() => setTouched(true)}
+          />
+        )}
+      </Field>
+    </ConfirmDialog>
+  )
+}
 
 export default function ScheduleBuilderTab({ student }) {
   const { user } = useAuth()
@@ -27,6 +188,7 @@ export default function ScheduleBuilderTab({ student }) {
   const [offeringId, setOfferingId] = useState(null)
   const [removalCourse, setRemovalCourse] = useState(null)
   const [extraHoursOpen, setExtraHoursOpen] = useState(false)
+  const [statusDialog, setStatusDialog] = useState(null)
   const { schedule, options, requests } = builder
   if (!canManage)
     return (
@@ -56,8 +218,9 @@ export default function ScheduleBuilderTab({ student }) {
   for (const request of requests.data ?? []) if (request.course && !latestRequests.has(request.course.id)) latestRequests.set(request.course.id, request)
   const selectedCourse = allCourses.find((course) => course.offeringId === offeringId)
   const ready = schedule?.status === ADVISING_STATUS.READY_FOR_STUDENT_REVIEW
+  const processed = schedule?.status === ADVISING_STATUS.PROCESSED
   const termUnavailable = builder.term.error?.status === 404
-  const readOnlyReason = termUnavailable
+  const termReason = termUnavailable
     ? 'This term is unavailable or archived. Its draft can be viewed but cannot be edited.'
     : builder.term.isPending && schedule
       ? 'Loading the academic term.'
@@ -66,6 +229,8 @@ export default function ScheduleBuilderTab({ student }) {
         : builder.term.data?.archived
           ? 'This academic term is archived.'
           : null
+  // A processed schedule is final (81): nothing can change until it is reopened (82).
+  const readOnlyReason = termReason || (processed ? 'This schedule is processed and final. Reopen it to make changes.' : null)
   const disabled = builder.busy || builder.needsRefresh || Boolean(readOnlyReason)
   const canRequest = user.role === ROLES.ADVISOR && !disabled
   const credit = schedule?.creditHours
@@ -175,7 +340,33 @@ export default function ScheduleBuilderTab({ student }) {
             <Button variant="primary" loading={builder.busy} onClick={builder.create}>
               Create draft
             </Button>
-          ) : !ready ? (
+          ) : processed ? (
+            <Button
+              icon="refresh"
+              disabledReason={termReason || (builder.needsRefresh ? 'Refresh the schedule first.' : builder.busy ? 'Finish the current change first.' : null)}
+              onClick={() => setStatusDialog('reopen')}
+            >
+              Reopen schedule
+            </Button>
+          ) : ready ? (
+            <Button
+              variant="primary"
+              icon="check"
+              disabledReason={
+                readOnlyReason ||
+                (builder.needsRefresh
+                  ? 'Refresh the schedule before processing.'
+                  : builder.busy
+                    ? 'Finish the current change first.'
+                    : !schedule.validation.valid
+                      ? 'Resolve the blocking validation issues first.'
+                      : null)
+              }
+              onClick={() => setStatusDialog('process')}
+            >
+              Process schedule
+            </Button>
+          ) : (
             <Button
               variant="primary"
               loading={builder.busy}
@@ -191,7 +382,7 @@ export default function ScheduleBuilderTab({ student }) {
             >
               Ready for student review
             </Button>
-          ) : null}
+          )}
         </div>
       </header>
       {builder.saveError ? (
@@ -215,9 +406,11 @@ export default function ScheduleBuilderTab({ student }) {
       ) : null}
       {schedule ? (
         <p className="text-small text-ink-muted">
-          {ready
-            ? 'Visible to the student for review. Advisor editing remains available.'
-            : 'Draft · hidden from the student. Incomplete selections are saved automatically.'}
+          {processed
+            ? 'Processed · final. The student sees this schedule and can download it.'
+            : ready
+              ? 'Visible to the student for review. Advisor editing remains available. Process it once every request is resolved.'
+              : 'Draft · hidden from the student. Incomplete selections are saved automatically.'}
         </p>
       ) : null}
       <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[16rem_minmax(0,1fr)]">
@@ -245,7 +438,7 @@ export default function ScheduleBuilderTab({ student }) {
             )}
           </section>
           {credit?.approvedExtra > 0 ? <p className="text-small text-ink-muted">Paid extra hours fund only their named courses. <Button variant="ghost" size="sm" to={`/students/${student.id}/extra-hours?${new URLSearchParams({ draftId: schedule.id })}`}>View requests</Button></p> : null}
-          <BuilderValidationPanel validation={schedule?.validation} onCourse={openIssue} />
+          <BuilderValidationPanel validation={schedule?.validation} status={schedule?.status} onCourse={openIssue} />
           <BuilderPreferences preferences={schedule?.preferences} />
         </aside>
         <section className="flex min-w-0 flex-col gap-5" aria-label="Schedule workspace">
@@ -334,6 +527,10 @@ export default function ScheduleBuilderTab({ student }) {
         </section>
       </div>
       {extraHoursOpen ? <ExtraHoursRequestDialog draftId={schedule.id} onClose={() => setExtraHoursOpen(false)} /> : null}
+      {statusDialog === 'process' && schedule ? (
+        <ProcessDialog student={student} builder={builder} coordinator={user.role === ROLES.COORDINATOR} onClose={() => setStatusDialog(null)} />
+      ) : null}
+      {statusDialog === 'reopen' && schedule ? <ReopenDialog student={student} builder={builder} onClose={() => setStatusDialog(null)} /> : null}
       {chosen ? (
         <SlotPicker
           key={chosen.offeringId}

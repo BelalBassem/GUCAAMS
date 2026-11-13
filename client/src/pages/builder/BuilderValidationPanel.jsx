@@ -1,5 +1,12 @@
 import { cn } from '../../utils/cn.js'
-export default function BuilderValidationPanel({ validation, onCourse }) {
+import { ADVISING_STATUS } from '../../utils/statuses.js'
+
+const CLEAN = {
+  [ADVISING_STATUS.READY_FOR_STUDENT_REVIEW]: 'No blocking issues. Ready to process once every request is resolved.',
+  [ADVISING_STATUS.PROCESSED]: 'No blocking issues. The schedule is processed.',
+}
+
+export default function BuilderValidationPanel({ validation, status, onCourse }) {
   const issues = validation?.issues ?? []
   return (
     <section aria-labelledby="builder-validation" className="border-t border-line pt-5">
@@ -7,7 +14,7 @@ export default function BuilderValidationPanel({ validation, onCourse }) {
         Validation issues
       </h3>
       {!issues.length ? (
-        <p className="mt-2 text-small text-ink-muted">{validation?.valid ? 'No blocking issues. Ready to share.' : 'Select courses to validate the draft.'}</p>
+        <p className="mt-2 text-small text-ink-muted">{validation?.valid ? (CLEAN[status] ?? 'No blocking issues. Ready to share.') : 'Select courses to validate the draft.'}</p>
       ) : (
         <ul className="mt-3 flex flex-col gap-3">
           {issues.map((issue, index) => (

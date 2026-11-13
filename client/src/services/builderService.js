@@ -43,3 +43,38 @@ export async function markScheduleReady(id, expectedRevision) {
   const { data } = await apiClient.post(`/advising-schedules/${id}/ready-for-review`, { expectedRevision })
   return toBuilderResponse(data)
 }
+
+// Agreed with Belal, 13 Nov 2026 (advisingScheduleService.js processBuilder / reopenBuilder;
+// test/req81_82.test.js). Assigned Advisor or Coordinator. Both return the builder response
+// plus `unchanged`, and both write a schedule-activity entry (123-126).
+
+// The pending work that blocks processing (409 PROCESSING_BLOCKED, error.details.blockers).
+export const PROCESSING_BLOCKERS = {
+  SLOT_CHANGE_PENDING: 'SLOT_CHANGE_PENDING',
+  MANDATORY_REMOVAL_PENDING: 'MANDATORY_REMOVAL_PENDING',
+  EXTRA_HOURS_PENDING: 'EXTRA_HOURS_PENDING',
+  EXTRA_HOURS_PAYMENT_PENDING: 'EXTRA_HOURS_PAYMENT_PENDING',
+}
+
+// POST /:id/process {expectedRevision}   (req 81)
+// Only from Ready for Student Review. Validation runs again on the server. Afterwards the
+// schedule is final: the student sees and downloads it, edits and Ready are refused
+// (409 SCHEDULE_NOT_EDITABLE) and no new slot-change request can be sent.
+// Repeating on a processed schedule changes nothing.
+// Errors:   409 SCHEDULE_NOT_READY; PROCESSING_BLOCKED with details.blockers [{ code (PROCESSING_BLOCKERS),
+//           message, count }], every blocker at once; SCHEDULE_INVALID with details.issues;
+//           SCHEDULE_CHANGED (stale revision); DRAFT_TERM_ARCHIVED; 403 NOT_ASSIGNED_ADVISOR
+export async function processSchedule(id, expectedRevision) {
+  const { data } = await apiClient.post(`/advising-schedules/${id}/process`, { expectedRevision })
+  return toBuilderResponse(data)
+}
+
+// POST /:id/reopen {expectedRevision, reason}   (req 82)
+// Only from Processed. Back to Draft and hidden from the student until it is marked Ready
+// again; selected meetings and seats stay. The reason is required (trimmed, no length limit)
+// and is kept in the activity history.
+// Errors:   409 SCHEDULE_NOT_PROCESSED, SCHEDULE_CHANGED, DRAFT_TERM_ARCHIVED; 400 INVALID_REQUEST (no reason)
+export async function reopenSchedule(id, expectedRevision, reason) {
+  const { data } = await apiClient.post(`/advising-schedules/${id}/reopen`, { expectedRevision, reason })
+  return toBuilderResponse(data)
+}
