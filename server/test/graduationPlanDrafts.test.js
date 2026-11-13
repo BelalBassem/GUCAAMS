@@ -39,16 +39,47 @@ test('plan terms are the next Spring, both Summer rounds and Winter after the ac
   assert.equal(planningTerms('Autumn 2026'), null);
 });
 
-test('#59 standard credit-hour allowances, with 25% fewer hours rounded up on probation; each Summer round allows 10', () => {
+test('#59 #83 plan terms: Winter and Spring up to 34 with extra hours, Summer rounds 10; probation gets no increase', () => {
   assert.deepEqual([3, 4, 5, 6, 7, 8, 10, 13].map((semester) => standardCreditLimit(semester, 'Good Standing')), [34, 34, 30, 30, 28, 24, 24, 24]);
   assert.deepEqual([3, 5, 7, 8].map((semester) => standardCreditLimit(semester, 'Probation')), [26, 23, 21, 18]);
   // Winter and Spring each move the student one semester on; a Summer round keeps the semester before it
   const limits = (academicStanding) => termCreditLimits(planningTerms('Winter 2026'), { currentSemester: 6, academicStanding })
-    .map(({ name, semester, creditLimit }) => [name, semester, creditLimit]);
-  assert.deepEqual(limits('Good Standing'),
-    [['Spring 2027', 7, 28], ['Summer Round 1 2027', 7, 10], ['Summer Round 2 2027', 7, 10], ['Winter 2027', 8, 24]]);
-  assert.deepEqual(limits('Probation'),
-    [['Spring 2027', 7, 21], ['Summer Round 1 2027', 7, 8], ['Summer Round 2 2027', 7, 8], ['Winter 2027', 8, 18]]);
+    .map(({ name, semester, standardLimit, creditLimit }) => [name, semester, standardLimit, creditLimit]);
+  assert.deepEqual(limits('Good Standing'), [['Spring 2027', 7, 28, 34], ['Summer Round 1 2027', 7, 10, 10],
+    ['Summer Round 2 2027', 7, 10, 10], ['Winter 2027', 8, 24, 34]]);
+  assert.deepEqual(limits('Probation'), [['Spring 2027', 7, 21, 21], ['Summer Round 1 2027', 7, 8, 8],
+    ['Summer Round 2 2027', 7, 8, 8], ['Winter 2027', 8, 18, 18]]);
+});
+
+test('#103 a semester-12 student needing 20 hours in Winter and 33 in Spring has a valid plan with 9 extra hours in Spring', () => {
+  const hours = (n, semester, lectureHours) => course(n, semester, { lectureHours, tutorialHours: 0 });
+  const winter = [hours(1, 7, 6), hours(2, 7, 6), hours(3, 9, 4), hours(4, 9, 4)];
+  const spring = [hours(5, 8, 6), hours(6, 8, 6), hours(7, 10, 6), hours(8, 10, 6), hours(9, 10, 6), hours(10, 10, 3)];
+  const courses = [...winter, ...spring];
+  const fixture = {
+    terms: termCreditLimits(planningTerms('Summer Makeup 2027'), { currentSemester: 12, academicStanding: 'Good Standing' }),
+    catalogue: new Map(courses.map((row) => [row._id, row])),
+    requirements: planRequirements({ student: { major: MAJOR }, courses, records: [], electivesToRegister: 0 }),
+    seasonsByCourse: new Map(courses.map((row) => [row._id, [winter.includes(row) ? 'Winter' : 'Spring']])),
+  };
+  const evaluation = evaluatePlan({ ...fixture, entries: [
+    ...winter.map((row) => ({ course: row._id, term: 'Winter 2027' })), ...spring.map((row) => ({ course: row._id, term: 'Spring 2028' }))] });
+  assert.deepEqual(evaluation.problems, []);
+  assert.equal(evaluation.complete, true);
+  assert.deepEqual(evaluation.terms.map((term) => [term.name, term.semester, term.plannedHours, term.standardLimit, term.creditLimit, term.extraHoursNeeded]), [
+    ['Winter 2027', 13, 20, 24, 34, 0], ['Spring 2028', 14, 33, 24, 34, 9],
+    ['Summer Round 1 2028', 14, 0, 10, 10, 0], ['Summer Round 2 2028', 14, 0, 10, 10, 0]]);
+
+  // More than 34 hours cannot be planned, and a probation student stays within the reduced standard allowance
+  const extra = hours(11, 10, 4);
+  const over = { ...fixture, catalogue: new Map(fixture.catalogue).set(extra._id, extra),
+    requirements: planRequirements({ student: { major: MAJOR }, courses: [...courses, extra], records: [], electivesToRegister: 0 }),
+    seasonsByCourse: new Map(fixture.seasonsByCourse).set(extra._id, ['Spring']) };
+  assert.deepEqual(evaluatePlan({ ...over, entries: [...spring, extra].map((row) => ({ course: row._id, term: 'Spring 2028' })) })
+    .problems.map((row) => row.message), ['Spring 2028 has 37 credit hours; the limit is 34']);
+  const probation = { ...fixture, terms: termCreditLimits(planningTerms('Summer Makeup 2027'), { currentSemester: 12, academicStanding: 'Probation' }) };
+  assert.deepEqual(evaluatePlan({ ...probation, entries: winter.map((row) => ({ course: row._id, term: 'Winter 2027' })) })
+    .problems.map((row) => row.message), ['Winter 2027 has 20 credit hours; the limit is 18']);
 });
 
 test('#27 a course can be placed only in the seasons of its published offerings', () => {
@@ -101,7 +132,7 @@ test('#103 a complete plan respects seasons, prerequisite order, corequisites an
   assert.deepEqual(evaluation.missing, []);
   assert.equal(evaluation.complete, true);
   assert.deepEqual(evaluation.terms.map((term) => [term.name, term.plannedHours, term.creditLimit]),
-    [['Summer Round 1 2027', 4, 10], ['Summer Round 2 2027', 0, 10], ['Winter 2027', 12, 24], ['Spring 2028', 4, 24]]);
+    [['Summer Round 1 2027', 4, 10], ['Summer Round 2 2027', 0, 10], ['Winter 2027', 12, 34], ['Spring 2028', 4, 34]]);
 });
 
 test('#103 placements in the wrong season, before a prerequisite or over the limit are problems', () => {
@@ -262,7 +293,7 @@ test('#103 the assigned advisor sees what the plan must cover and where each cou
   const { status, body } = await call(ADVISOR, 'GET', `/options/${STUDENT}`);
   assert.equal(status, 200);
   assert.deepEqual(body.terms.map((term) => [term.name, term.semester, term.creditLimit]),
-    [['Spring 2027', 10, 24], ['Summer Round 1 2027', 10, 10], ['Summer Round 2 2027', 10, 10], ['Winter 2027', 11, 24]]);
+    [['Spring 2027', 10, 34], ['Summer Round 1 2027', 10, 10], ['Summer Round 2 2027', 10, 10], ['Winter 2027', 11, 34]]);
   assert.deepEqual(body.requiredCourses.map((row) => [row.code, row.seasons, row.prerequisites]),
     [['CSEN 1', ['Winter'], []], ['CSEN 2', ['Spring'], ['CSEN 3']], ['CSEN 4', ['Winter'], []]]);
   assert.deepEqual(body.electiveOptions.map((row) => row.code), ['CSEN 6']);

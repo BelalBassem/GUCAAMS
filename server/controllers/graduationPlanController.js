@@ -10,7 +10,7 @@ import AcademicTerm from '../models/termModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import { calculateElectiveProgress } from '../config/electiveProgress.js';
 import {
-  creditHours, evaluatePlan, placementSeasons, planningTerms, planRequirements, seasonOfPlanTerm, termCreditLimits,
+  creditHours, evaluatePlan, extraHoursNeeded, placementSeasons, planningTerms, planRequirements, seasonOfPlanTerm, termCreditLimits,
 } from '../config/graduationPlanning.js';
 
 const objectId = (name) => Joi.string().trim().hex().length(24)
@@ -120,7 +120,8 @@ function plannedTerms(plan, context) {
   return context.terms.map((term) => {
     const courses = plan.entries.filter((entry) => entry.term === term.name)
       .map((entry) => context.catalogue.get(idOf(entry.course))).filter(Boolean);
-    return { ...term, plannedHours: courses.reduce((sum, course) => sum + creditHours(course), 0), courses: courses.map((course) => course.code) };
+    const planned = { ...term, plannedHours: courses.reduce((sum, course) => sum + creditHours(course), 0), courses: courses.map((course) => course.code) };
+    return { ...planned, extraHoursNeeded: extraHoursNeeded(planned) };
   });
 }
 
