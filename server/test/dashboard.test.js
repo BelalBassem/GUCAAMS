@@ -345,8 +345,8 @@ test('13: the response has exactly the agreed shape, with status codes only', as
   assert.equal(body.generatedAt, AS_OF);
   const rowKeys = ['accountStatus', 'advisor', 'blockingSteps', 'currentTermAssignment', 'fullName', 'id', 'latestAssignment',
     'studentId', 'studentType', 'updatedAt', 'workflowStatuses'];
-  const itemKeys = ['actionBy', 'advisor', 'componentType', 'course', 'id', 'planId', 'settlementStatus', 'status', 'student',
-    'submittedAt', 'totalHours', 'type'];
+  const itemKeys = ['academicTerm', 'actionBy', 'advisor', 'componentType', 'course', 'id', 'planId', 'settlementStatus', 'status',
+    'student', 'submittedAt', 'totalHours', 'type'];
   for (const row of body.students) assert.deepEqual(Object.keys(row).sort(), rowKeys, row.fullName);
   for (const item of body.items) {
     assert.deepEqual(Object.keys(item).sort(), itemKeys, keyOf(item));
@@ -371,7 +371,7 @@ test('2: all seven request types appear with their real status, actor and detail
   assert.deepEqual({ ...items[s(601)], student: undefined, advisor: undefined }, {
     id: s(601), type: 'SLOT_CHANGE', status: 'PENDING', settlementStatus: null, actionBy: 'ADVISOR_OR_COORDINATOR',
     course: { id: s(800), code: 'CSEN 501', name: 'Databases' }, componentType: 'TUTORIAL', totalHours: null, planId: null,
-    submittedAt: d(3), student: undefined, advisor: undefined,
+    submittedAt: d(3), academicTerm: { id: s(900), name: 'Winter 2026' }, student: undefined, advisor: undefined,
   });
   assert.equal(items[s(611)].type, 'MANDATORY_REMOVAL');
   assert.equal(items[s(611)].actionBy, 'COORDINATOR');
@@ -474,7 +474,9 @@ test('7: the current-term assignment and the latest recorded assignment are sepa
   assert.equal(rows[s(25)].latestAssignment, null);
 });
 
-test('8: without an active term no stage is claimed, no term query runs, and term-free items remain', async (t) => {
+// Commit 6: with no active term, every non-archived term is an earlier term, so its pending staff
+// requests and every unsettled payment are still listed. Statuses, drafts and swaps stay term-bound.
+test('8: without an active term no stage is claimed and no swap is listed, but actionable requests remain', async (t) => {
   const world = fullWorld();
   world.terms = [{ ...TERM, isActive: false }, OLD_TERM];
   const calls = install(t, world);
@@ -486,12 +488,23 @@ test('8: without an active term no stage is claimed, no term query runs, and ter
     assert.equal(row.currentTermAssignment, null, row.fullName);
   }
   assert.equal(byId(body.students)[s(31)].latestAssignment.groupNumber, 7);
-  assert.deepEqual(body.items.map(keyOf).sort(), [`EXIT_EXAM:${s(761)}`, `GRADUATION_PLAN:${s(781)}`].sort());
-  assert.deepEqual(body.unlinkedItems.map(keyOf).sort(), [`EXIT_EXAM:${s(762)}`, `GRADUATION_PLAN:${s(783)}`].sort());
-  for (const model of ['DraftSchedule', 'ScheduleActivity', 'SlotChangeRequest', 'MandatoryCourseRemovalRequest',
-    'ExtraHoursRequest', 'ExtraHoursCharge', 'SwapRequest']) {
+  assert.deepEqual(body.items.map(keyOf).sort(), [
+    `SLOT_CHANGE:${s(601)}`, `SLOT_CHANGE:${s(602)}`, `MANDATORY_REMOVAL:${s(611)}`, `MANDATORY_REMOVAL:${s(612)}`,
+    `EXTRA_HOURS:${s(621)}`, `EXTRA_HOURS_PAYMENT:${s(622)}`, `EXTRA_HOURS_PAYMENT:${s(623)}`, `EXTRA_HOURS_PAYMENT:${s(626)}`,
+    `EXIT_EXAM:${s(761)}`, `GRADUATION_PLAN:${s(781)}`,
+  ].sort());
+  assert.deepEqual(body.unlinkedItems.map(keyOf).sort(), [
+    `SLOT_CHANGE:${s(603)}`, `MANDATORY_REMOVAL:${s(613)}`, `EXIT_EXAM:${s(762)}`, `GRADUATION_PLAN:${s(783)}`,
+  ].sort());
+  assert.deepEqual(byId(body.items)[s(601)].academicTerm, { id: s(900), name: 'Winter 2026' });
+  for (const model of ['DraftSchedule', 'ScheduleActivity', 'SwapRequest']) {
     assert.deepEqual(readsOf(calls, model), [], model);
   }
+  // Only the earlier-term queries ran: over every non-archived term, and payments with no term filter.
+  const [slotQuery] = readsOf(calls, 'SlotChangeRequest');
+  assert.deepEqual(slotQuery.filter.academicTerm.$in.map(String).sort(), [s(900), s(901)].sort());
+  const [hoursQuery] = readsOf(calls, 'ExtraHoursRequest');
+  assert.equal(hoursQuery.filter.$or[1].academicTerm, undefined);
 });
 
 // ---------- 9-10. Deleted and role-changed accounts; nothing lost or duplicated ----------
@@ -597,7 +610,9 @@ test('12b: an explicit AWAITING_PAYMENT_CHOICE charge and an open gateway checko
 });
 
 // ---------- 14-15. Read-only, errors, order, registration ----------
-test('14: the whole request is read-only and every read is lean; workflow collections are read at most twice', async (t) => {
+// Read limits (Commit 6): the active term and the term list are two AcademicTerm reads; slot
+// changes, removals and extra hours add one earlier-term read to the loader and active-term reads.
+test('14: the whole request is read-only and every read is lean; each collection is read a bounded number of times', async (t) => {
   const calls = install(t);
   const { res } = await asCoordinator();
   assert.equal(res.statusCode, 200);
@@ -605,12 +620,12 @@ test('14: the whole request is read-only and every read is lean; workflow collec
   for (const read of calls.reads.filter((entry) => entry.method !== 'findById')) {
     assert.ok(read.log.some(([name]) => name === 'lean'), `${read.model}.${read.method} is lean`);
   }
-  for (const model of ['DraftSchedule', 'ScheduleActivity', 'ExitExamRequest', 'GraduationPlan', 'AcademicTerm']) {
-    assert.ok(readsOf(calls, model).length <= 1, model);
-  }
-  for (const model of ['SlotChangeRequest', 'MandatoryCourseRemovalRequest', 'ExtraHoursRequest', 'ExtraHoursCharge', 'SwapRequest', 'StudentSchedule']) {
-    assert.ok(readsOf(calls, model).length <= 2, model);
-  }
+  const limits = {
+    DraftSchedule: 1, ScheduleActivity: 1, ExitExamRequest: 1, GraduationPlan: 1, AcademicTerm: 2,
+    ExtraHoursCharge: 2, SwapRequest: 2, StudentSchedule: 2,
+    SlotChangeRequest: 3, MandatoryCourseRemovalRequest: 3, ExtraHoursRequest: 3,
+  };
+  for (const [model, limit] of Object.entries(limits)) assert.ok(readsOf(calls, model).length <= limit, `${model} <= ${limit}`);
 });
 
 test('14b: database connections stay disabled by the noDatabase guard', () => {
@@ -652,4 +667,183 @@ test('15c: server.js source registers /api/dashboard before the 404 and error ha
   assert.ok(registration > 0, 'registration line present');
   assert.ok(registration < source.indexOf("res.status(404).json({ error: 'Not Found' })"), 'before the 404 handler');
   assert.equal(source.split("app.use('/api/dashboard'").length - 1, 1, 'registered once');
+});
+
+// ---------- H. Earlier-term requests (Commit 6) ----------
+// Dashboard policy: pending staff requests are listed from inactive, non-archived terms only;
+// unsettled payment choices from every earlier term (archived or deleted included); earlier-term
+// swaps never. Statuses and blocking steps stay active-term only.
+const ARCHIVED_TERM = { _id: oid(902), name: 'Spring 2026', isActive: false, isArchived: true, scheduleSwapEnd: new Date('2026-05-01T00:00:00Z') };
+const DELETED_TERM = oid(903); // referenced by requests, but the term document no longer exists
+const inTerm = (term) => ({ academicTerm: term?._id ?? term });
+
+function historyWorld() {
+  const world = fullWorld();
+  world.terms.push(ARCHIVED_TERM);
+  world.slotChanges.push(
+    pending(1601, A1._id, COURSE_1._id, { ...inTerm(OLD_TERM), componentType: 'TUTORIAL', submittedAt: d(2, 8), updatedAt: d(2, 8) }), // H1
+    pending(1602, A1._id, COURSE_2._id, { ...inTerm(ARCHIVED_TERM), componentType: 'LAB', submittedAt: d(2), updatedAt: d(2) }), // H2
+    pending(1603, A1._id, COURSE_2._id, { ...inTerm(DELETED_TERM), componentType: 'LAB', submittedAt: d(2), updatedAt: d(2) }), // H4
+    pending(1604, DELETED, COURSE_1._id, { ...inTerm(OLD_TERM), componentType: 'LECTURE', submittedAt: d(3, 8), updatedAt: d(3, 8) }), // H6
+    pending(1605, A5._id, COURSE_2._id, { ...inTerm(OLD_TERM), componentType: 'TUTORIAL', submittedAt: d(4, 8), updatedAt: d(4, 8) }), // H6/H1
+  );
+  world.removals.push(
+    pending(1611, A1._id, COURSE_2._id, { ...inTerm(OLD_TERM), createdAt: d(5, 8), updatedAt: d(5, 8) }), // H1
+    pending(1612, A1._id, COURSE_1._id, { ...inTerm(ARCHIVED_TERM), createdAt: d(5), updatedAt: d(5) }), // H2
+    pending(1613, STAFF._id, COURSE_1._id, { ...inTerm(OLD_TERM), createdAt: d(6, 8), updatedAt: d(6, 8) }), // H6
+  );
+  world.extraHours.push(
+    hours(1621, A1._id, 'PENDING', { ...inTerm(OLD_TERM), createdAt: d(2, 7) }), // H1
+    hours(1622, A1._id, 'PENDING', inTerm(ARCHIVED_TERM)), // H2
+    hours(1623, A1._id, 'APPROVED', { ...inTerm(ARCHIVED_TERM), createdAt: d(3, 7) }), // H3: archived, no charge yet
+    hours(1624, A4._id, 'APPROVED', { ...inTerm(OLD_TERM), createdAt: d(4, 7) }), // H3: gateway failed
+    hours(1625, A4._id, 'APPROVED', { ...inTerm(OLD_TERM), isPaid: true, hoursActivated: true }), // H3: paid
+    hours(1626, A3._id, 'APPROVED', { ...inTerm(OLD_TERM), hoursActivated: true }), // H3: deferred
+    hours(1627, A3._id, 'APPROVED', inTerm(OLD_TERM)), // H3: deferral cancelled by staff (final)
+    hours(1628, A4._id, 'APPROVED', { ...inTerm(OLD_TERM), createdAt: d(5, 7) }), // H3: gateway cancelled
+    hours(1629, A1._id, 'APPROVED', { ...inTerm(DELETED_TERM), createdAt: d(6, 7) }), // H4: term deleted
+    hours(1630, A2._id, 'APPROVED', { ...inTerm(OLD_TERM), createdAt: d(7, 7) }), // H7: inactive student
+  );
+  world.charges.push(
+    charge(1654, 1624, 'FAILED', 'PAY_NOW'), charge(1655, 1625, 'PAID', 'PAY_NOW'),
+    charge(1656, 1626, 'DEFERRED_TO_NEXT_INSTALLMENT', 'NEXT_INSTALLMENT'), charge(1657, 1627, 'CANCELLED', 'NEXT_INSTALLMENT'),
+    charge(1658, 1628, 'CANCELLED', 'PAY_NOW'),
+    charge(1699, 1698, 'PAID', 'PAY_NOW'), // belongs to no listed request: must never attach to another one
+  );
+  world.swaps.push(swap(1705, N2._id, 503, 4, 1, inTerm(OLD_TERM))); // H5: open, but in an earlier term
+  return world;
+}
+const SUMMER = { id: s(901), name: 'Summer 2026' };
+const SPRING_ARCHIVED = { id: s(902), name: 'Spring 2026' };
+
+test('H1: pending staff requests from an inactive, non-archived term are listed with that term, without changing statuses', async (t) => {
+  install(t, historyWorld());
+  const body = await readPendingWork({ asOf: AS_OF });
+  const items = byId(body.items);
+  for (const [id, type] of [[1601, 'SLOT_CHANGE'], [1611, 'MANDATORY_REMOVAL'], [1621, 'EXTRA_HOURS'], [1605, 'SLOT_CHANGE']]) {
+    assert.equal(items[s(id)].type, type, String(id));
+    assert.equal(items[s(id)].status, 'PENDING', String(id));
+    assert.deepEqual(items[s(id)].academicTerm, SUMMER, String(id));
+  }
+  assert.equal(items[s(1601)].actionBy, 'ADVISOR_OR_COORDINATOR');
+  assert.equal(items[s(1611)].actionBy, 'COORDINATOR');
+  assert.equal(items[s(1621)].actionBy, 'COORDINATOR');
+  // Earlier-term requests never create current-term statuses or blockers.
+  const rows = byId(body.students);
+  assert.deepEqual(rows[s(25)].workflowStatuses, ['NOT_STARTED']);
+  assert.deepEqual(rows[s(25)].blockingSteps, []);
+  assert.deepEqual(rows[s(21)].workflowStatuses, ['READY_FOR_STUDENT_REVIEW', 'CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE']);
+  assert.deepEqual(rows[s(21)].blockingSteps, ['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE']);
+});
+
+test('H2: pending staff requests from an archived term are excluded by dashboard policy', async (t) => {
+  const calls = install(t, historyWorld());
+  const body = await readPendingWork({ asOf: AS_OF });
+  const keys = new Set([...body.items, ...body.unlinkedItems].map((item) => item.id));
+  for (const id of [1602, 1612, 1622]) assert.equal(keys.has(s(id)), false, String(id));
+  // The earlier-term staff queries name only inactive, non-archived terms.
+  for (const model of ['SlotChangeRequest', 'MandatoryCourseRemovalRequest']) {
+    const earlier = readsOf(calls, model)[2];
+    assert.deepEqual(earlier.filter.academicTerm.$in.map(String), [s(901)], model);
+  }
+  assert.deepEqual(readsOf(calls, 'ExtraHoursRequest')[2].filter.$or[0].academicTerm.$in.map(String), [s(901)]);
+});
+
+test('H3: earlier and archived-term payments follow the settlement rules, and charges match their own request', async (t) => {
+  install(t, historyWorld());
+  const items = byId((await readPendingWork({ asOf: AS_OF })).items);
+  assert.deepEqual([items[s(1623)].type, items[s(1623)].status, items[s(1623)].settlementStatus, items[s(1623)].academicTerm],
+    ['EXTRA_HOURS_PAYMENT', 'APPROVED', 'AWAITING_PAYMENT_CHOICE', SPRING_ARCHIVED]);
+  assert.deepEqual([items[s(1624)].settlementStatus, items[s(1624)].academicTerm], ['FAILED', SUMMER]);
+  assert.deepEqual([items[s(1628)].settlementStatus, items[s(1628)].academicTerm], ['CANCELLED', SUMMER]);
+  assert.equal(items[s(1624)].actionBy, 'STUDENT');
+  for (const settled of [1625, 1626, 1627]) assert.equal(items[s(settled)], undefined, `request ${settled}`);
+  // 1623 has no charge of its own; the unrelated PAID charge (request 1698) must not attach to it.
+  assert.equal(items[s(1623)].settlementStatus, 'AWAITING_PAYMENT_CHOICE');
+});
+
+test('H4: a deleted term keeps its real id with no name on payments; staff requests in it are excluded', async (t) => {
+  install(t, historyWorld());
+  const body = await readPendingWork({ asOf: AS_OF });
+  const items = byId(body.items);
+  assert.deepEqual(items[s(1629)].academicTerm, { id: s(903), name: null });
+  assert.equal(items[s(1629)].settlementStatus, 'AWAITING_PAYMENT_CHOICE');
+  assert.equal([...body.items, ...body.unlinkedItems].some((item) => item.id === s(1603)), false);
+});
+
+test('H5: an open swap request from an earlier term is never listed', async (t) => {
+  install(t, historyWorld());
+  const body = await readPendingWork({ asOf: AS_OF });
+  assert.equal([...body.items, ...body.unlinkedItems].some((item) => item.id === s(1705)), false);
+  assert.deepEqual(byId(body.students)[s(32)].workflowStatuses, ['NO_SCHEDULE_YET']); // the earlier swap adds no status
+});
+
+test('H6: earlier-term requests are linked to the right account or reported unlinked, each exactly once', async (t) => {
+  const calls = install(t, historyWorld());
+  const body = await readPendingWork({ asOf: AS_OF });
+  const all = [...body.items, ...body.unlinkedItems].map(keyOf);
+  assert.equal(new Set(all).size, all.length, 'no duplicates');
+  assert.deepEqual(all.sort(), [
+    `SLOT_CHANGE:${s(601)}`, `SLOT_CHANGE:${s(602)}`, `SLOT_CHANGE:${s(603)}`,
+    `MANDATORY_REMOVAL:${s(611)}`, `MANDATORY_REMOVAL:${s(612)}`, `MANDATORY_REMOVAL:${s(613)}`,
+    `EXTRA_HOURS:${s(621)}`, `EXTRA_HOURS_PAYMENT:${s(622)}`, `EXTRA_HOURS_PAYMENT:${s(623)}`, `EXTRA_HOURS_PAYMENT:${s(626)}`,
+    `EXIT_EXAM:${s(761)}`, `EXIT_EXAM:${s(762)}`, `GRADUATION_PLAN:${s(781)}`, `GRADUATION_PLAN:${s(783)}`,
+    `SWAP_REQUEST:${s(701)}`, `SWAP_REQUEST:${s(705)}`,
+    `SLOT_CHANGE:${s(1601)}`, `SLOT_CHANGE:${s(1604)}`, `SLOT_CHANGE:${s(1605)}`, `MANDATORY_REMOVAL:${s(1611)}`,
+    `MANDATORY_REMOVAL:${s(1613)}`, `EXTRA_HOURS:${s(1621)}`, `EXTRA_HOURS_PAYMENT:${s(1623)}`, `EXTRA_HOURS_PAYMENT:${s(1624)}`,
+    `EXTRA_HOURS_PAYMENT:${s(1628)}`, `EXTRA_HOURS_PAYMENT:${s(1629)}`, `EXTRA_HOURS_PAYMENT:${s(1630)}`,
+  ].sort());
+  const items = byId(body.items);
+  const unlinked = byId(body.unlinkedItems);
+  assert.equal(items[s(1601)].student.id, s(21)); // linked to the requesting student's own account
+  assert.equal(items[s(1605)].student.id, s(25));
+  assert.equal(items[s(1605)].student.studentType, 'ADVISING');
+  assert.deepEqual([unlinked[s(1604)].studentAccountId, unlinked[s(1604)].unlinkedReason, unlinked[s(1604)].academicTerm],
+    [s(98), 'STUDENT_NOT_FOUND', SUMMER]);
+  assert.deepEqual([unlinked[s(1613)].studentAccountId, unlinked[s(1613)].unlinkedReason, unlinked[s(1613)].academicTerm],
+    [s(11), 'NOT_A_STUDENT_ACCOUNT', SUMMER]);
+  // Earlier-term queries never include the active term, so they cannot overlap the active-term reads.
+  for (const model of ['SlotChangeRequest', 'MandatoryCourseRemovalRequest']) {
+    assert.equal(readsOf(calls, model)[2].filter.academicTerm.$in.map(String).includes(s(900)), false, model);
+  }
+  const hoursQuery = readsOf(calls, 'ExtraHoursRequest')[2].filter;
+  assert.equal(hoursQuery.$or[0].academicTerm.$in.map(String).includes(s(900)), false);
+  assert.equal(String(hoursQuery.$or[1].academicTerm.$ne), s(900));
+});
+
+test('H7: an inactive student\'s earlier-term payment is listed and marked INACTIVE', async (t) => {
+  install(t, historyWorld());
+  const body = await readPendingWork({ asOf: AS_OF });
+  const item = byId(body.items)[s(1630)];
+  assert.equal(item.type, 'EXTRA_HOURS_PAYMENT');
+  assert.deepEqual(item.academicTerm, SUMMER);
+  assert.equal(item.student.accountStatus, 'INACTIVE');
+  assert.deepEqual(byId(body.students)[s(22)].workflowStatuses, ['NOT_STARTED']);
+});
+
+test('H8: every item and unlinked item has academicTerm; null only for exit exams and graduation plans', async (t) => {
+  install(t, historyWorld());
+  const body = await readPendingWork({ asOf: AS_OF });
+  for (const item of [...body.items, ...body.unlinkedItems]) {
+    assert.ok(Object.hasOwn(item, 'academicTerm'), keyOf(item));
+    const termless = ['EXIT_EXAM', 'GRADUATION_PLAN'].includes(item.type);
+    assert.equal(item.academicTerm === null, termless, keyOf(item));
+  }
+  const items = byId(body.items);
+  assert.deepEqual(items[s(601)].academicTerm, { id: s(900), name: 'Winter 2026' }); // active term, from the loader
+  assert.deepEqual(items[s(701)].academicTerm, { id: s(900), name: 'Winter 2026' });
+  assert.deepEqual(byId(body.unlinkedItems)[s(603)].academicTerm, { id: s(900), name: 'Winter 2026' });
+});
+
+test('H9: the earlier-term reads are read-only and lean', async (t) => {
+  const world = historyWorld();
+  const calls = install(t, world);
+  const { res } = await asCoordinator();
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(calls.writes, []);
+  for (const read of calls.reads.filter((entry) => entry.method !== 'findById')) {
+    assert.ok(read.log.some(([name]) => name === 'lean'), `${read.model}.${read.method} is lean`);
+  }
+  assert.deepEqual(readsOf(calls, 'AcademicTerm').map((read) => read.method), ['findOne', 'find']);
+  assert.equal(world.swaps.find((row) => same(row._id, oid(1705))).status, 'OPEN');
 });

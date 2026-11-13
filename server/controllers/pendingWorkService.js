@@ -1,4 +1,5 @@
 import User, { STUDENT_ROLES } from '../models/userModel.js';
+import AcademicTerm from '../models/termModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import SlotChangeRequest from '../models/slotChangeRequestModel.js';
 import MandatoryCourseRemovalRequest from '../models/mandatoryCourseRemovalRequestModel.js';
@@ -15,9 +16,22 @@ import { readWorkflowStates, awaitingPaymentChoice, ownSwapStatus } from './work
 // student type, request type and Advisor. Read-only: nothing is written, including stale swaps.
 //
 // Workflow records come from workflowStatusService and are never read twice. The only
-// extra reads are students, exit exams, graduation plans, and term requests whose student
-// is not one of the loaded students (so requests of deleted or non-student accounts are
-// reported in unlinkedItems instead of being lost).
+// extra reads are students, terms, exit exams, graduation plans, and requests the workflow
+// loader does not read: active-term requests of students outside the loaded set, and
+// earlier-term requests that can still be acted on. Requests of deleted or non-student
+// accounts are reported in unlinkedItems instead of being lost.
+//
+// Statuses and blocking steps stay active-term only (as #81 processing blockers do).
+// Earlier-term items (dashboard policy, Commit 6):
+// - Pending slot changes, mandatory removals and extra-hours requests from inactive,
+//   non-archived terms are listed. Archived-term ones are not, even though the backend still
+//   lets staff reject a removal or an extra-hours request there; archived terms are treated as
+//   closed. Requests whose term record no longer exists are not listed (no decision applies).
+// - Unsettled payment choices are listed from every earlier term, archived or deleted
+//   included, because the payment endpoints accept them (no term check). Whether archived-term
+//   payments and deferrals of old terms to an already-past installment are intended is open
+//   with Mariam and Belal.
+// - Earlier-term swap requests are never listed: they can no longer be completed.
 
 export const PENDING_ITEM_TYPES = Object.freeze([
   'SLOT_CHANGE', 'MANDATORY_REMOVAL', 'EXTRA_HOURS', 'EXTRA_HOURS_PAYMENT', 'EXIT_EXAM', 'GRADUATION_PLAN', 'SWAP_REQUEST',
@@ -41,11 +55,12 @@ const advisorOf = (student) => (student.role === 'advising_student' ? person(stu
 const currentAssignment = (assignments, activeTerm) => (activeTerm
   ? assignments.find((row) => idOf(row.academicTerm) === idOf(activeTerm)) ?? null : null);
 
+// termRef keeps the request's real term reference until it is resolved to { id, name }.
 function candidate(type, record, extra = {}) {
   return {
     id: idOf(record), type, status: record.status ?? null, settlementStatus: null, actionBy: ACTION_BY[type],
-    studentRef: record.student ?? null, course: null, componentType: null, totalHours: null, planId: null,
-    submittedAt: null, ...extra,
+    studentRef: record.student ?? null, termRef: record.academicTerm ?? null, course: null, componentType: null,
+    totalHours: null, planId: null, submittedAt: null, ...extra,
   };
 }
 
@@ -87,44 +102,55 @@ const byName = (first, second) => String(first.fullName ?? '').localeCompare(Str
 // Pure: builds the dashboard from already-read data.
 //   students: lean student accounts (assignedAdvisor populated)
 //   workflow: the result of readWorkflowStates for those students
-//   extras:   { exitExams, plans, unlinkedTerm, accountRoles } read by readPendingWork
+//   extras:   { exitExams, plans, otherTermRecords, terms, accountRoles } read by readPendingWork;
+//             otherTermRecords are the term requests the workflow loader did not read.
 export function buildPendingWork(students, workflow, extras = {}, { asOf = new Date() } = {}) {
   const { activeTerm = null, records = new Map(), states = new Map() } = workflow;
-  const { exitExams = [], plans = [], unlinkedTerm = {}, accountRoles = new Map() } = extras;
+  const { exitExams = [], plans = [], otherTermRecords = {}, terms = [], accountRoles = new Map() } = extras;
   const studentById = new Map(students.map((student) => [idOf(student), student]));
+  const termById = new Map([...terms, ...(activeTerm ? [activeTerm] : [])].map((term) => [idOf(term), term]));
+  // A deleted term keeps its real id with no invented name; requests without a term get null.
+  const termView = (ref) => {
+    if (ref == null) return null;
+    const term = termById.get(idOf(ref));
+    return { id: idOf(ref), name: term?.name ?? null };
+  };
 
   const candidates = [];
   for (const student of students) {
     const bundle = records.get(idOf(student));
     if (!bundle) continue;
     const liveAssignment = currentAssignment(bundle.assignments, activeTerm);
+    // The loader reads only active-term records, so their term is the active term.
     candidates.push(...termItems({
       slotChanges: bundle.slotChanges, removals: bundle.removals, extraHours: bundle.extraHours,
       swaps: bundle.ownSwaps.map((request) => ({ request, liveAssignment })),
-    }, { activeTerm, asOf }));
+    }, { activeTerm, asOf }).map((item) => ({ ...item, termRef: activeTerm?._id ?? item.termRef })));
   }
-  candidates.push(...termItems(unlinkedTerm, { activeTerm, asOf }));
+  candidates.push(...termItems(otherTermRecords, { activeTerm, asOf }));
 
   const planByStudent = new Map(plans.map((plan) => [idOf(plan.student), plan]));
   for (const exam of exitExams) {
     candidates.push(candidate('EXIT_EXAM', exam, {
-      course: courseView(exam.course), submittedAt: exam.createdAt ?? null,
+      course: courseView(exam.course), submittedAt: exam.createdAt ?? null, termRef: null,
       planId: planByStudent.has(idOf(exam.student)) ? idOf(planByStudent.get(idOf(exam.student))) : null,
     }));
   }
   for (const plan of plans.filter((row) => row.status === 'SUBMITTED')) {
-    candidates.push(candidate('GRADUATION_PLAN', plan, { planId: idOf(plan), submittedAt: plan.submittedAt ?? plan.updatedAt ?? null }));
+    candidates.push(candidate('GRADUATION_PLAN', plan, { planId: idOf(plan), termRef: null, submittedAt: plan.submittedAt ?? plan.updatedAt ?? null }));
   }
 
   // Every candidate is kept: linked to its student, or reported as unlinked with the real
   // account reference and why it could not be linked. No student details are invented.
   const items = [];
   const unlinkedItems = [];
-  for (const { studentRef, ...item } of candidates) {
+  for (const { studentRef, termRef, ...item } of candidates) {
+    const academicTerm = termView(termRef);
     const student = studentRef == null ? null : studentById.get(idOf(studentRef));
     if (student) {
       items.push({
         ...item,
+        academicTerm,
         student: { id: idOf(student), fullName: student.fullName ?? null, studentId: student.studentId ?? null,
           studentType: studentTypeOf(student), accountStatus: accountStatusOf(student) },
         advisor: advisorOf(student),
@@ -132,7 +158,7 @@ export function buildPendingWork(students, workflow, extras = {}, { asOf = new D
     } else {
       const accountId = studentRef == null ? null : idOf(studentRef);
       unlinkedItems.push({
-        ...item, student: null, advisor: null, studentAccountId: accountId,
+        ...item, academicTerm, student: null, advisor: null, studentAccountId: accountId,
         unlinkedReason: accountId && accountRoles.has(accountId) ? 'NOT_A_STUDENT_ACCOUNT' : 'STUDENT_NOT_FOUND',
       });
     }
@@ -168,31 +194,53 @@ export async function readPendingWork({ asOf = new Date() } = {}) {
   const advisingIds = students.filter((student) => student.role === 'advising_student').map((student) => student._id);
   const normalIds = students.filter((student) => student.role !== 'advising_student').map((student) => student._id);
 
-  // Term requests the workflow loader did not read: those whose student is not a loaded
-  // student of the matching type. Disjoint from the loader's reads, so nothing is read twice.
-  const [exitExams, slotChanges, removals, extraHours, swaps] = await Promise.all([
+  // Term names and archive flags. Earlier terms that are not archived can still receive staff decisions.
+  const terms = await AcademicTerm.find({}).select('_id name isArchived').lean();
+  const openEarlierTermIds = terms.filter((term) => term.isArchived !== true && (!termId || idOf(term) !== idOf(termId)))
+    .map((term) => term._id);
+  // Unsettled payment choices from every term except the active one (which the loader covers).
+  const earlierPayments = { status: 'APPROVED', isPaid: { $ne: true }, hoursActivated: { $ne: true },
+    ...(termId ? { academicTerm: { $ne: termId } } : {}) };
+
+  // Requests the workflow loader did not read. The active-term queries take the students
+  // outside the loaded set; the earlier-term queries never include the active term. Both are
+  // disjoint from the loader's reads, so nothing is read twice.
+  const [exitExams, slotChanges, removals, extraHours, swaps, earlierSlotChanges, earlierRemovals, earlierExtraHours] = await Promise.all([
     ExitExamRequest.find({ status: 'PENDING' })
       .select('_id student course status createdAt').populate('course', 'code name').lean(),
     termId
       ? SlotChangeRequest.find({ academicTerm: termId, status: 'PENDING', student: { $nin: advisingIds } })
-        .select('_id student course componentType status submittedAt').populate('course', 'code name').lean()
+        .select('_id student academicTerm course componentType status submittedAt').populate('course', 'code name').lean()
       : [],
     termId
       ? MandatoryCourseRemovalRequest.find({ academicTerm: termId, status: 'PENDING', student: { $nin: advisingIds } })
-        .select('_id student course status createdAt').populate('course', 'code name').lean()
+        .select('_id student academicTerm course status createdAt').populate('course', 'code name').lean()
       : [],
     termId
       ? ExtraHoursRequest.find({ academicTerm: termId, status: { $in: ['PENDING', 'APPROVED'] }, student: { $nin: advisingIds } })
-        .select('_id student status totalHours isPaid hoursActivated createdAt').lean()
+        .select('_id student academicTerm status totalHours isPaid hoursActivated createdAt').lean()
       : [],
     termId
       ? SwapRequest.find({ academicTerm: termId, status: 'OPEN', student: { $nin: normalIds } })
         .select('_id student academicTerm major semesterNumber originalAssignment preferences status submittedAt').lean()
       : [],
+    openEarlierTermIds.length
+      ? SlotChangeRequest.find({ academicTerm: { $in: openEarlierTermIds }, status: 'PENDING' })
+        .select('_id student academicTerm course componentType status submittedAt').populate('course', 'code name').lean()
+      : [],
+    openEarlierTermIds.length
+      ? MandatoryCourseRemovalRequest.find({ academicTerm: { $in: openEarlierTermIds }, status: 'PENDING' })
+        .select('_id student academicTerm course status createdAt').populate('course', 'code name').lean()
+      : [],
+    ExtraHoursRequest.find({ $or: [
+      ...(openEarlierTermIds.length ? [{ academicTerm: { $in: openEarlierTermIds }, status: 'PENDING' }] : []),
+      earlierPayments,
+    ] }).select('_id student academicTerm status totalHours isPaid hoursActivated createdAt').lean(),
   ]);
 
+  const allExtraHours = [...extraHours, ...earlierExtraHours];
   const examStudentIds = exitExams.map((exam) => exam.student);
-  const approvedIds = extraHours.filter((request) => request.status === 'APPROVED').map((request) => request._id);
+  const approvedIds = allExtraHours.filter((request) => request.status === 'APPROVED').map((request) => request._id);
   const swapStudentIds = swaps.map((request) => request.student);
   const [plans, charges, swapAssignments] = await Promise.all([
     GraduationPlan.find({ $or: [{ status: 'SUBMITTED' }, ...(examStudentIds.length ? [{ student: { $in: examStudentIds } }] : [])] })
@@ -206,21 +254,23 @@ export async function readPendingWork({ asOf = new Date() } = {}) {
       : [],
   ]);
 
+  // Each charge belongs to exactly one request (unique request index), matched by id.
   const chargeByRequest = new Map(charges.map((charge) => [idOf(charge.request), charge]));
   const assignmentByStudent = new Map(swapAssignments.map((row) => [idOf(row.student), row]));
-  const unlinkedTerm = {
-    slotChanges, removals,
-    extraHours: extraHours.map((request) => ({ request, charge: chargeByRequest.get(idOf(request)) ?? null })),
+  const otherTermRecords = {
+    slotChanges: [...slotChanges, ...earlierSlotChanges],
+    removals: [...removals, ...earlierRemovals],
+    extraHours: allExtraHours.map((request) => ({ request, charge: chargeByRequest.get(idOf(request)) ?? null })),
     swaps: swaps.map((request) => ({ request, liveAssignment: assignmentByStudent.get(idOf(request.student)) ?? null })),
   };
 
   // For references that are not loaded students: does the account exist under another role?
   const known = new Set(students.map((student) => idOf(student)));
   const unknownIds = [...new Set([
-    ...exitExams, ...plans, ...slotChanges, ...removals, ...extraHours, ...swaps,
+    ...exitExams, ...plans, ...otherTermRecords.slotChanges, ...otherTermRecords.removals, ...allExtraHours, ...swaps,
   ].map((row) => row.student).filter((id) => id != null && !known.has(idOf(id))).map(idOf))];
   const accounts = unknownIds.length ? await User.find({ _id: { $in: unknownIds } }).select('_id role').lean() : [];
   const accountRoles = new Map(accounts.map((account) => [idOf(account), account.role]));
 
-  return buildPendingWork(students, workflow, { exitExams, plans, unlinkedTerm, accountRoles }, { asOf });
+  return buildPendingWork(students, workflow, { exitExams, plans, otherTermRecords, terms, accountRoles }, { asOf });
 }
