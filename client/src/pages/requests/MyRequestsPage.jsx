@@ -72,21 +72,30 @@ function WindowNotice({ options }) {
   )
 }
 
-// The form for one request (req 40). The student names the course and the
-// component; the server records its current meetings.
+// A component that meets once a week has nothing to choose; otherwise the student picks the meeting.
+const onlyMeeting = (component) => (component?.slots.length === 1 ? component.slots[0].id : null)
+const EMPTY_SELECTION = { courseId: null, componentType: null, slotId: null }
+// Refusals about the exact meeting (no field of their own on the server).
+const MEETING_CODES = ['CURRENT_SLOT_REQUIRED', 'NO_CURRENT_SLOT']
+
+// The form for one request (req 40). The student names the course, the
+// component and, when it meets more than once a week, the exact meeting; the
+// server records that meeting.
 function RequestForm({ options, pendingKeys, selection, onSelectionChange }) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const [note, setNote] = useState('')
   const [submitted, setSubmitted] = useState(false)
-  const { courseId, componentType } = selection
+  const { courseId, componentType, slotId } = selection
 
   const course = options.courses.find((entry) => entry.id === courseId) ?? null
   const component = course?.components.find((entry) => entry.type === componentType) ?? null
+  const severalMeetings = (component?.slots.length ?? 0) > 1
+  const meeting = component?.slots.find((entry) => entry.id === slotId) ?? null
   const alreadyPending = Boolean(course && component && pendingKeys.has(pendingKey(course.id, component.type)))
 
   const create = useMutation({
-    mutationFn: () => createSlotChangeRequest({ courseId, componentType, note: note.trim() }),
+    mutationFn: () => createSlotChangeRequest({ courseId, componentType, currentSlotId: severalMeetings ? slotId : undefined, note: note.trim() }),
     onSuccess: (request) => {
       queryClient.invalidateQueries({ queryKey: MINE_KEY })
       toast.success('Slot-change request sent', {
@@ -94,17 +103,19 @@ function RequestForm({ options, pendingKeys, selection, onSelectionChange }) {
       })
       setNote('')
       setSubmitted(false)
-      onSelectionChange({ courseId: null, componentType: null })
+      onSelectionChange(EMPTY_SELECTION)
     },
     onError: (error) => {
-      if (SLOT_CHANGE_LOCKED_CODES.includes(error.code)) queryClient.invalidateQueries({ queryKey: OPTIONS_KEY })
+      if (SLOT_CHANGE_LOCKED_CODES.includes(error.code) || error.code === 'NO_CURRENT_SLOT') queryClient.invalidateQueries({ queryKey: OPTIONS_KEY })
       if (error.code === 'REQUEST_ALREADY_PENDING') queryClient.invalidateQueries({ queryKey: MINE_KEY })
     },
   })
 
+  const meetingRefusal = MEETING_CODES.includes(create.error?.code) && !create.error.fieldErrors?.componentType ? create.error.message : undefined
   const courseError = submitted && !course ? 'Choose the course whose slot you want changed.' : undefined
   const componentError =
     (submitted && course && !component ? 'Choose the lecture, tutorial or lab.' : undefined) ?? create.error?.fieldErrors?.componentType
+  const meetingError = (submitted && severalMeetings && !meeting ? `Choose which ${componentName(component.type)} meeting you want moved.` : undefined) ?? meetingRefusal
 
   let sendReason
   if (!options.canRequest) sendReason = options.lockedReason ?? "You can't ask for a change right now"
@@ -114,12 +125,12 @@ function RequestForm({ options, pendingKeys, selection, onSelectionChange }) {
     setNote('')
     setSubmitted(false)
     create.reset()
-    onSelectionChange({ courseId: null, componentType: null })
+    onSelectionChange(EMPTY_SELECTION)
   }
   const submit = (event) => {
     event.preventDefault()
     setSubmitted(true)
-    if (!course || !component || sendReason) return
+    if (!course || !component || (severalMeetings && !meeting) || sendReason) return
     create.mutate()
   }
 
@@ -128,7 +139,7 @@ function RequestForm({ options, pendingKeys, selection, onSelectionChange }) {
     label: entry.slots.length ? SESSION_TYPE_LABELS[entry.type] : `${SESSION_TYPE_LABELS[entry.type]} (no slot assigned)`,
     disabled: !entry.slots.length,
   }))
-  const formError = create.error && !create.error.fieldErrors?.componentType ? create.error : null
+  const formError = create.error && !create.error.fieldErrors?.componentType && !meetingRefusal ? create.error : null
 
   return (
     <Card>
@@ -151,9 +162,10 @@ function RequestForm({ options, pendingKeys, selection, onSelectionChange }) {
                 onChange={(event) => {
                   const next = options.courses.find((entry) => entry.id === event.target.value)
                   const withSlots = next?.components.filter((entry) => entry.slots.length) ?? []
+                  const only = withSlots.length === 1 ? withSlots[0] : null
                   create.reset()
                   // A course with one requestable component has nothing else to choose.
-                  onSelectionChange({ courseId: next?.id ?? null, componentType: withSlots.length === 1 ? withSlots[0].type : null })
+                  onSelectionChange({ courseId: next?.id ?? null, componentType: only?.type ?? null, slotId: onlyMeeting(only) })
                 }}
               />
             )}
@@ -167,13 +179,35 @@ function RequestForm({ options, pendingKeys, selection, onSelectionChange }) {
                 disabled={!course || !options.canRequest || create.isPending}
                 options={componentOptions}
                 onChange={(event) => {
+                  const type = event.target.value || null
                   create.reset()
-                  onSelectionChange({ courseId, componentType: event.target.value || null })
+                  onSelectionChange({ courseId, componentType: type, slotId: onlyMeeting(course.components.find((entry) => entry.type === type)) })
                 }}
               />
             )}
           </Field>
-          {component ? (
+          {severalMeetings ? (
+            <Field
+              label={`Which ${componentName(component.type)} meeting?`}
+              required
+              error={meetingError}
+              help={`Your ${course.code} ${componentName(component.type)} meets ${component.slots.length} times a week. Pick the one you want moved; the others stay as they are.`}
+            >
+              {(props) => (
+                <Select
+                  {...props}
+                  value={slotId ?? ''}
+                  placeholder="Choose a meeting"
+                  disabled={!options.canRequest || create.isPending}
+                  options={component.slots.map((entry) => ({ value: entry.id, label: meetingText(entry) }))}
+                  onChange={(event) => {
+                    create.reset()
+                    onSelectionChange({ courseId, componentType, slotId: event.target.value || null })
+                  }}
+                />
+              )}
+            </Field>
+          ) : component ? (
             <div className="flex flex-col gap-1.5 rounded-md bg-surface-sunken px-3 py-2.5">
               <span className="text-small font-medium text-ink-strong">
                 Current {componentName(component.type)} of {course.code}
@@ -244,7 +278,7 @@ export default function MyRequestsPage() {
   const toast = useToast()
   const options = useQuery({ queryKey: OPTIONS_KEY, queryFn: getSlotChangeOptions })
   const mine = useQuery({ queryKey: MINE_KEY, queryFn: getMySlotChangeRequests })
-  const [selection, setSelection] = useState({ courseId: null, componentType: null })
+  const [selection, setSelection] = useState(EMPTY_SELECTION)
   const [withdrawing, setWithdrawing] = useState(null)
 
   const requests = mine.data ?? []
@@ -301,9 +335,11 @@ export default function MyRequestsPage() {
   // Every meeting of the review-ready schedule, with the chosen course or component ringed.
   const allSessions = (options.data?.courses ?? []).flatMap((course) => course.components.flatMap((component) => component.slots))
   const chosenCourse = options.data?.courses.find((course) => course.id === selection.courseId)
-  const highlightIds = (chosenCourse?.components ?? [])
-    .filter((component) => !selection.componentType || component.type === selection.componentType)
-    .flatMap((component) => component.slots.map((slot) => slot.id))
+  const highlightIds = selection.slotId
+    ? [selection.slotId]
+    : (chosenCourse?.components ?? [])
+        .filter((component) => !selection.componentType || component.type === selection.componentType)
+        .flatMap((component) => component.slots.map((slot) => slot.id))
 
   let top
   if (options.isPending) top = <Loading />
