@@ -22,7 +22,11 @@ const ref = (model, extra = {}) => ({ type: mongoose.Schema.Types.ObjectId, ref:
 const attempt = new mongoose.Schema({
   method: { type: String, enum: PAYMENT_METHODS, required: true },
   status: { type: String, enum: ATTEMPT_STATUSES, required: true },
-  gatewaySessionId: { type: String, trim: true, default: null },
+  // Gateway attempts: our TXN- reference, sent to Paymob as special_reference and echoed
+  // back as merchant_order_id; it becomes transactionReference when the attempt succeeds.
+  reference: { type: String, trim: true, default: null },
+  gatewaySessionId: { type: String, trim: true, default: null }, // Paymob intention id
+  gatewayOrderId: { type: String, trim: true, default: null }, // Paymob order id
   walletTransactionId: ref('WalletTransaction', { default: null }),
   failureReason: { type: String, trim: true, maxlength: 500, default: null },
   startedAt: { type: Date, required: true },

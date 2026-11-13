@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
-import { deferToNextInstallment, payWithWallet, paymentError, toChargeView } from './extraHoursPaymentService.js';
+import { deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView } from './extraHoursPaymentService.js';
 
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
 // advising student and only ever reads that student's own approved requests.
@@ -58,18 +58,23 @@ export const getMyCharge = endpoint(async (req, res) => {
 });
 
 const payBody = Joi.object({
-  // GATEWAY (Paymob) is added with #91's gateway commits.
-  method: Joi.string().valid('WALLET').required(),
+  method: Joi.string().valid('WALLET', 'GATEWAY').required(),
+  returnUrl: Joi.when('method', { is: 'GATEWAY', then: Joi.string().trim().max(2000).required(), otherwise: Joi.forbidden() }),
 }).unknown(false);
 
 // POST /api/extra-hours/requests/:requestId/pay - #91
-// Body { method: 'WALLET' }. Returns { charge, receiptId, walletBalance }.
-// 409 INSUFFICIENT_BALANCE, CHOICE_ALREADY_MADE, CHARGE_CANCELLED, PAYMENT_IN_PROGRESS.
+// { method: 'WALLET' } returns { charge, receiptId, walletBalance }.
+// { method: 'GATEWAY', returnUrl } returns { redirectUrl, reference, expiresAt, charge };
+//   the browser is sent to redirectUrl (Paymob test checkout), which brings it back to
+//   returnUrl. Nothing is paid until the return is verified with Paymob.
+// 409 INSUFFICIENT_BALANCE, CHOICE_ALREADY_MADE, CHARGE_CANCELLED, PAYMENT_IN_PROGRESS;
+// 400 INVALID_RETURN_URL; 502 GATEWAY_UNAVAILABLE; 503 GATEWAY_NOT_CONFIGURED.
 export const payMyCharge = endpoint(async (req, res) => {
   checkId(req.params.requestId);
-  const { error } = payBody.validate(req.body ?? {});
+  const { error, value } = payBody.validate(req.body ?? {});
   if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
-  res.json(await payWithWallet(req.params.requestId, req.user));
+  if (value.method === 'GATEWAY') return res.json(await startGatewayCheckout(req.params.requestId, req.user, value.returnUrl));
+  return res.json(await payWithWallet(req.params.requestId, req.user));
 });
 
 // POST /api/extra-hours/requests/:requestId/defer - #92
