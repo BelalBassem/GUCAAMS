@@ -49,6 +49,7 @@ test('#88 - routes are for signed-in advising students only', () => {
   assert.deepEqual(routes, [
     { path: '/me', methods: ['get'], handlers: 3 },
     { path: '/requests/:requestId', methods: ['get'], handlers: 3 },
+    { path: '/receipts/:receiptId', methods: ['get'], handlers: 3 },
   ]);
 });
 

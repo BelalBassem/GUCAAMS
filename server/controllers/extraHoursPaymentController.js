@@ -4,7 +4,7 @@ import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
 import {
-  deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView, verifyGatewayReturn,
+  deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView, toReceiptView, verifyGatewayReturn,
 } from './extraHoursPaymentService.js';
 
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
@@ -104,6 +104,27 @@ export const returnFromGateway = endpoint(async (req, res) => {
   const out = await verifyGatewayReturn(req.params.requestId, req.user, value.transactionId ?? null);
   const [status, body] = GATEWAY_RESULTS[out.result](out);
   res.status(status).json(body);
+});
+
+const RECEIPT_NUMBER = /^RCPT-\d{4}-[0-9A-F]{8}$/;
+
+// The signed-in student's own receipt; anyone else's is reported as not found.
+export async function loadMyReceipt(receiptNumber, student) {
+  if (typeof receiptNumber !== 'string' || !RECEIPT_NUMBER.test(receiptNumber)) {
+    throw paymentError(400, 'INVALID_ID', 'Invalid receipt number');
+  }
+  const charge = await ExtraHoursCharge.findOne({ 'receipt.number': receiptNumber, student: student._id }).lean();
+  const request = charge && await ExtraHoursRequest.findOne({ _id: charge.request, student: student._id })
+    .populate('academicTerm', 'name').lean();
+  if (!request) throw paymentError(404, 'RECEIPT_NOT_FOUND', 'Receipt not found');
+  return toReceiptView(request, charge, student);
+}
+
+// GET /api/extra-hours/receipts/:receiptId - #94
+// { receipt } for a payment receipt (kind PAYMENT) or a deferred-payment confirmation
+// (kind DEFERRAL). 400 INVALID_ID, 404 RECEIPT_NOT_FOUND.
+export const getMyReceipt = endpoint(async (req, res) => {
+  res.json({ receipt: await loadMyReceipt(req.params.receiptId, req.user) });
 });
 
 // POST /api/extra-hours/requests/:requestId/defer - #92

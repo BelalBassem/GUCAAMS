@@ -76,6 +76,46 @@ export function toChargeView(request, charge = null) {
   };
 }
 
+// #94: the payment receipt or deferred-payment confirmation of one settled charge, in
+// the shape the frontend's getReceipt expects. A deferral confirmation never says
+// "paid": it carries the DEF reference, the installment and the amount still due.
+// `status` is the charge's status now, so a later refund or cancellation shows.
+export const RECEIPT_TITLES = Object.freeze({ PAYMENT: 'Payment receipt', DEFERRAL: 'Deferred-payment confirmation' });
+
+export function toReceiptView(request, charge, student) {
+  const deferral = charge.receipt.kind === 'DEFERRAL';
+  const paidAttempt = deferral ? null : (charge.attempts ?? []).find((row) => row.status === 'SUCCEEDED' && row.reference === charge.transactionReference)
+    ?? (charge.attempts ?? []).find((row) => row.status === 'SUCCEEDED' && row.method === charge.paymentMethod);
+  const quote = toChargeView(request, charge);
+  return {
+    id: charge.receipt.number,
+    receiptNumber: charge.receipt.number,
+    kind: charge.receipt.kind,
+    title: RECEIPT_TITLES[charge.receipt.kind],
+    issuedAt: charge.receipt.issuedAt,
+    confirmedAt: charge.settledAt ?? charge.receipt.issuedAt,
+    chargeId: idOf(charge._id),
+    requestId: idOf(request._id),
+    student: { fullName: student.fullName ?? null, studentId: student.studentId ?? null, email: student.email ?? null },
+    termName: quote.termName,
+    courses: quote.courses,
+    totalHours: quote.totalHours,
+    totalAmount: charge.totalAmount,
+    currency: 'EGP',
+    status: charge.settlementStatus,
+    settlementOption: charge.settlementOption,
+    paymentMethod: deferral ? null : charge.paymentMethod,
+    transactionReference: deferral ? null : charge.transactionReference,
+    gatewayTransactionId: paidAttempt?.gatewayTransactionId ?? null,
+    deferredChargeReference: deferral ? charge.deferredChargeReference : null,
+    installment: deferral ? charge.installment?.label ?? null : null,
+    amountDue: deferral ? charge.totalAmount : 0,
+    statement: deferral
+      ? `Not paid yet: EGP ${charge.totalAmount} will be added to your ${charge.installment?.label ?? 'next'} installment.`
+      : `Paid in full: EGP ${charge.totalAmount} by ${charge.paymentMethod === 'GATEWAY' ? 'online payment' : 'wallet'}.`,
+  };
+}
+
 // #90: the request stays Awaiting Payment Choice until an option is confirmed. A failed
 // or cancelled gateway payment confirms nothing, so every option opens again (Mariam,
 // 13 Nov 2026). Paid, deferred and refunded charges are final, and so is a deferred
