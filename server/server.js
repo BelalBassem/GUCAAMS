@@ -42,6 +42,7 @@ import { generatedTemplateRoutes } from './routes/generatedScheduleTemplateRoute
 import swapRequestRoutes from './routes/swapRequestRoutes.js';
 import slotChangeRequestRoutes from './routes/slotChangeRequestRoutes.js';
 import scheduleActivityRoutes from './routes/scheduleActivityRoutes.js';
+import dashboardRoutes from './routes/dashboardRoutes.js';
 import './models/studentScheduleModel.js';
 
 //Initialize app
@@ -88,6 +89,7 @@ app.use('/api/tutorial-schedule-templates', generatedTemplateRoutes('TUTORIAL'))
 app.use('/api/swap-requests', swapRequestRoutes);
 app.use('/api/slot-change-requests', slotChangeRequestRoutes);
 app.use('/api/schedule-activity', scheduleActivityRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 
 //Error handling
 app.use((req, res) => {
