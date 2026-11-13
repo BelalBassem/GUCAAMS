@@ -69,3 +69,48 @@ export function toChargeView(request, charge = null) {
     createdAt: request.decidedAt ?? request.createdAt ?? null,
   };
 }
+
+// #90: the request stays Awaiting Payment Choice until an option is confirmed. A failed
+// or cancelled gateway payment confirms nothing, so every option opens again (Mariam,
+// 13 Nov 2026). Paid, deferred and refunded charges are final, and so is a deferred
+// charge that staff cancelled (#102). While a gateway checkout is still open, the other
+// options are refused so the student cannot pay twice, until that checkout reports
+// failure or cancellation or is older than CHECKOUT_TIMEOUT_MINUTES.
+export const CHECKOUT_TIMEOUT_MINUTES = 30;
+const CHECKOUT_TIMEOUT_MS = CHECKOUT_TIMEOUT_MINUTES * 60 * 1000;
+const REOPENED_BY_GATEWAY = ['FAILED', 'CANCELLED'];
+
+export function openCheckout(charge, now = new Date()) {
+  return (charge?.attempts ?? []).find((row) => row.status === 'OPEN' && now - new Date(row.startedAt) < CHECKOUT_TIMEOUT_MS) ?? null;
+}
+
+// Throws unless the student may confirm an option now. No charge yet means nothing was chosen.
+export function assertChoosable(charge, now = new Date()) {
+  if (!charge) return;
+  const status = charge.settlementStatus;
+  if (status === 'CANCELLED' && charge.settlementOption === 'NEXT_INSTALLMENT') {
+    throw paymentError(409, 'CHARGE_CANCELLED', 'This deferred charge was cancelled by the university and can no longer be settled.');
+  }
+  if (status !== 'AWAITING_PAYMENT_CHOICE' && !REOPENED_BY_GATEWAY.includes(status)) {
+    throw paymentError(409, 'CHOICE_ALREADY_MADE', 'A payment choice was already confirmed for this request.', { settlementStatus: status });
+  }
+  const open = openCheckout(charge, now);
+  if (open) {
+    throw paymentError(409, 'PAYMENT_IN_PROGRESS', 'A gateway payment for this request is still in progress.',
+      { expiresAt: new Date(new Date(open.startedAt).getTime() + CHECKOUT_TIMEOUT_MS) });
+  }
+}
+
+// The same rule as a database filter, for the compare-and-set update that confirms an
+// option, so two requests racing to settle one charge cannot both succeed.
+export function choosableFilter(chargeId, now = new Date()) {
+  return {
+    _id: chargeId,
+    $or: [
+      { settlementStatus: 'AWAITING_PAYMENT_CHOICE' },
+      { settlementStatus: 'FAILED' },
+      { settlementStatus: 'CANCELLED', settlementOption: { $ne: 'NEXT_INSTALLMENT' } },
+    ],
+    attempts: { $not: { $elemMatch: { status: 'OPEN', startedAt: { $gt: new Date(now.getTime() - CHECKOUT_TIMEOUT_MS) } } } },
+  };
+}
