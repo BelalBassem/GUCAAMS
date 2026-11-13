@@ -116,6 +116,41 @@ export function toReceiptView(request, charge, student) {
   };
 }
 
+// #97: one record of the student's payment and deferred-charge history: the charge's
+// settlement option and status, every payment attempt (failed and cancelled ones
+// included) and every refund or cancellation. Paymob session ids and staff contact
+// details stay out of the student's view.
+export function toHistoryView(request, charge) {
+  const quote = toChargeView(request, charge);
+  return {
+    id: quote.id,
+    requestId: quote.requestId,
+    chargeId: quote.chargeId,
+    termName: quote.termName,
+    totalHours: quote.totalHours,
+    totalAmount: charge.totalAmount,
+    settlementOption: quote.settlementOption,
+    settlementStatus: quote.settlementStatus,
+    paymentMethod: quote.paymentMethod,
+    transactionReference: quote.transactionReference,
+    deferredChargeReference: quote.deferredChargeReference,
+    installment: quote.installment,
+    receiptId: quote.receiptId,
+    receiptKind: charge.receipt?.kind ?? null,
+    settledAt: quote.settledAt,
+    createdAt: charge.createdAt ?? null,
+    updatedAt: charge.updatedAt ?? null,
+    attempts: (charge.attempts ?? []).map((row) => ({
+      method: row.method, status: row.status, reference: row.reference ?? null,
+      gatewayTransactionId: row.gatewayTransactionId ?? null, failureReason: row.failureReason ?? null,
+      startedAt: row.startedAt, completedAt: row.completedAt ?? null,
+    })),
+    reversals: (charge.reversals ?? []).map((row) => ({
+      kind: row.kind, amount: row.amount, note: row.note ?? '', byRole: row.by?.role ?? null, at: row.at,
+    })),
+  };
+}
+
 // #90: the request stays Awaiting Payment Choice until an option is confirmed. A failed
 // or cancelled gateway payment confirms nothing, so every option opens again (Mariam,
 // 13 Nov 2026). Paid, deferred and refunded charges are final, and so is a deferred

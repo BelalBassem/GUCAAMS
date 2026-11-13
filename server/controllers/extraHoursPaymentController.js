@@ -3,8 +3,9 @@ import mongoose from 'mongoose';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
+import { createReceiptPdf, receiptFileName } from '../config/receiptPdf.js';
 import {
-  deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView, toReceiptView, verifyGatewayReturn,
+  deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView, toHistoryView, toReceiptView, verifyGatewayReturn,
 } from './extraHoursPaymentService.js';
 
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
@@ -44,6 +45,25 @@ export const getMyCharges = endpoint(async (req, res) => {
   res.json({
     walletBalance: wallet?.balance ?? 0,
     charges: requests.map((row) => toChargeView(row, charges.get(String(row._id)) ?? null)),
+  });
+});
+
+// GET /api/extra-hours/me/history - #97
+// The signed-in student's payment and deferred-charge history, most recent activity
+// first: every charge on which something happened (a payment, a deferral, or any
+// gateway attempt), with its settlement option, status, attempts and reversals.
+// Returns { history }. Approved requests not yet acted on are in GET /me instead.
+export const getMyHistory = endpoint(async (req, res) => {
+  const charges = await ExtraHoursCharge.find({
+    student: req.user._id,
+    $or: [{ settlementStatus: { $ne: 'AWAITING_PAYMENT_CHOICE' } }, { 'attempts.0': { $exists: true } }],
+  }).sort({ updatedAt: -1, _id: -1 }).lean();
+  const requests = charges.length
+    ? await ExtraHoursRequest.find({ _id: { $in: charges.map((row) => row.request) }, student: req.user._id }).populate('academicTerm', 'name').lean()
+    : [];
+  const byId = new Map(requests.map((row) => [String(row._id), row]));
+  res.json({
+    history: charges.filter((row) => byId.has(String(row.request))).map((row) => toHistoryView(byId.get(String(row.request)), row)),
   });
 });
 
@@ -125,6 +145,17 @@ export async function loadMyReceipt(receiptNumber, student) {
 // (kind DEFERRAL). 400 INVALID_ID, 404 RECEIPT_NOT_FOUND.
 export const getMyReceipt = endpoint(async (req, res) => {
   res.json({ receipt: await loadMyReceipt(req.params.receiptId, req.user) });
+});
+
+// GET /api/extra-hours/receipts/:receiptId/pdf - #94
+// The same receipt as a downloadable PDF. Errors are JSON, as for the view.
+export const downloadMyReceipt = endpoint(async (req, res) => {
+  const receipt = await loadMyReceipt(req.params.receiptId, req.user);
+  const pdf = await createReceiptPdf(receipt);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${receiptFileName(receipt)}.pdf"`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  return res.send(pdf);
 });
 
 // POST /api/extra-hours/requests/:requestId/defer - #92
