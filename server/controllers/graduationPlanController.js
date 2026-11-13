@@ -8,6 +8,7 @@ import Major from '../models/majorModel.js';
 import AcademicRecord from '../models/academicRecordModel.js';
 import AcademicTerm from '../models/termModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
+import { notifyGraduationPlanDecision } from '../config/notifications.js';
 import { calculateElectiveProgress } from '../config/electiveProgress.js';
 import {
   creditHours, evaluatePlan, extraHoursNeeded, placementSeasons, planningTerms, planRequirements, seasonOfPlanTerm, termCreditLimits,
@@ -366,6 +367,8 @@ export async function decideGraduationPlan(req, res) {
     await session.endSession();
   }
   if (!decided) return res.status(409).json({ error: 'This graduation plan has already been decided' });
+  // #117 - after the decision is committed, so a failed notification never undoes it.
+  await notifyGraduationPlanDecision({ studentId: student._id, decision: value.decision, note: value.responseNote });
   res.json(serializePlan(decided, student, context));
 }
 

@@ -98,7 +98,10 @@ test('#48 approval changes only one student reference and records a server-resol
   assert.equal(occupied.get(s.original.slotId).has(s.f.student._id), false);
   assert.equal(occupied.get(s.replacement.slotId).has(s.f.student._id), true);
   assert.deepEqual(studentOf(s).pendingRequestTypes, ['NONE']);
-  assert.equal(s.notifications.mock.calls.length, 0);
+  // #117: the decision now notifies the student, once, after it is committed.
+  assert.equal(s.notifications.mock.calls.length, 1);
+  assert.equal(String(s.notifications.mock.calls[0].arguments[0].recipient), String(s.f.student._id));
+  assert.equal(s.notifications.mock.calls[0].arguments[0].type, 'SLOT_CHANGE_APPROVED');
   assert.equal(s.activities.mock.calls.length, 0);
   const view = await call(listMySlotChangeRequests, { user: s.f.student });
   assert.equal(view.body.requests[0].response.decidedBy.fullName, 'Advisor');

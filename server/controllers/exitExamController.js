@@ -5,6 +5,7 @@ import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
 import AcademicRecord from '../models/academicRecordModel.js';
 import { remainingFailedCourses, exitExamBlocker } from '../config/exitExamEligibility.js';
+import { notifyExitExamDecision } from '../config/notifications.js';
 
 const objectId = (name) => Joi.string().trim().hex().length(24)
   .messages({ 'string.hex': `${name} must be a valid id`, 'string.length': `${name} must be a valid id` });
@@ -177,6 +178,9 @@ export async function decideExitExamRequest(req, res) {
       ? res.status(409).json({ error: 'This exit-exam request has already been decided' })
       : res.status(404).json({ error: 'Exit-exam request not found' });
   }
+  // #117 - after the decision is saved, so a failed notification never undoes it.
+  await notifyExitExamDecision({ studentId: request.student?._id, decision: value.decision,
+    courseCode: request.course?.code, note: value.responseNote });
   res.json(serializeRequest(request));
 }
 

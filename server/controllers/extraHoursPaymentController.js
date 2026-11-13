@@ -4,6 +4,7 @@ import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
 import { deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView } from './extraHoursPaymentService.js';
+import { notifyExtraHoursDeferred, notifyExtraHoursPaid } from '../config/notifications.js';
 
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
 // advising student and only ever reads that student's own approved requests.
@@ -73,8 +74,12 @@ export const payMyCharge = endpoint(async (req, res) => {
   checkId(req.params.requestId);
   const { error, value } = payBody.validate(req.body ?? {});
   if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
+  // A started gateway checkout is not a payment yet, so it notifies nobody (#117).
   if (value.method === 'GATEWAY') return res.json(await startGatewayCheckout(req.params.requestId, req.user, value.returnUrl));
-  return res.json(await payWithWallet(req.params.requestId, req.user));
+  const paid = await payWithWallet(req.params.requestId, req.user);
+  // #117 - after the payment is committed, so a failed notification never undoes it.
+  await notifyExtraHoursPaid(req.user._id, paid.charge, paid.receiptId);
+  return res.json(paid);
 });
 
 // POST /api/extra-hours/requests/:requestId/defer - #92
@@ -84,5 +89,8 @@ export const payMyCharge = endpoint(async (req, res) => {
 export const deferMyCharge = endpoint(async (req, res) => {
   checkId(req.params.requestId);
   if (Object.keys(req.body ?? {}).length) throw paymentError(400, 'INVALID_REQUEST', 'Deferring takes no request body');
-  res.json(await deferToNextInstallment(req.params.requestId, req.user));
+  const deferred = await deferToNextInstallment(req.params.requestId, req.user);
+  // #117 - after the deferral is committed.
+  await notifyExtraHoursDeferred(req.user._id, deferred.charge);
+  res.json(deferred);
 });
