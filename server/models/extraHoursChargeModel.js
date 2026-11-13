@@ -22,7 +22,11 @@ const ref = (model, extra = {}) => ({ type: mongoose.Schema.Types.ObjectId, ref:
 const attempt = new mongoose.Schema({
   method: { type: String, enum: PAYMENT_METHODS, required: true },
   status: { type: String, enum: ATTEMPT_STATUSES, required: true },
-  gatewaySessionId: { type: String, trim: true, default: null },
+  // Gateway attempts: our TXN- reference, sent to Paymob as special_reference and echoed
+  // back as merchant_order_id; it becomes transactionReference when the attempt succeeds.
+  reference: { type: String, trim: true, default: null },
+  gatewaySessionId: { type: String, trim: true, default: null }, // Paymob intention id
+  gatewayOrderId: { type: String, trim: true, default: null }, // Paymob order id
   walletTransactionId: ref('WalletTransaction', { default: null }),
   failureReason: { type: String, trim: true, maxlength: 500, default: null },
   startedAt: { type: Date, required: true },
@@ -55,9 +59,11 @@ const schema = new mongoose.Schema({
   paymentMethod: { type: String, enum: [...PAYMENT_METHODS, null], default: null },
   transactionReference: { type: String, trim: true, default: null },
   deferredChargeReference: { type: String, trim: true, default: null },
+  // #92: the label comes from the season order (Winter Y -> Spring Y+1, otherwise
+  // Winter Y); the term is linked only when that term already exists (Mariam, 13 Nov 2026).
   installment: {
     type: new mongoose.Schema({
-      academicTerm: ref('AcademicTerm', { required: true }),
+      academicTerm: ref('AcademicTerm', { default: null }),
       label: { type: String, required: true },
     }, { _id: false, strict: 'throw' }),
     default: null,

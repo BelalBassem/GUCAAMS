@@ -113,6 +113,7 @@ test('#91 - paying from the wallet debits the whole amount and settles everythin
   assert.deepEqual(paidFilter, { _id: oid(50), status: 'APPROVED', isPaid: { $ne: true } });
   assert.equal(paidUpdate.$set.isPaid, true);
   assert.equal(paidUpdate.$set.paymentReference, walletRow.referenceId);
+  assert.equal(paidUpdate.$set.hoursActivated, true, 'a successful payment activates the hours');
   assert.equal(paidInSession, true);
 
   assert.equal(res.body.walletBalance, 400);
