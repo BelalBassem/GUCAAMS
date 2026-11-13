@@ -3,7 +3,9 @@ import mongoose from 'mongoose';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
-import { deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView } from './extraHoursPaymentService.js';
+import {
+  deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView, verifyGatewayReturn,
+} from './extraHoursPaymentService.js';
 
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
 // advising student and only ever reads that student's own approved requests.
@@ -75,6 +77,33 @@ export const payMyCharge = endpoint(async (req, res) => {
   if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
   if (value.method === 'GATEWAY') return res.json(await startGatewayCheckout(req.params.requestId, req.user, value.returnUrl));
   return res.json(await payWithWallet(req.params.requestId, req.user));
+});
+
+const gatewayReturnBody = Joi.object({
+  // The `id` query parameter Paymob adds to the return address; optional.
+  transactionId: Joi.string().trim().pattern(/^\d{1,20}$/),
+}).unknown(false);
+
+const GATEWAY_RESULTS = {
+  PAID: (out) => [200, { charge: out.charge, receiptId: out.receiptId }],
+  PENDING: (out) => [202, { status: 'PENDING', charge: out.charge, expiresAt: out.expiresAt }],
+  FAILED: (out) => [402, { error: 'The gateway payment failed. You can try again or choose another option.', code: 'PAYMENT_FAILED', charge: out.charge }],
+  CANCELLED: (out) => [402, { error: 'The gateway payment was cancelled or expired. You can try again or choose another option.', code: 'PAYMENT_CANCELLED', charge: out.charge }],
+  DUPLICATE: (out) => [409, { error: 'This request was already settled; the extra gateway payment was recorded for a refund.', code: 'DUPLICATE_PAYMENT', charge: out.charge }],
+};
+
+// POST /api/extra-hours/requests/:requestId/gateway-return - #91
+// Called when the browser comes back from Paymob. Body {} or { transactionId }.
+// 200 { charge, receiptId } paid; 202 { status: 'PENDING', charge, expiresAt } not finished;
+// 402 PAYMENT_FAILED / PAYMENT_CANCELLED { charge } (retry allowed, #93);
+// 409 DUPLICATE_PAYMENT, NO_GATEWAY_PAYMENT; 400 TRANSACTION_MISMATCH; 502 GATEWAY_UNAVAILABLE.
+export const returnFromGateway = endpoint(async (req, res) => {
+  checkId(req.params.requestId);
+  const { error, value } = gatewayReturnBody.validate(req.body ?? {});
+  if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
+  const out = await verifyGatewayReturn(req.params.requestId, req.user, value.transactionId ?? null);
+  const [status, body] = GATEWAY_RESULTS[out.result](out);
+  res.status(status).json(body);
 });
 
 // POST /api/extra-hours/requests/:requestId/defer - #92

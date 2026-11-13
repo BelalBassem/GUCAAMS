@@ -4,7 +4,7 @@ import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import AcademicTerm from '../models/termModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { deriveTermDetails } from '../config/termDetails.js';
-import { createCheckout } from '../config/paymentGateway.js';
+import { createCheckout, findTransactionByReference, getTransaction } from '../config/paymentGateway.js';
 import { debitWallet } from './walletService.js';
 
 // Extra-hours settlement (Mariam, #88, #90-#94, #97-#102). The charge for an approved
@@ -158,14 +158,20 @@ export async function payWithWallet(requestId, student, now = new Date()) {
       $push: { attempts: { method: 'WALLET', status: 'SUCCEEDED', walletTransactionId: transaction._id, startedAt: now, completedAt: now } },
     }, { session, returnDocument: 'after', runValidators: true });
     if (!settled) throw alreadyChosen();
-    const paid = await ExtraHoursRequest.updateOne(
-      { _id: request._id, status: 'APPROVED', isPaid: { $ne: true } },
-      { $set: { isPaid: true, paidAt: now, paymentReference: transactionReference, hoursActivated: true, hoursActivatedAt: now } },
-      { session, runValidators: true },
-    );
-    if (paid.modifiedCount !== 1) throw alreadyChosen();
+    await markRequestPaid(request, transactionReference, now, session);
     return { charge: toChargeView(request, settled), receiptId: settled.receipt.number, walletBalance: wallet.balance };
   });
+}
+
+// Mazen's isPaid/paidAt/paymentReference plus the activation flag, written in the
+// same transaction as the charge; a second write for the same request fails.
+async function markRequestPaid(request, transactionReference, now, session) {
+  const paid = await ExtraHoursRequest.updateOne(
+    { _id: request._id, status: 'APPROVED', isPaid: { $ne: true } },
+    { $set: { isPaid: true, paidAt: now, paymentReference: transactionReference, hoursActivated: true, hoursActivatedAt: now } },
+    { session, runValidators: true },
+  );
+  if (paid.modifiedCount !== 1) throw alreadyChosen();
 }
 
 // #91: Paymob sends the student back to returnUrl, which must be a page of our own
@@ -230,6 +236,129 @@ export async function startGatewayCheckout(requestId, student, returnUrl, now = 
     expiresAt: new Date(now.getTime() + CHECKOUT_TIMEOUT_MS),
     charge: toChargeView(request, charge),
   };
+}
+
+// #91: what a Paymob transaction means for our charge. Only a completed, successful,
+// not voided or refunded payment of the exact amount in EGP counts as paid.
+export function gatewayOutcome(transaction, amount) {
+  if (!transaction) return 'NONE';
+  if (transaction.pending) return 'PENDING';
+  const exact = transaction.currency === 'EGP' && transaction.amountCents === Math.round(amount * 100);
+  if (transaction.success && !transaction.voided && !transaction.refunded && exact) return 'PAID';
+  return 'FAILED';
+}
+
+const failureReasonOf = (transaction) => {
+  if (transaction.success && !transaction.voided && !transaction.refunded) return 'The paid amount or currency did not match the charge.';
+  return transaction.message ? `Declined by the gateway: ${transaction.message}` : 'Declined by the gateway.';
+};
+
+// Statuses from which a gateway payment may still settle the charge: no option is final yet.
+const OPEN_TO_PAYMENT = [
+  { settlementStatus: 'AWAITING_PAYMENT_CHOICE' },
+  { settlementStatus: 'FAILED' },
+  { settlementStatus: 'CANCELLED', settlementOption: { $ne: 'NEXT_INSTALLMENT' } },
+];
+const openToPayment = (charge) => OPEN_TO_PAYMENT.some((rule) => rule.settlementStatus === charge.settlementStatus
+  && (!rule.settlementOption || charge.settlementOption !== 'NEXT_INSTALLMENT'));
+
+// #91: the student is back from Paymob. The result is read from Paymob on the server,
+// never taken from the browser: by `transactionId` (the `id` on the return address)
+// when given, otherwise by the reference of the open attempt. Paymob is called before
+// the term lock is taken; the writes then happen in one transaction.
+//   PAID      the charge is paid, the request isPaid and activated, a receipt exists
+//   FAILED    declined (or wrong amount): the charge is Failed and can be retried (#93)
+//   CANCELLED the checkout expired unpaid: the charge is Cancelled and can be retried (#93)
+//   PENDING   Paymob has not finished, or the student has not paid yet: nothing changes
+//   DUPLICATE paid on Paymob after the charge was already settled another way: recorded
+//             on the attempt for a refund, the charge is not changed
+// Repeating a check after any of these changes nothing.
+export async function verifyGatewayReturn(requestId, student, transactionId = null, now = new Date()) {
+  const own = await ExtraHoursRequest.findOne(APPROVED_OWN(requestId, student)).select('_id').lean();
+  if (!own) throw notFound();
+  const before = await ExtraHoursCharge.findOne({ request: own._id }).lean();
+  const gatewayAttempts = (before?.attempts ?? []).filter((row) => row.method === 'GATEWAY' && row.reference);
+
+  let transaction;
+  let reference;
+  if (transactionId) {
+    transaction = await getTransaction(transactionId);
+    reference = transaction?.reference;
+    if (!reference || !gatewayAttempts.some((row) => row.reference === reference)) {
+      throw paymentError(400, 'TRANSACTION_MISMATCH', 'This gateway transaction does not belong to this extra-hours request.');
+    }
+  } else {
+    const open = gatewayAttempts.filter((row) => row.status === 'OPEN').at(-1);
+    const last = open ?? gatewayAttempts.at(-1);
+    if (!last) throw paymentError(409, 'NO_GATEWAY_PAYMENT', 'No gateway payment was started for this request.');
+    reference = last.reference;
+    transaction = open ? await findTransactionByReference(reference) : null;
+  }
+  const outcome = gatewayOutcome(transaction, before.totalAmount);
+
+  return settleUnderTermLock(requestId, student, async ({ request, charge, session }) => {
+    const view = (row) => toChargeView(request, row);
+    const attempt = charge.attempts.find((row) => row.reference === reference);
+    const expiresAt = new Date(new Date(attempt.startedAt).getTime() + CHECKOUT_TIMEOUT_MS);
+
+    if (outcome === 'PAID') {
+      if (charge.settlementStatus === 'PAID' && charge.transactionReference === reference) {
+        return { result: 'PAID', charge: view(charge), receiptId: charge.receipt?.number ?? null };
+      }
+      if (!openToPayment(charge)) {
+        if (attempt.status !== 'SUCCEEDED') {
+          await ExtraHoursCharge.updateOne({ _id: charge._id }, {
+            $set: {
+              'attempts.$[paid].status': 'SUCCEEDED', 'attempts.$[paid].gatewayTransactionId': transaction.id, 'attempts.$[paid].completedAt': now,
+              'attempts.$[paid].failureReason': 'Paid after the charge was already settled; this gateway payment must be refunded.',
+            },
+          }, { session, arrayFilters: [{ 'paid.reference': reference }] });
+        }
+        return { result: 'DUPLICATE', charge: view(charge) };
+      }
+      const settled = await ExtraHoursCharge.findOneAndUpdate({ _id: charge._id, $or: OPEN_TO_PAYMENT, 'attempts.reference': reference }, {
+        $set: {
+          settlementOption: 'PAY_NOW', settlementStatus: 'PAID', paymentMethod: 'GATEWAY', transactionReference: reference,
+          receipt: { number: newReference(REFERENCE_PREFIXES.RECEIPT, now), kind: 'PAYMENT', issuedAt: now }, settledAt: now,
+          'attempts.$[paid].status': 'SUCCEEDED', 'attempts.$[paid].gatewayTransactionId': transaction.id,
+          'attempts.$[paid].completedAt': now, 'attempts.$[paid].failureReason': null,
+          // Any other checkout still open can no longer be used.
+          'attempts.$[other].status': 'CANCELLED', 'attempts.$[other].completedAt': now,
+          'attempts.$[other].failureReason': 'Superseded by a successful gateway payment.',
+        },
+      }, {
+        session, returnDocument: 'after', runValidators: true,
+        arrayFilters: [{ 'paid.reference': reference }, { 'other.status': 'OPEN', 'other.reference': { $ne: reference } }],
+      });
+      if (!settled) throw alreadyChosen();
+      await markRequestPaid(request, reference, now, session);
+      return { result: 'PAID', charge: view(settled), receiptId: settled.receipt.number };
+    }
+
+    const expired = outcome === 'NONE' && now >= expiresAt;
+    if (outcome === 'FAILED' || expired) {
+      const status = outcome === 'FAILED' ? 'FAILED' : 'CANCELLED';
+      if (attempt.status !== 'OPEN') return { result: attempt.status === 'FAILED' ? 'FAILED' : 'CANCELLED', charge: view(charge) };
+      const updated = await ExtraHoursCharge.findOneAndUpdate({
+        _id: charge._id, $or: OPEN_TO_PAYMENT, attempts: { $elemMatch: { reference, status: 'OPEN' } },
+      }, {
+        $set: {
+          settlementOption: 'PAY_NOW', settlementStatus: status, paymentMethod: 'GATEWAY',
+          'attempts.$.status': status, 'attempts.$.completedAt': now,
+          'attempts.$.gatewayTransactionId': transaction?.id ?? null,
+          'attempts.$.failureReason': outcome === 'FAILED' ? failureReasonOf(transaction) : 'The checkout expired without a payment.',
+        },
+      }, { session, returnDocument: 'after', runValidators: true });
+      return { result: status, charge: view(updated ?? charge) };
+    }
+
+    if (attempt.status !== 'OPEN') {
+      // Nothing new from Paymob about an attempt that was already closed.
+      const result = charge.settlementStatus === 'PAID' && charge.transactionReference === reference ? 'PAID' : attempt.status === 'FAILED' ? 'FAILED' : 'CANCELLED';
+      return { result, charge: view(charge), receiptId: result === 'PAID' ? charge.receipt?.number ?? null : undefined };
+    }
+    return { result: 'PENDING', charge: view(charge), expiresAt };
+  });
 }
 
 // #92: installments belong to the main semesters only (Winter and Spring; Mariam,
