@@ -4,6 +4,8 @@ import Extra, { EXTRA_HOURS_REQUEST_STATUSES } from '../models/extraHoursRequest
 import User from '../models/userModel.js';
 import { readBuilderContext, readBuilderState, advisingError } from './advisingScheduleService.js';
 import { creditSummary } from '../config/advisingEligibility.js';
+import { bachelorEligibility } from '../config/bachelorEligibility.js';
+import { BACHELOR_HOUR_LIMIT, bachelorCourseCategory, bachelorCourseIssue } from '../config/bachelorProject.js';
 import { EXTRA_PRICES } from '../config/extraHours.js';
 import { idOf } from '../config/generatedTimetable.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
@@ -53,11 +55,28 @@ export async function extraHoursOptions(draftId, actor, session = null) {
   const credit = creditSummary(draft, student, state.seats.offerings, state.extraFunding);
   const probation = Number(student.gpa) >= 3.7;
   const graduatingWithinOneYear = student.graduatingWithinOneYear === true;
-  const maximumIncrease = credit.standard === null || probation ? 0 : Math.max(0, Math.min(34 - credit.standard, graduatingWithinOneYear ? 34 : 3));
+  // In a bachelor term these hours fund the accompanying courses themselves.
+  const maximumIncrease = credit.standard === null || probation ? 0 : draft.bachelorProject
+    ? BACHELOR_HOUR_LIMIT : Math.max(0, Math.min(34 - credit.standard, graduatingWithinOneYear ? 34 : 3));
   const approvedHours = approved.reduce((sum, row) => sum + row.totalHours, 0);
   const reservedByCourse = new Map();
   for (const request of approved) for (const row of request.courses) reservedByCourse.set(idOf(row.courseId), (reservedByCourse.get(idOf(row.courseId)) ?? 0) + row.hours);
-  const courses = [...state.options.mandatory, ...state.options.nonMandatory, ...state.options.elective].map((course) => {
+  const bachelorCourses = new Map();
+  const bachelorEligible = !draft.bachelorProject
+    || bachelorEligibility(state.academic.courses, state.academic.records, student.major).eligible;
+  if (draft.bachelorProject) {
+    const selected = new Set([...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? []),
+      ...(draft.selectedMeetings ?? []).map(({ offeringId }) => offeringId)].map(idOf));
+    const reserved = new Set(approved.flatMap(({ courses }) => courses.map(({ offeringId }) => idOf(offeringId))));
+    for (const offering of state.seats.offerings) {
+      if (offering.course && (selected.has(idOf(offering)) || reserved.has(idOf(offering)))) {
+        bachelorCourses.set(idOf(offering.course), offering.course);
+      }
+    }
+  }
+  const courses = [...state.options.mandatory, ...state.options.nonMandatory, ...state.options.elective].flatMap((course) => {
+    const catalogueCourse = state.academic.courses.find((row) => idOf(row) === course.courseId);
+    if (draft.bachelorProject && (!catalogueCourse || !bachelorCourseCategory(catalogueCourse))) return [];
     const repeated = state.academic.rawRecords.some((record) => idOf(record.course) === course.courseId
       && new Date(record.term?.termStart).getTime() < new Date(term.termStart).getTime());
     return { ...course, repeated, pricePerHour: repeated ? EXTRA_PRICES.REPEATED : EXTRA_PRICES.NEW,
@@ -65,10 +84,11 @@ export async function extraHoursOptions(draftId, actor, session = null) {
       maxHours: Math.max(0, Math.min(course.creditHours - (reservedByCourse.get(course.courseId) ?? 0), maximumIncrease - approvedHours)) };
   });
   const reason = term.isArchived ? 'The draft term is archived.' : !['DRAFT', 'READY_FOR_STUDENT_REVIEW'].includes(draft.status) ? 'The schedule is not editable.'
+    : !bachelorEligible ? 'The student no longer meets the bachelor-project eligibility rules.'
     : credit.standard === null ? 'The credit allowance for semesters 1–2 is not configured.'
       : probation ? 'Students on probation cannot receive extra hours.' : maximumIncrease <= approvedHours ? 'No further extra hours are permitted for this term.'
         : pending ? 'An extra-hours request is already pending for this student and term.' : null;
-  return { context, state, public: { courses, probation, graduatingWithinOneYear, standardAllowance: credit.standard,
+  return { context, state, bachelorCourses, public: { courses, probation, graduatingWithinOneYear, standardAllowance: credit.standard,
     maximumIncrease, approvedHours, remainingRequestableHours: Math.max(0, maximumIncrease - approvedHours),
     pendingRequestId: pending?._id ?? null, canRequest: !reason, reason, prices: EXTRA_PRICES, academicTerm: { id: term._id, name: term.name } } };
 }
@@ -83,10 +103,20 @@ export async function quoteExtraHours(draftId, actor, body, session = null, { de
     const course = options.courses.find((row) => row.courseId === line.courseId);
     if (!course) throw advisingError(409, 'COURSE_INELIGIBLE', 'Every requested course must be eligible and published for this draft term.');
     if (line.hours > course.maxHours) throw advisingError(409, 'EXTRA_HOURS_LIMIT', `${course.code}: the requested hours exceed the remaining course or term allowance.`);
+    if (result.context.draft.bachelorProject && line.hours !== course.creditHours - course.alreadyApprovedHours) {
+      throw advisingError(409, 'BACHELOR_COURSE_HOURS', 'Request all remaining hours for each accompanying course.');
+    }
     return { courseId: course.courseId, offeringId: course.offeringId, code: course.code, name: course.name,
       creditHours: course.creditHours, hours: line.hours, repeated: course.repeated, pricePerHour: course.pricePerHour, subtotal: line.hours * course.pricePerHour };
   });
   const totalHours = courses.reduce((sum, row) => sum + row.hours, 0);
+  if (result.context.draft.bachelorProject) {
+    for (const { courseId } of courses) {
+      result.bachelorCourses.set(courseId, result.state.academic.courses.find((course) => idOf(course) === courseId));
+    }
+    const issue = bachelorCourseIssue([...result.bachelorCourses.values()]);
+    if (issue) throw advisingError(409, 'BACHELOR_COURSE_LIMIT', issue);
+  }
   if (totalHours > options.remainingRequestableHours) throw advisingError(409, 'EXTRA_HOURS_LIMIT', 'The cumulative extra-hours limit would be exceeded.');
   return { ...result, courses, totalHours, totalCost: courses.reduce((sum, row) => sum + row.subtotal, 0) };
 }
