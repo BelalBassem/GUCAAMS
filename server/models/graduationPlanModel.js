@@ -22,8 +22,9 @@ const schema = new mongoose.Schema({
   student: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   advisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   status: { type: String, enum: GRADUATION_PLAN_STATUSES, default: 'DRAFT', required: true },
-  // The plan's Winter, Spring and Summer terms in calendar order, fixed when the plan is created
-  terms: { type: [String], required: true, validate: { validator: (terms) => terms.length === 3, message: 'A plan has three terms' } },
+  // The plan's Spring, Summer Round 1, Summer Round 2 and Winter terms in calendar order (PLAN_SEASONS in
+  // config/graduationPlanning.js), fixed when the plan is created
+  terms: { type: [String], required: true, validate: { validator: (terms) => terms.length === 4, message: 'A plan has four terms' } },
   entries: { type: [entrySchema], default: [] },
   submittedAt: Date,
   reviews: { type: [reviewSchema], default: undefined },
