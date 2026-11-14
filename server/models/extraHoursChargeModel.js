@@ -27,6 +27,7 @@ const attempt = new mongoose.Schema({
   reference: { type: String, trim: true, default: null },
   gatewaySessionId: { type: String, trim: true, default: null }, // Paymob intention id
   gatewayOrderId: { type: String, trim: true, default: null }, // Paymob order id
+  gatewayTransactionId: { type: String, trim: true, default: null }, // Paymob transaction id, once known
   walletTransactionId: ref('WalletTransaction', { default: null }),
   failureReason: { type: String, trim: true, maxlength: 500, default: null },
   startedAt: { type: Date, required: true },

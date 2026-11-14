@@ -68,3 +68,50 @@ export async function createCheckout({ amount, reference, description, customer,
   const query = new URLSearchParams({ publicKey: env.PAYMOB_PUBLIC_KEY, clientSecret: body.client_secret });
   return { intentionId: String(body.id), orderId: String(body.intention_order_id), checkoutUrl: `${CHECKOUT_URL}?${query}` };
 }
+
+// Server-side lookups use a short-lived auth token obtained with the API key.
+async function authToken() {
+  const env = settings('PAYMOB_API_KEY');
+  const { ok, body } = await callPaymob('/api/auth/tokens', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api_key: env.PAYMOB_API_KEY }),
+  });
+  if (!ok || !body?.token) throw unavailable();
+  return body.token;
+}
+
+// Only the fields the settlement needs. `reference` is our special_reference, which
+// Paymob returns as the order's merchant_order_id.
+function toTransaction(tx) {
+  return {
+    id: String(tx.id),
+    success: tx.success === true,
+    pending: tx.pending === true,
+    amountCents: Number(tx.amount_cents),
+    currency: tx.currency ?? null,
+    voided: tx.is_voided === true || tx.is_void === true,
+    refunded: tx.is_refunded === true || tx.is_refund === true,
+    reference: tx.order?.merchant_order_id ?? null,
+    orderId: tx.order?.id == null ? null : String(tx.order.id),
+    message: tx.data?.message ?? null,
+  };
+}
+
+async function lookup(path, init) {
+  const token = await authToken();
+  const { ok, status, body } = await callPaymob(path, { ...init, headers: { ...init?.headers, Authorization: `Bearer ${token}` } });
+  if (status === 404) return null;
+  if (!ok || body?.id == null) throw unavailable();
+  return toTransaction(body);
+}
+
+// One transaction by Paymob's id (the `id` on the return address). Null when unknown.
+export async function getTransaction(transactionId) {
+  return lookup(`/api/acceptance/transactions/${encodeURIComponent(transactionId)}`, { method: 'GET' });
+}
+
+// The transaction of one of our references. Null when the student has not paid yet.
+export async function findTransactionByReference(reference) {
+  return lookup('/api/ecommerce/orders/transaction_inquiry', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ merchant_order_id: reference }),
+  });
+}
