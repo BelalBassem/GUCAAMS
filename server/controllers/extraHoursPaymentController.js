@@ -9,7 +9,6 @@ import {
 } from './extraHoursPaymentService.js';
 import { notifyExtraHoursDeferred, notifyExtraHoursPaid } from '../config/notifications.js';
 
-
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
 // advising student and only ever reads that student's own approved requests.
 
