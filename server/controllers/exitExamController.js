@@ -5,6 +5,7 @@ import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
 import AcademicRecord from '../models/academicRecordModel.js';
 import { remainingFailedCourses, exitExamBlocker } from '../config/exitExamEligibility.js';
+import { notifyExitExamDecision, notifyCoordinators } from '../config/notifications.js';
 
 const objectId = (name) => Joi.string().trim().hex().length(24)
   .messages({ 'string.hex': `${name} must be a valid id`, 'string.length': `${name} must be a valid id` });
@@ -122,6 +123,8 @@ export async function createExitExamRequest(req, res) {
     if (err?.code === 11000) return res.status(409).json({ error: 'The student already has a pending exit-exam request' });
     throw err;
   }
+  // #120 - after the request is saved, so a failed notification never undoes it.
+  await notifyCoordinators('EXIT_EXAM_REQUESTED', { requestId: request._id, studentId: student._id, advisor: req.user, courseId: value.courseId });
   await request.populate(POPULATE);
   res.status(201).json(serializeRequest(request));
 }
@@ -177,6 +180,9 @@ export async function decideExitExamRequest(req, res) {
       ? res.status(409).json({ error: 'This exit-exam request has already been decided' })
       : res.status(404).json({ error: 'Exit-exam request not found' });
   }
+  // #117 - after the decision is saved, so a failed notification never undoes it.
+  await notifyExitExamDecision({ studentId: request.student?._id, decision: value.decision,
+    courseCode: request.course?.code, note: value.responseNote });
   res.json(serializeRequest(request));
 }
 

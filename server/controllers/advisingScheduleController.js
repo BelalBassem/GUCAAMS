@@ -5,6 +5,7 @@ import Term from '../models/termModel.js';
 import DraftSchedule from '../models/draftScheduleModel.js';
 import { readBuilderContext, readBuilderState, getBuilder, availableSlots, validateBuilder,
   saveCourseSlots, markBuilderReady, processBuilder, reopenBuilder, advisingError } from './advisingScheduleService.js';
+import { notifyScheduleStatus } from '../config/notifications.js';
 
 const objectId = Joi.string().hex().length(24).lowercase();
 const revision = Joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).required();
@@ -64,8 +65,16 @@ export const getDraftValidation = builderHandler(async (req) => {
   const context = await readBuilderContext(req.params.draftId, req.user);
   return validateBuilder(context, await readBuilderState(context));
 });
-export const readyDraftSchedule = builderHandler((req, value) => markBuilderReady(req.params.draftId, req.user, value.expectedRevision), readyBody);
+// #117 - tells the student after the status change is committed. A repeat that changed
+// nothing (unchanged: true), such as editing an already Ready schedule, sends nothing.
+async function notifyIfChanged(action, result, reason = null) {
+  if (!result.unchanged) await notifyScheduleStatus(action, result.schedule.student, reason);
+  return result;
+}
+export const readyDraftSchedule = builderHandler(async (req, value) => notifyIfChanged('READY_FOR_STUDENT_REVIEW',
+  await markBuilderReady(req.params.draftId, req.user, value.expectedRevision)), readyBody);
 // #81 and #82
-export const processDraftSchedule = builderHandler((req, value) => processBuilder(req.params.draftId, req.user, value.expectedRevision), readyBody);
-export const reopenDraftSchedule = builderHandler((req, value) => reopenBuilder(req.params.draftId, req.user,
-  value.expectedRevision, value.reason), reopenBody);
+export const processDraftSchedule = builderHandler(async (req, value) => notifyIfChanged('PROCESSED',
+  await processBuilder(req.params.draftId, req.user, value.expectedRevision)), readyBody);
+export const reopenDraftSchedule = builderHandler(async (req, value) => notifyIfChanged('REOPENED',
+  await reopenBuilder(req.params.draftId, req.user, value.expectedRevision, value.reason), value.reason), reopenBody);

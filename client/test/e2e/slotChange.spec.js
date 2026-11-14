@@ -43,7 +43,8 @@ const COURSES = [
   },
   {
     courseId: NET.courseId, code: NET.code, name: NET.name,
-    components: [{ type: 'LECTURE', group: null, slots: [meeting(NET.offering, 'LECTURE', 'wednesday', 1, 2, null, 'H3')] }],
+    // Two lectures a week: the student must say which one (#40, currentSlotId).
+    components: [{ type: 'LECTURE', group: null, slots: [meeting(NET.offering, 'LECTURE', 'wednesday', 1, 2, null, 'H3'), meeting(NET.offering, 'LECTURE', 'thursday', 5, 2, null, 'H3')] }],
   },
 ]
 
@@ -80,7 +81,7 @@ async function fixture(page, settings = {}) {
   }
   const user = { id: userId, fullName: student.fullName, email: student.email, role: 'ADVISING_STUDENT', studentId: student.studentId, currentSemester: 7 }
 
-  await page.addInitScript(({ user }) => localStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
+  await page.addInitScript(({ user }) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
   await page.route('**/api/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname.replace('/api', '')
@@ -109,7 +110,10 @@ async function fixture(page, settings = {}) {
       if (state.requests.some((row) => row.status === 'PENDING' && row.course.id === body.courseId && row.componentType === body.componentType)) {
         return json({ code: 'REQUEST_ALREADY_PENDING', error: `You already have a pending request for the ${course.code} ${body.componentType.toLowerCase()}.` }, 409)
       }
-      const row = stored(60 + state.posts.length, course, body.componentType, 'PENDING', { note: body.note, submittedAt: new Date().toISOString() })
+      const slots = COURSES.find((entry) => entry.courseId === body.courseId).components.find((entry) => entry.type === body.componentType).slots
+      if (!body.currentSlotId && slots.length !== 1) return json({ code: 'CURRENT_SLOT_REQUIRED', error: 'Choose the exact meeting you want to change.' }, 400)
+      const chosen = body.currentSlotId ? slots.filter((slot) => slot.slotId === body.currentSlotId) : slots
+      const row = stored(60 + state.posts.length, course, body.componentType, 'PENDING', { note: body.note, submittedAt: new Date().toISOString(), currentSlots: chosen })
       state.requests.unshift(row)
       return json({ request: row }, 201)
     }
@@ -169,6 +173,29 @@ test('a student asks to change one tutorial with a note, then withdraws the pend
   await expect(row).toContainText('Withdrawn')
   await expect(row.getByRole('button', { name: 'Withdraw' })).toHaveCount(0)
   expect(state.withdrawals).toHaveLength(1)
+})
+
+test('a lecture that meets twice a week asks which meeting, and sends only that one', async ({ page }) => {
+  const state = await fixture(page)
+  await page.goto('/requests')
+
+  await page.getByLabel('Course').selectOption({ label: 'CSEN 503 · Computer Networks' })
+  // The only component is chosen for the student; the meeting is not.
+  await expect(page.getByLabel('Lecture, tutorial or lab')).toHaveValue('LECTURE')
+  const which = page.getByLabel('Which lecture meeting?')
+  await expect(which).toBeVisible()
+  await page.getByRole('button', { name: 'Send request' }).click()
+  await expect(page.getByText('Choose which lecture meeting you want moved.')).toBeVisible()
+  expect(state.posts).toHaveLength(0)
+
+  const thursday = `${NET.offering}:LECTURE:thursday:5`
+  await which.selectOption(thursday)
+  await page.getByRole('button', { name: 'Send request' }).click()
+  await expect(page.getByText('Slot-change request sent')).toBeVisible()
+  expect(state.posts).toEqual([{ courseId: NET.courseId, componentType: 'LECTURE', note: '', currentSlotId: thursday }])
+  const row = requestsTable(page).getByRole('row').filter({ hasText: 'CSEN 503' })
+  await expect(row).toContainText('Thursday 15:45–17:15')
+  await expect(row).not.toContainText('Wednesday')
 })
 
 test('answered requests show the decision and replacement slot, and only Pending can be withdrawn', async ({ page }) => {
@@ -246,9 +273,36 @@ const detail = () => {
   }
 }
 
-async function staffFixture(page, user) {
-  const state = { listParams: [], rows: [queueRow(70, DB, 'TUTORIAL', 'PENDING'), queueRow(71, NET, 'LECTURE', 'WITHDRAWN', otherStudent, { id: id(41), fullName: 'Hesham Soliman', email: 'hesham.soliman@guc.edu.eg' })] }
-  await page.addInitScript(({ user }) => localStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
+// settings.refuseNext: the code of a 409 the next decision gets. SCHEDULE_CHANGED also
+// moves the revision on; NOT_PENDING also records someone else's rejection.
+async function staffFixture(page, user, settings = {}) {
+  const state = {
+    listParams: [],
+    rows: [queueRow(70, DB, 'TUTORIAL', 'PENDING'), queueRow(71, NET, 'LECTURE', 'WITHDRAWN', otherStudent, { id: id(41), fullName: 'Hesham Soliman', email: 'hesham.soliman@guc.edu.eg' })],
+    detail: detail(),
+    revision: 3,
+    refuseNext: settings.refuseNext ?? null,
+    decisions: [],
+  }
+  const decidedBy = { fullName: user.fullName, role: user.role.toLowerCase() }
+  const decide = (status, body) => {
+    const { request, comparison } = state.detail
+    if (state.refuseNext) {
+      const code = state.refuseNext
+      state.refuseNext = null
+      if (code === 'SCHEDULE_CHANGED') state.revision += 1
+      if (code === 'NOT_PENDING') Object.assign(request, { status: 'REJECTED', response: { note: 'Handled already.', decidedAt: new Date().toISOString(), decidedBy: { fullName: 'Hesham Soliman', role: 'advisor' }, replacementGroup: null } })
+      return [{ code, error: `Refused: ${code}` }, 409]
+    }
+    if (request.status !== 'PENDING') return [{ code: 'NOT_PENDING', error: 'Only a pending request can be decided.' }, 409]
+    if (status === 'APPROVED' && body.expectedRevision !== state.revision) return [{ code: 'SCHEDULE_CHANGED', error: 'The schedule changed; reload before approving.' }, 409]
+    const replacement = status === 'APPROVED' ? comparison.alternatives.find((row) => row.slotId === body.replacementSlotId) : null
+    const { capacity: _capacity, remainingCapacity: _remaining, clashes: _clashes, courseId: _courseId, courseCode: _code, courseName: _name, ...slot } = replacement ?? {}
+    Object.assign(request, { status, response: { note: body.note, decidedAt: new Date().toISOString(), decidedBy, replacementGroup: null, ...(replacement ? { replacementSlots: [slot] } : {}) } })
+    if (replacement) comparison.schedule = comparison.schedule.map((row) => (row.slotId === request.currentSlots[0].slotId ? replacement : row))
+    return [{ request }, 200]
+  }
+  await page.addInitScript(({ user }) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
   await page.route('**/api/**', async (route) => {
     const req = route.request()
     const url = new URL(req.url())
@@ -269,7 +323,14 @@ async function staffFixture(page, user) {
         .filter((row) => !search || [row.student.studentId, row.student.fullName, row.course.code].some((text) => text.toLowerCase().includes(search)))
       return json({ requests: rows, page: Number(params.page ?? 1), limit: Number(params.limit ?? 25), total: rows.length, filterOptions: { courses: [{ id: DB.courseId, code: DB.code, name: DB.name }, { id: NET.courseId, code: NET.code, name: NET.name }] } })
     }
-    if (path === `/slot-change-requests/${id(70)}`) return json(detail())
+    if (path === `/slot-change-requests/${id(70)}`) return json({ ...state.detail, comparison: { ...state.detail.comparison, revision: state.revision } })
+    const decision = new RegExp(`^/slot-change-requests/${id(70)}/(approve|reject)$`).exec(path)
+    if (decision && req.method() === 'POST') {
+      const body = req.postDataJSON()
+      state.decisions.push({ action: decision[1], body })
+      const [answer, status] = decide(decision[1] === 'approve' ? 'APPROVED' : 'REJECTED', body)
+      return json(answer, status)
+    }
     if (/^\/slot-change-requests\/[a-f\d]{24}$/.test(path)) return json({ code: 'NOT_FOUND', error: 'Slot-change request not found' }, 404)
     return json({ error: `Unhandled ${req.method()} ${path}` }, 500)
   })
@@ -341,4 +402,88 @@ test('an Advisor sees only their students without an Advisor filter, and a forei
 
   await page.goto(`/slot-change-requests/${id(71)}`)
   await expect(page.getByText("This request isn't available")).toBeVisible()
+})
+
+// ---- Staff decisions (48)
+
+const TUTORIAL_3 = `${DB.offering}:TUTORIAL:thursday:2`
+const approveButton = (page) => page.getByRole('main').getByRole('button', { name: /^Approve/ })
+
+test('a Coordinator approves one alternative with a note; clashing and full ones are refused first', async ({ page }) => {
+  const state = await staffFixture(page, coordinatorUser)
+  await page.goto(`/slot-change-requests/${id(70)}`)
+
+  const options = page.getByRole('radiogroup', { name: /alternative tutorial meetings/i })
+  await expect(options.getByRole('radio').filter({ hasText: 'Tutorial 3' })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText(/^Approving moves only/)).toBeVisible()
+
+  // A clashing or full meeting can't be approved, and the page says why.
+  await options.getByRole('radio').filter({ hasText: 'Tutorial 1' }).click()
+  await expect(page.getByText('Approve unavailable: Tutorial 1 clashes with CSEN 501 lecture.')).toBeVisible()
+  await expect(approveButton(page)).toBeDisabled()
+  await options.getByRole('radio').filter({ hasText: 'Tutorial 5' }).click()
+  await expect(page.getByText('Approve unavailable: Tutorial 5 is full.')).toBeVisible()
+
+  await options.getByRole('radio').filter({ hasText: 'Tutorial 3' }).click()
+  await approveButton(page).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Approve slot change')
+  await expect(dialog).toContainText('Monday 10:00–11:30 · Tutorial 4 · C7.204')
+  await expect(dialog).toContainText('Thursday 10:00–11:30 · Tutorial 3 · C7.203')
+  await dialog.getByLabel(/Response note/).fill('Tutorial 3 has seats and no clash.')
+  await dialog.getByRole('button', { name: 'Approve change' }).click()
+
+  await expect(page.getByText('Slot change approved')).toBeVisible()
+  expect(state.decisions).toEqual([{ action: 'approve', body: { replacementSlotId: TUTORIAL_3, expectedRevision: 3, note: 'Tutorial 3 has seats and no clash.' } }])
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText(/New slot: Thursday 10:00–11:30 · Tutorial 3 · C7.203/)).toBeVisible()
+  await expect(page.getByText('“Tutorial 3 has seats and no clash.”')).toBeVisible()
+  await expect(page.getByRole('heading', { name: "Student's schedule now" })).toBeVisible()
+  await expect(approveButton(page)).toHaveCount(0)
+  await expect(page.getByRole('main').getByRole('button', { name: 'Reject' })).toHaveCount(0)
+
+  // Persisted: a reload shows the same decision.
+  await page.reload()
+  await expect(page.getByText(/New slot: Thursday 10:00–11:30 · Tutorial 3/)).toBeVisible()
+})
+
+test('a stale schedule refuses the approval, refreshes, and the retry sends the new revision', async ({ page }) => {
+  const state = await staffFixture(page, advisorUser, { refuseNext: 'SCHEDULE_CHANGED' })
+  await page.goto(`/slot-change-requests/${id(70)}`)
+
+  await approveButton(page).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Approve change' }).click()
+  await expect(dialog.getByRole('alert')).toContainText("The student's schedule changed after this page loaded.")
+  await dialog.getByRole('button', { name: 'Approve change' }).click()
+
+  await expect(page.getByText('Slot change approved')).toBeVisible()
+  expect(state.decisions.map((entry) => entry.body.expectedRevision)).toEqual([3, 4])
+  expect(state.decisions[1].body).toEqual({ replacementSlotId: TUTORIAL_3, expectedRevision: 4, note: '' })
+})
+
+test('an Advisor rejects without a note; an already decided request shows what was recorded', async ({ page }) => {
+  const state = await staffFixture(page, advisorUser)
+  await page.goto(`/slot-change-requests/${id(70)}`)
+
+  await page.getByRole('main').getByRole('button', { name: 'Reject' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText("The student's schedule stays as it is.")
+  await dialog.getByRole('button', { name: 'Reject request' }).click()
+  await expect(page.getByText('Slot change rejected')).toBeVisible()
+  expect(state.decisions).toEqual([{ action: 'reject', body: { note: '' } }])
+  await expect(page.getByRole('main').getByText('Rejected').first()).toBeVisible()
+  await expect(approveButton(page)).toHaveCount(0)
+})
+
+test('deciding a request someone else already decided closes the dialog and refreshes it', async ({ page }) => {
+  await staffFixture(page, coordinatorUser, { refuseNext: 'NOT_PENDING' })
+  await page.goto(`/slot-change-requests/${id(70)}`)
+
+  await approveButton(page).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve change' }).click()
+  await expect(page.getByText('This request was already decided')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText(/Rejected by Hesham Soliman/)).toBeVisible()
+  await expect(page.getByText('“Handled already.”')).toBeVisible()
 })

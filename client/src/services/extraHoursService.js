@@ -36,6 +36,17 @@ export async function createExtraHoursRequest({ draftId, courses, note }) {
   const { data } = await apiClient.post(`/advising-schedules/${draftId}/extra-hours-requests`, { courses, note })
   return toExtraHoursRequest(data.request)
 }
+// POST /extra-hours-requests/:id/withdraw   (no body; req 96)
+// Only the student's currently assigned Advisor, and only while the request is Pending
+// (before the Coordinator decides). Status becomes WITHDRAWN with withdrawnBy/withdrawnAt.
+// Server:   { request }
+// Errors:   409 NOT_PENDING (already decided or withdrawn); 403 not the assigned Advisor;
+//           404 EXTRA_HOURS_NOT_FOUND
+// Contract: agreed, read from server/controllers/extraHoursRequestController.js (14 Nov 2026).
+export async function withdrawExtraHoursRequest(id) {
+  const { data } = await apiClient.post(`/extra-hours-requests/${id}/withdraw`)
+  return toExtraHoursRequest(data.request)
+}
 export async function approveExtraHoursRequest(id, { note }) {
   const { data } = await apiClient.post(`/extra-hours-requests/${id}/approve`, { note })
   return toExtraHoursRequest(data.request)

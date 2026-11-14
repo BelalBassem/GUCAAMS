@@ -70,6 +70,8 @@ L2  Extra Hours tab on the student detail hub (Advisor)            7 marks
     File      src/pages/extraHours/ExtraHoursTab.jsx
     Branch    page/extra-hours-tab
     Reqs      83, 95, 96          Backend: Mazen      Artboard: Extra-hours payment & receipt
+    Service   ready on the real API (Omar, 14 Nov 2026): extraHoursService.withdrawExtraHoursRequest(id)
+              (assigned Advisor, Pending only; 409 NOT_PENDING otherwise).
     [ ] Request form: courses and hours, with live checks: probation cannot
         receive extra hours; max 34 total; +3 max above the allowance when not
         graduating within one year.
@@ -98,6 +100,10 @@ L4  Extra-hours payment (Advising Student)                        12 marks
     File      src/pages/extraHours/ExtraHoursPaymentPage.jsx
     Branch    page/extra-hours-payment
     Reqs      88, 90, 91, 92, 93, 97   Backend: Mariam  Artboard: Extra-hours payment & receipt
+    Service   ready on the real API (Omar, 14 Nov 2026): paymentService getMyCharges, getMyCharge,
+              payWithWallet, deferCharge, startGatewayPayment. Charge id = request id. Gateway
+              return verification (91 gateway, 93 retry) waits for Mariam's PR #161 and the
+              server's CLIENT_URL/PAYMOB_* settings: until then it answers 503 GATEWAY_NOT_CONFIGURED.
     [ ] Approved request: courses, hours, price per hour, subtotals, total.
     [ ] Choice: Pay now or Add to next installment (Awaiting Payment Choice
         until confirmed).
@@ -109,10 +115,12 @@ L4  Extra-hours payment (Advising Student)                        12 marks
     [ ] History of payments and deferred charges with option and status.
 
 L5  Payment receipt / deferred confirmation                        2 marks
-    Route     /extra-hours/receipts/:id
+    Route     /extra-hours/receipts/:requestId
     File      src/pages/extraHours/ReceiptPage.jsx
     Branch    page/payment-receipt
     Reqs      94                  Backend: Mariam     Artboard: Extra-hours payment & receipt
+    Service   ready (Omar, 14 Nov 2026): paymentService.getReceipt(requestId); the route is
+              /extra-hours/receipts/:requestId. 404 NO_RECEIPT before an option is confirmed.
     [ ] Paid: method and transaction reference. Deferred: installment, amount
         due, confirmation date; never labelled as paid. Download and print.
 
@@ -137,6 +145,10 @@ L7  Sprint 2 notifications                                        12 marks
               src/pages/account/NotificationBell.jsx
     Branch    page/notifications-sprint2
     Reqs      117, 119, 120, 121  Backend: Karam      Artboard: Notifications
+    Service   ready (Omar, 14 Nov 2026): notifications now carry type and link. Use
+              notificationTypeMeta(type) and NOTIFICATION_CATEGORIES (utils/statuses.js) for
+              label, icon, category and reminder, and appLinkFor(link, role)
+              (routes/routeConfig.js) before linking.
     [ ] New types with icon and label; each links to its related page.
     [ ] Filter by category and unread. Deadline reminders (121) highlighted.
 
@@ -145,6 +157,9 @@ L8  Pending-work dashboard (Coordinator landing page)              2 marks
     File      src/pages/dashboard/PendingWorkPage.jsx
     Branch    page/pending-work
     Reqs      122                 Backend: Belal      Artboard: Pending work
+    Service   ready on the real API (Omar, 14 Nov 2026): dashboardService.getPendingWork() returns
+              students (workflowStatuses[], blockingSteps[]), items (summary, link, actionBy)
+              and unlinkedItems; labels in PENDING_REQUEST_TYPES and PENDING_ACTION_BY.
     [ ] Workflow status, blocking step and requests awaiting action, grouped by
         student type, request type and Advisor. Read-only statuses; click-through.
     [ ] Omar switches the Coordinator landing page to /dashboard when it merges.
@@ -158,7 +173,8 @@ A1  Advising summary on the Overview tab                           3 marks
     File      src/pages/students/StudentOverviewTab.jsx
     Branch    page/advising-summary
     Reqs      59                  Backend: Mazen      Artboard: Student detail - Overview
-    [ ] Advising reasons, system-calculated credit-hour allowance (34 sem 3-4,
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API)
+    [x] Advising reasons, system-calculated credit-hour allowance (34 sem 3-4,
         30 sem 5-6, 28 sem 7, 24 from 8; probation 25% less rounded up, no
         increase), schedule status, bachelor-project eligibility with what is
         missing. Visible to Advisor, Coordinator, Administrator.
@@ -199,6 +215,9 @@ A5  Graduation plan editor (Advisor)                              10 marks
     File      src/pages/graduation/GraduationPlanTab.jsx
     Branch    page/graduation-plan-editor
     Reqs      103, 104, 105, 106, 107   Backend: Menna   Artboard: Graduation plan
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; 4 plan terms, exit exams are
+              their own requests decided on /graduation-plans). Creating a plan needs Menna's
+              model fix (terms.length 3 -> 4) first.
     [ ] Next Winter, Spring, Summer columns; every remaining course assigned;
         season, prerequisite order and credit limit checked inline.
     [ ] Private draft (creator only); update and delete while draft.
@@ -210,6 +229,9 @@ A6  Exit-exam request (Advisor)                                    2 marks
     File      src/pages/graduation/ExitExamRequestDialog.jsx
     Branch    page/exit-exam-request
     Reqs      108                 Backend: Menna      Artboard: Graduation plan
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; 4 plan terms, exit exams are
+              their own requests decided on /graduation-plans). Creating a plan needs Menna's
+              model fix (terms.length 3 -> 4) first.
     [ ] Only with exactly one remaining failed course that cannot be placed;
         course and reason.
 
@@ -219,6 +241,9 @@ A7  Graduation plans queue (Advisor, Coordinator)                 10 marks
               src/pages/graduation/GraduationPlanDetailPage.jsx
     Branch    page/graduation-plans
     Reqs      109, 110, 111, 112, 113   Backend: Menna   Artboard: Request queue
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; 4 plan terms, exit exams are
+              their own requests decided on /graduation-plans). Creating a plan needs Menna's
+              model fix (terms.length 3 -> 4) first.
     [ ] Advisor sees own submitted plans; Coordinator all; drafts never shown.
     [ ] Filters: status, Advisor, submission date. Search: student ID, Advisor
         name or GUC email.
@@ -229,6 +254,9 @@ A8  My graduation plan (Advising Student)                          4 marks
     File      src/pages/graduation/MyGraduationPlanPage.jsx
     Branch    page/my-graduation-plan
     Reqs      114, 115            Backend: Menna      Artboard: Graduation plan
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; 4 plan terms, exit exams are
+              their own requests decided on /graduation-plans). Creating a plan needs Menna's
+              model fix (terms.length 3 -> 4) first.
     [ ] Accepted plan, read-only (empty state before acceptance); exit-exam
         status and Coordinator response.
 
@@ -238,9 +266,11 @@ A9  Schedule activity history (Coordinator, Administrator)        14 marks
               src/pages/activity/StudentActivityTab.jsx
     Branch    page/activity-history
     Reqs      123, 124, 125, 126  Backend: Belal      Artboard: Activity history
-    [ ] Entries: student ID, action, schedule version, staff name, GUC email,
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; entries are
+              written only by Process (81) and Reopen (82))
+    [x] Entries: student ID, action, schedule version, staff name, GUC email,
         role, date and time, reopening reason.
-    [ ] Filters: action type, date range. Search: student ID, staff name or
+    [x] Filters: action type, date range. Search: student ID, staff name or
         email. Export what is displayed.
 
 
@@ -304,3 +334,5 @@ O8  Calendar sync                                                  4 marks
               src/pages/schedule/CalendarCallbackPage.jsx
     Branch    page/calendar-sync
     Reqs      116                 Backend: Menna      Artboard: My Schedule
+    Status    built and integrated by Omar, 14 Nov 2026 (real API; Google sign-in needs
+              the GOOGLE_* settings in server/.env and a test user on the OAuth client)

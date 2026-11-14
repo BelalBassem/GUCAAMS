@@ -3,8 +3,11 @@ import { requireRole } from '../middleware/authMiddleware.js';
 import { requireAdvisingMember } from '../middleware/advisingMiddleware.js';
 import { getStudentPreferences } from '../controllers/preferencesController.js';
 import { getMandatoryCourseCandidates } from '../controllers/academicRecordController.js';
+import { getAdvisingSummary } from '../controllers/advisingSummaryController.js';
 
 const router = Router();
+
+router.get('/:studentId/advising-summary', requireRole('advisor', 'coordinator', 'administrator'), getAdvisingSummary);
 
 router.get(
   '/:studentId/preferences',

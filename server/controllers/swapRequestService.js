@@ -11,6 +11,7 @@ import { idOf } from '../config/generatedTimetable.js';
 import { selectionsFitSchedule } from '../config/electiveTimetable.js';
 import { assertNormalSeatCapacity } from '../config/advisingSeats.js';
 import { lockStudentsForAcademicRecords } from './academicRecordWriteService.js';
+import { notifySwapCompleted, notifySwapOpened } from '../config/notifications.js';
 import {
   readAssignedSchedule, readTemplateSessions, eligibleSchedulePairs, timetableFromSessions, scheduleSlots,
 } from './generatedScheduleReadService.js';
@@ -231,7 +232,7 @@ async function writeWithFreshEligibility(studentId, rawPreferences, receivedAt, 
 }
 
 export async function submitSwapRequest(studentId, rawPreferences, receivedAt) {
-  return writeWithFreshEligibility(studentId, rawPreferences, receivedAt, async ({ session, context, preferences, resolved }) => {
+  const result = await writeWithFreshEligibility(studentId, rawPreferences, receivedAt, async ({ session, context, preferences, resolved }) => {
     const { term, cohort, assignment, courseCodes } = context;
     const existing = await SwapRequest.findOne({ student: studentId, academicTerm: term._id, status: 'OPEN' })
       .select('_id academicTerm major semesterNumber originalAssignment').session(session).lean();
@@ -248,6 +249,9 @@ export async function submitSwapRequest(studentId, rawPreferences, receivedAt) {
     await request.save({ session });
     return { request: serializeRequest(request, context, resolved) };
   }, { beforeAttempt: () => expireStaleOpenRequests(studentId, receivedAt) });
+  // #117 - after the request is saved, so a failed notification never undoes it.
+  await notifySwapOpened(studentId);
+  return result;
 }
 
 export async function editSwapRequest(studentId, requestId, rawPreferences, receivedAt) {
@@ -543,8 +547,12 @@ export async function completeSwapRequest(studentId, requestId, receivedAt) {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
       const prepared = await prepareSwap(studentId, requestId, receivedAt);
-      return await withOfferingTermTransaction(prepared.context.term._id,
+      const result = await withOfferingTermTransaction(prepared.context.term._id,
         (session) => executeSwap(session, studentId, receivedAt, prepared), { lockCurriculum: true });
+      // #117 - after the swap is committed. Each student only learns their own new group.
+      await notifySwapCompleted({ requesterId: prepared.request.student, completerId: studentId,
+        requesterNewAssignment: result.previousAssignment, completerNewAssignment: result.newAssignment });
+      return result;
     } catch (error) {
       if (error instanceof EligibilityChanged) continue;
       throw error;

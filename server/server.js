@@ -16,6 +16,7 @@ import academicRecordRoutes from './routes/academicRecordRoutes.js';
 import academicRecordGradeRoutes from './routes/academicRecordGradeRoutes.js';
 import prerequisiteApprovalRoutes from './routes/prerequisiteApprovalRoutes.js';
 import { startStudentStandingJob } from './config/studentStandingJob.js';
+import { startAdvisingReminderJob } from './config/advisingReminderJob.js';
 import walletRoutes from './routes/walletRoutes.js';
 import courseOfferingRoutes from './routes/courseOfferingRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
@@ -38,11 +39,13 @@ import financialRecordRoutes from './routes/financialRecordRoutes.js';
 import extraHoursRequestRoutes from './routes/extraHoursRequestRoutes.js';
 import exitExamRoutes from './routes/exitExamRoutes.js';
 import graduationPlanRoutes from './routes/graduationPlanRoutes.js';
+import calendarRoutes from './routes/calendarRoutes.js';
 import roomRoutes from './routes/roomRoutes.js';
 import { generatedTemplateRoutes } from './routes/generatedScheduleTemplateRoutes.js';
 import swapRequestRoutes from './routes/swapRequestRoutes.js';
 import slotChangeRequestRoutes from './routes/slotChangeRequestRoutes.js';
 import scheduleActivityRoutes from './routes/scheduleActivityRoutes.js';
+import dashboardRoutes from './routes/dashboardRoutes.js';
 import './models/studentScheduleModel.js';
 
 //Initialize app
@@ -84,12 +87,14 @@ app.use('/api/extra-hours', extraHoursPaymentRoutes);
 app.use('/api/financial-records', financialRecordRoutes);
 app.use('/api/exit-exam-requests', exitExamRoutes);
 app.use('/api/graduation-plans', graduationPlanRoutes);
+app.use('/api/calendar', calendarRoutes);
 app.use('/api/rooms', roomRoutes);
 app.use('/api/lecture-schedule-templates', generatedTemplateRoutes('LECTURE'));
 app.use('/api/tutorial-schedule-templates', generatedTemplateRoutes('TUTORIAL'));
 app.use('/api/swap-requests', swapRequestRoutes);
 app.use('/api/slot-change-requests', slotChangeRequestRoutes);
 app.use('/api/schedule-activity', scheduleActivityRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 
 //Error handling
 app.use((req, res) => {
@@ -111,6 +116,7 @@ const PORT = process.env.PORT || 4000;
 async function bootstrap() {
   await connectDB();
   startStudentStandingJob();
+  startAdvisingReminderJob(); // #121
   app.listen(PORT, () => {
     console.log(`API listening on http://localhost:${PORT}`);
   });

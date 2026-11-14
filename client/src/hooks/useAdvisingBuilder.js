@@ -6,6 +6,8 @@ import {
   getAdvisingScheduleById,
   getCourseOptions,
   markScheduleReady,
+  processSchedule,
+  reopenSchedule,
   saveCourseSlots,
 } from '../services/builderService.js'
 import { getDraftRemovalRequests } from '../services/mandatoryRemovalService.js'
@@ -119,6 +121,37 @@ export default function useAdvisingBuilder(studentId, draftId, enabled = true) {
     }
   }
 
+  // Process and reopen (81, 82) run from a dialog, so the error goes back to it
+  // (with its blockers or issues) instead of the page's banner. Refusals that mean
+  // the page is out of date reload the schedule first.
+  async function changeStatus(action) {
+    const lockId = schedule.id
+    if (lock.current || draftLocks.has(lockId) || needsRefresh) throw new Error('Finish or refresh the current change first.')
+    draftLocks.add(lockId)
+    lock.current = true
+    setBusy(true)
+    setSaveError(null)
+    setFeedback('Saving…')
+    try {
+      const result = await action()
+      client.setQueryData(key, (previous) => ({ ...previous, ...result }))
+      await Promise.all(
+        ['builder-options', 'builder-slots', 'draft-removal-requests', 'schedule', 'student'].map((name) => client.invalidateQueries({ queryKey: [name] })),
+      )
+      setFeedback('Saved')
+      return result
+    } catch (error) {
+      setFeedback('Change not saved')
+      const stale = ['SCHEDULE_CHANGED', 'SCHEDULE_NOT_READY', 'SCHEDULE_NOT_PROCESSED', 'SCHEDULE_INVALID', 'PROCESSING_BLOCKED', 'REQUEST_TIMEOUT', 'NETWORK_ERROR'].includes(error.code) || error.status >= 500
+      if (stale) await builder.refetch().catch(() => {})
+      throw error
+    } finally {
+      draftLocks.delete(lockId)
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
   return {
     ...builder,
     schedule: preview ?? schedule,
@@ -135,5 +168,8 @@ export default function useAdvisingBuilder(studentId, draftId, enabled = true) {
     saveSlots: (course, slots, slotIds) =>
       run(() => saveCourseSlots(schedule.id, course.offeringId, slotIds, schedule.revision), previewCourse(schedule, course, slots)),
     share: () => run(() => markScheduleReady(schedule.id, schedule.revision)),
+    // Read the revision when called, so a retry after a refresh sends the new one.
+    process: () => changeStatus(() => processSchedule(schedule.id, schedule.revision)),
+    reopen: (reason) => changeStatus(() => reopenSchedule(schedule.id, schedule.revision, reason)),
   }
 }

@@ -67,7 +67,7 @@ async function fixture(page, settings = {}) {
   const requesterEntry = (row) => ({ requestId: row._id, status: row.status, role: 'REQUESTER', term: { _id: termId, name: 'Winter 2026' }, originalAssignment: row.originalAssignment, preferences: row.preferences, newAssignment: null, submittedAt: row.submittedAt, lastEditedAt: row.lastEditedAt, closedAt: row.closedAt, closeReason: row.closeReason ?? null, closeMessage: row.closeMessage ?? null })
   const user = { id: userId, fullName: 'Mariam Adel', email: 'mariam.adel@student.guc.edu.eg', role: 'NORMAL_STUDENT', studentId: '64-12345', currentSemester: 5 }
 
-  await page.addInitScript(({ user }) => localStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
+  await page.addInitScript(({ user }) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user })), { user })
   await page.route('**/api/**', async (route) => {
     const req = route.request()
     const path = new URL(req.url()).pathname.replace('/api', '')

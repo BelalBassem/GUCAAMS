@@ -10,6 +10,7 @@ import { lockStudentForAcademicRecords } from './academicRecordWriteService.js';
 import { readBuilderContext, readBuilderState, validateBuilder, persistBuilderDraft,
   serializeSelectedMeeting, READY_FOR_STUDENT_REVIEW, advisingError } from './advisingScheduleService.js';
 import { clearSlotChangePendingType, toSlotChangeResponse } from './slotChangeRequestController.js';
+import { notifySlotChangeDecision } from '../config/notifications.js';
 
 const note = Joi.string().trim().allow('').max(NOTE_MAX_LENGTH).default('');
 const approveSchema = Joi.object({
@@ -89,6 +90,8 @@ export function decideSlotChangeRequest(status) {
         const advisor = student.assignedAdvisor ? await User.findById(student.assignedAdvisor).select('fullName email').session(session).lean() : null;
         return { request: toSlotChangeResponse({ ...decided, response: { ...decided.response, decidedBy: req.user } }, student, advisor) };
       }, { lockCurriculum: true });
+      // #117 - after the decision is committed, so a failed notification never undoes it.
+      await notifySlotChangeDecision(result.request);
       return res.json(result);
     } catch (decisionError) {
       if (decisionError.status) return res.status(decisionError.status).json({ error: decisionError.message, code: decisionError.code,

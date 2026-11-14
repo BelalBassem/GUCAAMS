@@ -29,29 +29,64 @@ const course = (n, semester, extra = {}) => ({ _id: id(100 + n), code: `CSEN ${n
   majors: [MAJOR], recommendedSemesters: [{ major: MAJOR, semester }], prerequisites: [], corequisites: [],
   lectureHours: 2, tutorialHours: 2, labHours: 0, ...extra });
 
-test('plan terms are the next Spring, Summer and Winter after the active term, in calendar order', () => {
+test('plan terms are the next Spring, both Summer rounds and Winter after the active term, in calendar order', () => {
   const names = (active) => planningTerms(active)?.map((term) => term.name);
-  assert.deepEqual(names('Winter 2026'), ['Spring 2027', 'Summer 2027', 'Winter 2027']);
-  assert.deepEqual(names('Spring 2027'), ['Summer 2027', 'Winter 2027', 'Spring 2028']);
-  assert.deepEqual(names('Spring Makeup 2027'), ['Summer 2027', 'Winter 2027', 'Spring 2028']);
-  assert.deepEqual(names('Summer Round 1 2027'), ['Winter 2027', 'Spring 2028', 'Summer 2028']);
-  assert.deepEqual(names('Summer Makeup 2027'), ['Winter 2027', 'Spring 2028', 'Summer 2028']);
+  assert.deepEqual(names('Winter 2026'), ['Spring 2027', 'Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027']);
+  assert.deepEqual(names('Spring 2027'), ['Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027', 'Spring 2028']);
+  assert.deepEqual(names('Spring Makeup 2027'), ['Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027', 'Spring 2028']);
+  assert.deepEqual(names('Summer Round 1 2027'), ['Summer Round 2 2027', 'Winter 2027', 'Spring 2028', 'Summer Round 1 2028']);
+  assert.deepEqual(names('Summer Makeup 2027'), ['Winter 2027', 'Spring 2028', 'Summer Round 1 2028', 'Summer Round 2 2028']);
   assert.equal(planningTerms('Autumn 2026'), null);
 });
 
-test('#59 standard credit-hour allowances, with 25% fewer hours rounded up on probation', () => {
+test('#59 #83 plan terms: Winter and Spring up to 34 with extra hours, Summer rounds 10; probation gets no increase', () => {
   assert.deepEqual([3, 4, 5, 6, 7, 8, 10, 13].map((semester) => standardCreditLimit(semester, 'Good Standing')), [34, 34, 30, 30, 28, 24, 24, 24]);
   assert.deepEqual([3, 5, 7, 8].map((semester) => standardCreditLimit(semester, 'Probation')), [26, 23, 21, 18]);
-  // Winter and Spring each move the student one semester on; Summer keeps the semester before it
-  assert.deepEqual(termCreditLimits(planningTerms('Winter 2026'), { currentSemester: 6, academicStanding: 'Good Standing' })
-    .map(({ name, semester, creditLimit }) => [name, semester, creditLimit]),
-  [['Spring 2027', 7, 28], ['Summer 2027', 7, 28], ['Winter 2027', 8, 24]]);
+  // Winter and Spring each move the student one semester on; a Summer round keeps the semester before it
+  const limits = (academicStanding) => termCreditLimits(planningTerms('Winter 2026'), { currentSemester: 6, academicStanding })
+    .map(({ name, semester, standardLimit, creditLimit }) => [name, semester, standardLimit, creditLimit]);
+  assert.deepEqual(limits('Good Standing'), [['Spring 2027', 7, 28, 34], ['Summer Round 1 2027', 7, 10, 10],
+    ['Summer Round 2 2027', 7, 10, 10], ['Winter 2027', 8, 24, 34]]);
+  assert.deepEqual(limits('Probation'), [['Spring 2027', 7, 21, 21], ['Summer Round 1 2027', 7, 8, 8],
+    ['Summer Round 2 2027', 7, 8, 8], ['Winter 2027', 8, 18, 18]]);
 });
 
-test('a course can be placed in the seasons of its published offerings and its curriculum season', () => {
-  assert.deepEqual(placementSeasons(course(1, 9), MAJOR), ['Winter']);
-  assert.deepEqual(placementSeasons(course(1, 10), MAJOR), ['Spring']);
-  assert.deepEqual(placementSeasons(course(1, 9), MAJOR, ['Summer Round 2 2025', 'Spring Makeup 2025', 'Spring 2024']), ['Winter', 'Spring', 'Summer']);
+test('#103 a semester-12 student needing 20 hours in Winter and 33 in Spring has a valid plan with 9 extra hours in Spring', () => {
+  const hours = (n, semester, lectureHours) => course(n, semester, { lectureHours, tutorialHours: 0 });
+  const winter = [hours(1, 7, 6), hours(2, 7, 6), hours(3, 9, 4), hours(4, 9, 4)];
+  const spring = [hours(5, 8, 6), hours(6, 8, 6), hours(7, 10, 6), hours(8, 10, 6), hours(9, 10, 6), hours(10, 10, 3)];
+  const courses = [...winter, ...spring];
+  const fixture = {
+    terms: termCreditLimits(planningTerms('Summer Makeup 2027'), { currentSemester: 12, academicStanding: 'Good Standing' }),
+    catalogue: new Map(courses.map((row) => [row._id, row])),
+    requirements: planRequirements({ student: { major: MAJOR }, courses, records: [], electivesToRegister: 0 }),
+    seasonsByCourse: new Map(courses.map((row) => [row._id, [winter.includes(row) ? 'Winter' : 'Spring']])),
+  };
+  const evaluation = evaluatePlan({ ...fixture, entries: [
+    ...winter.map((row) => ({ course: row._id, term: 'Winter 2027' })), ...spring.map((row) => ({ course: row._id, term: 'Spring 2028' }))] });
+  assert.deepEqual(evaluation.problems, []);
+  assert.equal(evaluation.complete, true);
+  assert.deepEqual(evaluation.terms.map((term) => [term.name, term.semester, term.plannedHours, term.standardLimit, term.creditLimit, term.extraHoursNeeded]), [
+    ['Winter 2027', 13, 20, 24, 34, 0], ['Spring 2028', 14, 33, 24, 34, 9],
+    ['Summer Round 1 2028', 14, 0, 10, 10, 0], ['Summer Round 2 2028', 14, 0, 10, 10, 0]]);
+
+  // More than 34 hours cannot be planned, and a probation student stays within the reduced standard allowance
+  const extra = hours(11, 10, 4);
+  const over = { ...fixture, catalogue: new Map(fixture.catalogue).set(extra._id, extra),
+    requirements: planRequirements({ student: { major: MAJOR }, courses: [...courses, extra], records: [], electivesToRegister: 0 }),
+    seasonsByCourse: new Map(fixture.seasonsByCourse).set(extra._id, ['Spring']) };
+  assert.deepEqual(evaluatePlan({ ...over, entries: [...spring, extra].map((row) => ({ course: row._id, term: 'Spring 2028' })) })
+    .problems.map((row) => row.message), ['Spring 2028 has 37 credit hours; the limit is 34']);
+  const probation = { ...fixture, terms: termCreditLimits(planningTerms('Summer Makeup 2027'), { currentSemester: 12, academicStanding: 'Probation' }) };
+  assert.deepEqual(evaluatePlan({ ...probation, entries: winter.map((row) => ({ course: row._id, term: 'Winter 2027' })) })
+    .problems.map((row) => row.message), ['Winter 2027 has 20 credit hours; the limit is 18']);
+});
+
+test('#27 a course can be placed only in the seasons of its published offerings', () => {
+  assert.deepEqual(placementSeasons([]), []);
+  assert.deepEqual(placementSeasons(['Summer Round 2 2025', 'Spring Makeup 2025', 'Spring 2024', 'Winter 2023']),
+    ['Winter', 'Spring', 'Summer Round 2']);
+  assert.deepEqual(placementSeasons(['Summer Round 1 2025', 'not a term']), ['Summer Round 1']);
 });
 
 test('the plan covers unpassed curriculum courses that are not being taken now; electives are pooled', () => {
@@ -81,7 +116,9 @@ function evaluationFixture() {
     terms, courses,
     requirements: planRequirements({ student: { major: MAJOR }, courses, records, electivesToRegister: 1 }),
     catalogue: new Map(courses.map((row) => [row._id, row])),
-    seasonsByCourse: new Map(courses.map((row) => [row._id, placementSeasons(row, MAJOR, row === basics ? ['Summer Round 1 2025'] : [])])),
+    // Each course was offered in its curriculum season; CSEN 1 also in Summer Round 1
+    seasonsByCourse: new Map(courses.map((row) => [row._id, placementSeasons([row.recommendedSemesters[0].semester % 2 ? 'Winter 2025' : 'Spring 2025',
+      ...(row === basics ? ['Summer Round 1 2025'] : [])])])),
   };
 }
 const place = (pairs) => pairs.map(([n, term]) => ({ course: id(100 + n), term }));
@@ -89,29 +126,32 @@ const codes = (evaluation) => evaluation.problems.map((row) => row.code);
 
 test('#103 a complete plan respects seasons, prerequisite order, corequisites and credit limits', () => {
   const fixture = evaluationFixture();
-  // Terms: Summer 2027, Winter 2027, Spring 2028
-  const evaluation = evaluatePlan({ ...fixture, entries: place([[1, 'Summer 2027'], [2, 'Winter 2027'], [5, 'Winter 2027'], [6, 'Winter 2027'], [3, 'Spring 2028']]) });
+  // Terms: Summer Round 1 2027, Summer Round 2 2027, Winter 2027, Spring 2028
+  const evaluation = evaluatePlan({ ...fixture, entries: place([[1, 'Summer Round 1 2027'], [2, 'Winter 2027'], [5, 'Winter 2027'], [6, 'Winter 2027'], [3, 'Spring 2028']]) });
   assert.deepEqual(evaluation.problems, []);
   assert.deepEqual(evaluation.missing, []);
   assert.equal(evaluation.complete, true);
   assert.deepEqual(evaluation.terms.map((term) => [term.name, term.plannedHours, term.creditLimit]),
-    [['Summer 2027', 4, 24], ['Winter 2027', 12, 24], ['Spring 2028', 4, 24]]);
+    [['Summer Round 1 2027', 4, 10], ['Summer Round 2 2027', 0, 10], ['Winter 2027', 12, 34], ['Spring 2028', 4, 34]]);
 });
 
 test('#103 placements in the wrong season, before a prerequisite or over the limit are problems', () => {
   const fixture = evaluationFixture();
   assert.deepEqual(codes(evaluatePlan({ ...fixture, entries: place([[2, 'Spring 2028']]) })), ['SEASON', 'PREREQUISITE']);
+  // Offered in Summer Round 1 only, so not in Summer Round 2
+  assert.match(evaluatePlan({ ...fixture, entries: place([[1, 'Summer Round 2 2027']]) }).problems[0].message,
+    /CSEN 1 is not offered in Summer Round 2 \(offered in Winter, Summer Round 1\)/);
   // Same term as its prerequisite is not "after" it
   assert.deepEqual(codes(evaluatePlan({ ...fixture, entries: place([[1, 'Winter 2027'], [2, 'Winter 2027']]) })), ['PREREQUISITE']);
   // A corequisite may be in the same term, not later
-  assert.deepEqual(codes(evaluatePlan({ ...fixture, entries: place([[1, 'Summer 2027'], [2, 'Winter 2027'], [3, 'Spring 2028']]) })), []);
+  assert.deepEqual(codes(evaluatePlan({ ...fixture, entries: place([[1, 'Summer Round 1 2027'], [2, 'Winter 2027'], [3, 'Spring 2028']]) })), []);
   const lateCorequisite = { ...fixture, catalogue: new Map(fixture.catalogue), requirements: { ...fixture.requirements,
     required: fixture.requirements.required.map((row) => row.code === 'CSEN 3' ? { ...row, recommendedSemesters: [{ major: MAJOR, semester: 9 }] } : row) } };
   lateCorequisite.seasonsByCourse = new Map(fixture.seasonsByCourse).set(id(103), ['Winter', 'Spring']);
   lateCorequisite.seasonsByCourse.set(id(102), ['Winter', 'Spring']);
-  assert.deepEqual(codes(evaluatePlan({ ...lateCorequisite, entries: place([[1, 'Summer 2027'], [3, 'Winter 2027'], [2, 'Spring 2028']]) })), ['COREQUISITE']);
+  assert.deepEqual(codes(evaluatePlan({ ...lateCorequisite, entries: place([[1, 'Summer Round 1 2027'], [3, 'Winter 2027'], [2, 'Spring 2028']]) })), ['COREQUISITE']);
   const tight = { ...fixture, terms: fixture.terms.map((term) => ({ ...term, creditLimit: 8 })) };
-  assert.deepEqual(codes(evaluatePlan({ ...tight, entries: place([[1, 'Summer 2027'], [2, 'Winter 2027'], [5, 'Winter 2027'], [6, 'Winter 2027']]) })), ['CREDIT_LIMIT']);
+  assert.deepEqual(codes(evaluatePlan({ ...tight, entries: place([[1, 'Summer Round 1 2027'], [2, 'Winter 2027'], [5, 'Winter 2027'], [6, 'Winter 2027']]) })), ['CREDIT_LIMIT']);
 });
 
 test('#103 unknown terms, duplicates, courses that are not remaining and extra electives are problems', () => {
@@ -120,19 +160,19 @@ test('#103 unknown terms, duplicates, courses that are not remaining and extra e
   fixture.requirements.electiveOptions.push(second);
   fixture.seasonsByCourse.set(second._id, ['Winter']);
   assert.deepEqual(codes(evaluatePlan({ ...fixture, entries: [
-    ...place([[1, 'Winter 2026'], [1, 'Summer 2027'], [1, 'Summer 2027'], [4, 'Winter 2027'], [6, 'Winter 2027'], [7, 'Winter 2027']]),
+    ...place([[1, 'Winter 2026'], [1, 'Summer Round 1 2027'], [1, 'Summer Round 1 2027'], [4, 'Winter 2027'], [6, 'Winter 2027'], [7, 'Winter 2027']]),
     { course: id(999), term: 'Winter 2027' }] })), ['UNKNOWN_TERM', 'DUPLICATE', 'NOT_REMAINING', 'NOT_REMAINING', 'TOO_MANY_ELECTIVES']);
 });
 
 test('#106 an unfinished plan lists what is missing; an approved exit exam replaces its course', () => {
   const fixture = evaluationFixture();
-  const partial = evaluatePlan({ ...fixture, entries: place([[1, 'Summer 2027']]) });
+  const partial = evaluatePlan({ ...fixture, entries: place([[1, 'Summer Round 1 2027']]) });
   assert.deepEqual(partial.problems, []);
   assert.deepEqual(partial.missing.map((row) => row.code), ['CSEN 2', 'CSEN 3', 'CSEN 5']);
   assert.deepEqual(partial.electives, { required: 1, planned: 0 });
   assert.equal(partial.complete, false);
   const withExam = evaluatePlan({ ...fixture, exitExamCourseId: id(105),
-    entries: place([[1, 'Summer 2027'], [2, 'Winter 2027'], [6, 'Winter 2027'], [3, 'Spring 2028']]) });
+    entries: place([[1, 'Summer Round 1 2027'], [2, 'Winter 2027'], [6, 'Winter 2027'], [3, 'Spring 2028']]) });
   assert.deepEqual(withExam.missing, []);
   assert.equal(withExam.complete, true);
 });
@@ -156,9 +196,11 @@ function setup(t) {
   t.mock.method(mongoose.Model.prototype, 'save', forbidden);
 
   // Student in semester 9: CSEN 1 (sem 9, Winter), CSEN 2 (sem 10, Spring, needs passed CSEN 3), CSEN 4 failed (sem 7, Winter),
-  // one elective slot (CSEN 6). Active term Winter 2026: the plan's terms are Spring 2027, Summer 2027, Winter 2027.
+  // one elective slot (CSEN 6). Active term Winter 2026: the plan's terms are Spring 2027, both Summer 2027 rounds and Winter 2027.
+  // Each course has a published offering in its curriculum season
   const courses = [course(1, 9), course(2, 10, { prerequisites: [id(103)] }), course(3, 7), course(4, 7),
     course(6, 9, { courseType: 'ELECTIVE' })];
+  const offerings = courses.map((row) => ({ course: row._id, term: { name: row.recommendedSemesters[0].semester % 2 ? 'Winter 2025' : 'Spring 2025' } }));
   const state = {
     users: {
       [ADVISOR]: { _id: ADVISOR, role: 'advisor' },
@@ -169,8 +211,8 @@ function setup(t) {
     },
     courses,
     records: [{ course: id(103), status: 'completed', grade: 'B' }, { course: id(104), status: 'completed', grade: 'F' }],
-    plans: [], created: [], updates: [], deleted: [], listed: [], userSearches: [],
-    exitExam: null,
+    plans: [], created: [], updates: [], deleted: [], listed: [], userSearches: [], userUpdates: [], transactions: 0,
+    exitExam: null, offerings,
   };
   for (const user of Object.values(state.users)) Object.assign(user, { isActive: true, tokenVersion: 0 });
 
@@ -184,7 +226,13 @@ function setup(t) {
   t.mock.method(Major, 'findById', () => query({ requiredElectivesBySemester: [{ semester: 9, count: 1 }, { semester: 10, count: 0 }] }));
   t.mock.method(CourseOffering, 'find', (filter) => {
     assert.equal(filter.publicationStatus, 'published');
-    return query([]);
+    return query(state.offerings);
+  });
+  const session = { async withTransaction(work) { state.transactions += 1; return work(); }, async endSession() {} };
+  t.mock.method(mongoose, 'startSession', async () => session);
+  t.mock.method(User, 'updateOne', async (filter, update, options) => {
+    state.userUpdates.push({ filter, update, inSession: options?.session === session });
+    return { modifiedCount: 1 };
   });
   t.mock.method(ExitExamRequest, 'findOne', () => query(state.exitExam));
   t.mock.method(User, 'find', (filter) => {
@@ -238,14 +286,14 @@ function setup(t) {
 const entries = (pairs) => pairs.map(([n, term]) => ({ courseId: id(100 + n), term }));
 const COMPLETE = entries([[2, 'Spring 2027'], [1, 'Winter 2027'], [4, 'Winter 2027'], [6, 'Winter 2027']]);
 const draft = (extra = {}) => ({ _id: PLAN, student: STUDENT, advisor: ADVISOR, status: 'DRAFT',
-  terms: ['Spring 2027', 'Summer 2027', 'Winter 2027'], entries: [], ...extra });
+  terms: ['Spring 2027', 'Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027'], entries: [], ...extra });
 
 test('#103 the assigned advisor sees what the plan must cover and where each course may go', async (t) => {
   const { call } = setup(t);
   const { status, body } = await call(ADVISOR, 'GET', `/options/${STUDENT}`);
   assert.equal(status, 200);
   assert.deepEqual(body.terms.map((term) => [term.name, term.semester, term.creditLimit]),
-    [['Spring 2027', 10, 24], ['Summer 2027', 10, 24], ['Winter 2027', 11, 24]]);
+    [['Spring 2027', 10, 34], ['Summer Round 1 2027', 10, 10], ['Summer Round 2 2027', 10, 10], ['Winter 2027', 11, 34]]);
   assert.deepEqual(body.requiredCourses.map((row) => [row.code, row.seasons, row.prerequisites]),
     [['CSEN 1', ['Winter'], []], ['CSEN 2', ['Spring'], ['CSEN 3']], ['CSEN 4', ['Winter'], []]]);
   assert.deepEqual(body.electiveOptions.map((row) => row.code), ['CSEN 6']);
@@ -255,6 +303,15 @@ test('#103 the assigned advisor sees what the plan must cover and where each cou
   assert.equal((await call(COORDINATOR, 'GET', `/options/${STUDENT}`)).status, 403);
 });
 
+test('#27 a course with no published offering cannot be placed in any term', async (t) => {
+  const { state, call } = setup(t);
+  state.offerings = state.offerings.filter((offering) => offering.course !== id(101));
+  assert.deepEqual((await call(ADVISOR, 'GET', `/options/${STUDENT}`)).body.requiredCourses[0].seasons, []);
+  const { status, body } = await call(ADVISOR, 'POST', '/', { studentId: STUDENT, entries: entries([[1, 'Winter 2027']]) });
+  assert.equal(status, 400);
+  assert.equal(body.error, 'CSEN 1 is not offered in Winter');
+});
+
 test('#103 #106 the assigned advisor creates a private draft, finished or not', async (t) => {
   const { state, call } = setup(t);
   const { status, body } = await call(ADVISOR, 'POST', '/', { studentId: STUDENT, entries: entries([[1, 'Winter 2027']]) });
@@ -262,13 +319,13 @@ test('#103 #106 the assigned advisor creates a private draft, finished or not', 
   assert.equal(body.status, 'DRAFT');
   assert.equal(body.complete, false);
   assert.deepEqual(body.missing.map((row) => row.code), ['CSEN 2', 'CSEN 4']);
-  assert.deepEqual(state.created, [{ student: STUDENT, advisor: ADVISOR, terms: ['Spring 2027', 'Summer 2027', 'Winter 2027'],
-    entries: [{ course: id(101), term: 'Winter 2027' }] }]);
+  assert.deepEqual(state.created, [{ student: STUDENT, advisor: ADVISOR,
+    terms: ['Spring 2027', 'Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027'], entries: [{ course: id(101), term: 'Winter 2027' }] }]);
 
   const full = await call(ADVISOR, 'POST', '/', { studentId: STUDENT, entries: COMPLETE });
   assert.equal(full.status, 201);
   assert.equal(full.body.complete, true);
-  assert.deepEqual(full.body.terms.map((term) => term.plannedHours), [4, 0, 12]);
+  assert.deepEqual(full.body.terms.map((term) => term.plannedHours), [4, 0, 0, 12]);
 });
 
 test('#103 a draft with an invalid placement is not saved', async (t) => {
@@ -422,6 +479,7 @@ test('#113 a rejected plan returns to its advisor as a draft with the note; an a
   assert.equal(rejected.body.submittedAt, null);
   assert.deepEqual(rejected.body.reviews.map((review) => [review.decision, review.note]), [['REJECTED', 'Move CSEN 4 to Spring']]);
   assert.deepEqual(state.updates[0].filter, { _id: PLAN, status: 'SUBMITTED' });
+  assert.deepEqual(state.userUpdates, []);
   // Back to a private draft: the Coordinator no longer sees it, the advisor can change and resubmit it
   assert.equal((await call(COORDINATOR, 'GET', `/${PLAN}`)).status, 404);
   assert.equal((await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'ACCEPTED', responseNote: 'x' })).status, 404);
@@ -432,6 +490,9 @@ test('#113 a rejected plan returns to its advisor as a draft with the note; an a
   assert.equal(accepted.status, 200);
   assert.equal(accepted.body.status, 'ACCEPTED');
   assert.equal(accepted.body.reviews.length, 2);
+  // Acceptance confirms graduation within one year, in the same transaction as the decision (#83)
+  assert.deepEqual(state.userUpdates, [{ filter: { _id: STUDENT }, update: { $set: { graduatingWithinOneYear: true } }, inSession: true }]);
+  assert.equal(state.transactions, 2);
   const again = await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'REJECTED', responseNote: 'x' });
   assert.equal(again.status, 409);
   assert.match(again.body.error, /already been decided/);
@@ -454,7 +515,7 @@ test('#114 the student sees their plan only once it is accepted', async (t) => {
   assert.equal(status, 200);
   assert.equal(body.status, 'ACCEPTED');
   assert.deepEqual(body.terms.map((term) => [term.name, term.courses, term.plannedHours]),
-    [['Spring 2027', ['CSEN 2'], 4], ['Summer 2027', [], 0], ['Winter 2027', ['CSEN 1', 'CSEN 4', 'CSEN 6'], 12]]);
+    [['Spring 2027', ['CSEN 2'], 4], ['Summer Round 1 2027', [], 0], ['Summer Round 2 2027', [], 0], ['Winter 2027', ['CSEN 1', 'CSEN 4', 'CSEN 6'], 12]]);
   assert.equal(body.problems, null);
   assert.deepEqual(body.reviews.map((review) => review.note), ['Good luck']);
   assert.equal((await call(ADVISOR, 'GET', '/me')).status, 403);

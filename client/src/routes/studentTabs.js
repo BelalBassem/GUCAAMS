@@ -25,8 +25,8 @@ export const STUDENT_TABS = [
   // Sprint 2
   { key: 'builder', label: 'Schedule Builder', roles: ADVISING_STAFF, studentTypes: [ADVISING], load: () => import('../pages/builder/ScheduleBuilderTab.jsx'), owner: 'Omar', reqs: '62, 63, 70-80' },
   { key: 'extra-hours', label: 'Extra Hours', roles: ADVISING_STAFF, studentTypes: [ADVISING], load: () => import('../pages/extraHours/ExtraHoursTab.jsx'), owner: 'Loay', reqs: '83' },
-  { key: 'graduation-plan', label: 'Graduation Plan', roles: [ADVISOR], studentTypes: [ADVISING], load: () => import('../pages/graduation/GraduationPlanTab.jsx'), enabled: false, owner: 'Alaa', reqs: '103-108' },
-  { key: 'activity', label: 'Activity', roles: RECORDS_STAFF, studentTypes: [ADVISING], load: () => import('../pages/activity/StudentActivityTab.jsx'), enabled: false, owner: 'Alaa', reqs: '123' },
+  { key: 'graduation-plan', label: 'Graduation Plan', roles: [ADVISOR], studentTypes: [ADVISING], load: () => import('../pages/graduation/GraduationPlanTab.jsx'), owner: 'Alaa', reqs: '103-108' },
+  { key: 'activity', label: 'Activity', roles: RECORDS_STAFF, studentTypes: [ADVISING], load: () => import('../pages/activity/StudentActivityTab.jsx'), owner: 'Alaa', reqs: '123' },
 ]
 
 export const DEFAULT_STUDENT_TAB = 'overview'
