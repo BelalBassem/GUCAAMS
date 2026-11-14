@@ -9,6 +9,7 @@ import { PASSING_GRADES, FAILURE_GRADES, normalizeGermanGrade, academicStandingF
 import { creditHours, standardCreditLimit } from './graduationPlanning.js';
 import { calculateElectiveProgress, electiveTermCount, isElective } from './electiveProgress.js';
 import { isMandatoryBacklogCourse, mandatoryCurriculumSemester } from './mandatoryCourses.js';
+import { BACHELOR_HOUR_LIMIT } from './bachelorProject.js';
 
 const attendedGrades = new Set([...PASSING_GRADES, 'F', 'FF', 'FX']);
 const endedBefore = (term, start) => term?.termEnd != null && new Date(term.termEnd).getTime() < start;
@@ -124,7 +125,9 @@ export function creditSummary(draft, student, offerings, funding = { approved: 0
   const standard = configured ? standardCreditLimit(draft.semesterNumber, 'Good Standing') : null;
   const base = configured ? standardCreditLimit(draft.semesterNumber, academicStandingForGpa(student.gpa)) : null;
   const extra = base === standard && configured ? funding.paid : 0;
-  const allowed = configured ? Math.min(34, base + extra) : null;
+  const allowed = configured
+    ? (draft.bachelorProject ? Math.min(BACHELOR_HOUR_LIMIT, extra) : Math.min(34, base + extra))
+    : null;
   const fundedSelected = extra ? offerings.filter((row) => selectedIds.has(idOf(row)) && row.course)
     .reduce((sum, row) => sum + Math.min(creditHours(row.course), funding.byOffering[idOf(row)] ?? 0), 0) : 0;
   return { selected, standard, base, allowed, extra, approvedExtra: funding.approved, unpaidExtra: funding.unpaid,

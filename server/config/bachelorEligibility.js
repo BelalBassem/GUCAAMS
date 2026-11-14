@@ -16,12 +16,13 @@ export function bachelorEligibility(courses, records, major) {
   });
   const passed = new Set();
   const failed = new Set();
+  const attendanceFailures = new Set();
   for (const record of records) {
     if (record.status !== 'completed') continue;
     const grade = normalizeGermanGrade(record.grade);
     if (PASSING_GRADES.includes(grade)) passed.add(idOf(record.course));
-    // ABS is a recorded failure for the #59 exception.
-    if (FAILURE_GRADES.includes(grade)) failed.add(idOf(record.course));
+    if (grade === 'ABS') attendanceFailures.add(idOf(record.course));
+    else if (FAILURE_GRADES.includes(grade)) failed.add(idOf(record.course));
   }
 
   const missing = englishCodes.filter((code) => !curriculum.some((course) =>
@@ -32,7 +33,8 @@ export function bachelorEligibility(courses, records, major) {
   for (const course of required) {
     const id = idOf(course);
     if (passed.has(id)) continue;
-    if (failed.has(id)) outstandingFailures.push(course.code);
+    if (attendanceFailures.has(id)) missing.push(`Pass ${course.code} to clear the attendance failure.`);
+    else if (failed.has(id)) outstandingFailures.push(course.code);
     else missing.push(`Complete ${course.code}.`);
   }
   if (outstandingFailures.length > 2) {

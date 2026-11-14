@@ -4,28 +4,34 @@ import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Modal from '../../components/ui/Modal.jsx'
+import Select from '../../components/ui/Select.jsx'
 import Textarea from '../../components/ui/Textarea.jsx'
 import { requestExitExam } from '../../services/graduationPlanService.js'
+import { EXIT_EXAM_REASON_TYPES } from '../../utils/statuses.js'
 
 const MIN_REASON_LENGTH = 10
 const MAX_REASON_LENGTH = 1000
 
-export default function ExitExamRequestDialog({ planId, course, onClose, onSuccess }) {
+// Req 108: the assigned Advisor asks for an exit exam for the student's single
+// remaining failed course. The server checks eligibility again.
+export default function ExitExamRequestDialog({ studentId, course, reasonTypes = [], onClose, onSuccess }) {
   const formId = useId()
+  const [reasonType, setReasonType] = useState('')
   const [reason, setReason] = useState('')
   const [attempted, setAttempted] = useState(false)
   const explanation = reason.trim()
+  const typeOptions = EXIT_EXAM_REASON_TYPES.filter((type) => !reasonTypes.length || reasonTypes.includes(type.value))
+  const typeError = reasonType ? null : 'Choose why the exam is needed.'
   const reasonError = explanation.length < MIN_REASON_LENGTH ? `Enter at least ${MIN_REASON_LENGTH} characters.` : null
   const mutation = useMutation({
-    mutationFn: () => requestExitExam(planId, { courseId: course.courseId, reason: explanation }),
+    mutationFn: () => requestExitExam({ studentId, courseId: course.courseId, reasonType, explanation }),
     onSuccess,
   })
-  const fieldError = (attempted && reasonError) || mutation.error?.fieldErrors?.reason
 
   function submit(event) {
     event.preventDefault()
     setAttempted(true)
-    if (!reasonError && !mutation.isPending) mutation.mutate()
+    if (!typeError && !reasonError && !mutation.isPending) mutation.mutate()
   }
 
   return (
@@ -43,8 +49,20 @@ export default function ExitExamRequestDialog({ planId, course, onClose, onSucce
       )}
     >
       <form id={formId} className="space-y-4" onSubmit={submit} noValidate>
-        {mutation.error && !fieldError ? <Alert tone="danger" title="Couldn't send the request">{mutation.error.message}</Alert> : null}
-        <Field label="Reason" required error={fieldError} help="Explain why the course cannot be placed before graduation.">
+        {mutation.error ? <Alert tone="danger" title="Couldn't send the request">{mutation.error.message}</Alert> : null}
+        <Field label="Reason type" required error={attempted ? typeError : null}>
+          {(props) => (
+            <Select
+              {...props}
+              value={reasonType}
+              placeholder="Choose a reason"
+              options={typeOptions}
+              disabled={mutation.isPending}
+              onChange={(event) => { setReasonType(event.target.value); mutation.reset() }}
+            />
+          )}
+        </Field>
+        <Field label="Explanation" required error={attempted ? reasonError : null} help="Explain why the course cannot be placed before graduation. The coordinator reads this.">
           {(props) => (
             <Textarea
               {...props}

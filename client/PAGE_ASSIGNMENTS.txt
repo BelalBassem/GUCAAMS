@@ -215,6 +215,9 @@ A5  Graduation plan editor (Advisor)                              10 marks
     File      src/pages/graduation/GraduationPlanTab.jsx
     Branch    page/graduation-plan-editor
     Reqs      103, 104, 105, 106, 107   Backend: Menna   Artboard: Graduation plan
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; 4 plan terms, exit exams are
+              their own requests decided on /graduation-plans). Creating a plan needs Menna's
+              model fix (terms.length 3 -> 4) first.
     [ ] Next Winter, Spring, Summer columns; every remaining course assigned;
         season, prerequisite order and credit limit checked inline.
     [ ] Private draft (creator only); update and delete while draft.
@@ -226,6 +229,9 @@ A6  Exit-exam request (Advisor)                                    2 marks
     File      src/pages/graduation/ExitExamRequestDialog.jsx
     Branch    page/exit-exam-request
     Reqs      108                 Backend: Menna      Artboard: Graduation plan
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; 4 plan terms, exit exams are
+              their own requests decided on /graduation-plans). Creating a plan needs Menna's
+              model fix (terms.length 3 -> 4) first.
     [ ] Only with exactly one remaining failed course that cannot be placed;
         course and reason.
 
@@ -235,6 +241,9 @@ A7  Graduation plans queue (Advisor, Coordinator)                 10 marks
               src/pages/graduation/GraduationPlanDetailPage.jsx
     Branch    page/graduation-plans
     Reqs      109, 110, 111, 112, 113   Backend: Menna   Artboard: Request queue
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; 4 plan terms, exit exams are
+              their own requests decided on /graduation-plans). Creating a plan needs Menna's
+              model fix (terms.length 3 -> 4) first.
     [ ] Advisor sees own submitted plans; Coordinator all; drafts never shown.
     [ ] Filters: status, Advisor, submission date. Search: student ID, Advisor
         name or GUC email.
@@ -245,6 +254,9 @@ A8  My graduation plan (Advising Student)                          4 marks
     File      src/pages/graduation/MyGraduationPlanPage.jsx
     Branch    page/my-graduation-plan
     Reqs      114, 115            Backend: Menna      Artboard: Graduation plan
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; 4 plan terms, exit exams are
+              their own requests decided on /graduation-plans). Creating a plan needs Menna's
+              model fix (terms.length 3 -> 4) first.
     [ ] Accepted plan, read-only (empty state before acceptance); exit-exam
         status and Coordinator response.
 

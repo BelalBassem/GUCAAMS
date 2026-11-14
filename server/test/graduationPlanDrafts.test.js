@@ -288,6 +288,16 @@ const COMPLETE = entries([[2, 'Spring 2027'], [1, 'Winter 2027'], [4, 'Winter 20
 const draft = (extra = {}) => ({ _id: PLAN, student: STUDENT, advisor: ADVISOR, status: 'DRAFT',
   terms: ['Spring 2027', 'Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027'], entries: [], ...extra });
 
+// The route tests stub GraduationPlan.create, so this runs the model's own validation on what
+// planningTerms produces (a three-term check once rejected every new plan).
+test('#103 a saved plan holds the four planning terms', () => {
+  const terms = planningTerms('Winter 2026').map((term) => term.name);
+  assert.deepEqual(terms, ['Spring 2027', 'Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027']);
+  assert.equal(new GraduationPlan(draft({ terms })).validateSync(), undefined);
+  const short = new GraduationPlan(draft({ terms: terms.slice(0, 3) })).validateSync();
+  assert.equal(short?.errors.terms.message, 'A plan has four terms');
+});
+
 test('#103 the assigned advisor sees what the plan must cover and where each course may go', async (t) => {
   const { call } = setup(t);
   const { status, body } = await call(ADVISOR, 'GET', `/options/${STUDENT}`);

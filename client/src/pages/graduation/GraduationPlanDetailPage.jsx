@@ -12,9 +12,9 @@ import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
 import { acceptGraduationPlan, approveExitExam, getGraduationPlan, rejectExitExam, rejectGraduationPlan } from '../../services/graduationPlanService.js'
-import { formatDateTime } from '../../utils/formatters.js'
+import { formatDateTime, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
-import { DECISIONS, EXIT_EXAM_STATUS, GRADUATION_PLAN_STATUS } from '../../utils/statuses.js'
+import { DECISIONS, EXIT_EXAM_STATUS, GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
 
 const DECISION_ACTIONS = {
   plan: { [DECISIONS.APPROVE]: acceptGraduationPlan, [DECISIONS.REJECT]: rejectGraduationPlan },
@@ -55,11 +55,15 @@ export default function GraduationPlanDetailPage() {
   const exam = visible ? plan.exitExam : null
   const examPending = exam?.status === EXIT_EXAM_STATUS.PENDING
   const canReviewPlan = visible && coordinator && plan.status === GRADUATION_PLAN_STATUS.SUBMITTED
+  // An exit exam is its own request (108-109): a Coordinator decides it whenever it is pending.
+  const canReviewExam = visible && coordinator && examPending
 
   const mutation = useMutation({
-    mutationFn: ({ decision, note }) => DECISION_ACTIONS[review][decision](planId, { note }),
+    mutationFn: ({ decision, note }) => DECISION_ACTIONS[review][decision](review === 'exam' ? exam.id : planId, { note }),
     onSuccess: async (next, { decision }) => {
-      client.setQueryData(queryKey, next)
+      // A plan decision answers with the plan; an exam decision with the exam, so reload the plan.
+      if (review === 'exam') await query.refetch()
+      else client.setQueryData(queryKey, next)
       await Promise.all([
         client.invalidateQueries({ queryKey: ['graduation-plans'] }),
         client.invalidateQueries({ queryKey: ['student-graduation-plan', plan.student?.id] }),
@@ -75,7 +79,8 @@ export default function GraduationPlanDetailPage() {
       }
     },
     onError: async (error) => {
-      if (['NOT_PENDING', 'NOT_SUBMITTED'].includes(error.code)) {
+      // 409: someone decided it first.
+      if (error.status === 409) {
         setReview(null)
         toast.error(error.message)
         await Promise.all([query.refetch(), client.invalidateQueries({ queryKey: ['graduation-plans'] })])
@@ -106,15 +111,19 @@ export default function GraduationPlanDetailPage() {
         <EmptyState icon="lock" title="Graduation plan unavailable" description="Return to the queue to choose a submitted plan you can review." />
       ) : (
         <div className="space-y-5">
-          <div className="grid items-start gap-4 lg:grid-cols-3">
+          <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {plan.terms.map((term) => (
               <Card key={term.key}>
-                <Card.Header title={term.name} description={`${term.courses.reduce((sum, course) => sum + course.creditHours, 0)} of ${term.creditLimit} credit hours`} />
-                <Card.Body dense><PlanCourses courses={term.courses} empty="No courses assigned." /></Card.Body>
+                <Card.Header title={term.name} description={`${term.plannedHours} of ${term.creditLimit} credit hours`} />
+                <Card.Body dense className="space-y-2">
+                  {term.extraHoursNeeded ? <p className="text-caption text-ink-muted">{plural(term.extraHoursNeeded, 'hour')} above the standard {term.standardLimit}: needs extra hours.</p> : null}
+                  <PlanCourses courses={term.courses} empty="No courses assigned." />
+                </Card.Body>
               </Card>
             ))}
           </div>
-          {plan.unplaced.length ? <Card><Card.Header title="Unplaced courses" /><Card.Body dense><PlanCourses courses={plan.unplaced} /></Card.Body></Card> : null}
+          {plan.electives?.required ? <p className="text-small text-ink-muted">Electives planned: {plan.electives.planned} of {plan.electives.required}.</p> : null}
+          {plan.unplaced.length ? <Card><Card.Header title="Unplaced required courses" /><Card.Body dense><PlanCourses courses={plan.unplaced} /></Card.Body></Card> : null}
           {plan.problems.length ? (
             <Card><Card.Header title="Placement issues" /><Card.Body dense><ul className="list-disc space-y-1 pl-5 text-small">{plan.problems.map((problem, index) => <li key={index}>{problem.message}</li>)}</ul></Card.Body></Card>
           ) : null}
@@ -124,19 +133,34 @@ export default function GraduationPlanDetailPage() {
               {exam ? (
                 <>
                   <p className="font-medium">{exam.course?.code} {exam.course?.name}</p>
+                  <p className="text-ink-muted">{exitExamReasonLabel(exam.reasonType)} · requested {formatDateTime(exam.requestedAt, 'date unavailable')}{exam.requestedBy?.fullName ? ` by ${exam.requestedBy.fullName}` : ''}</p>
                   <p className="whitespace-pre-wrap">{exam.reason}</p>
                   {exam.response?.note ? <p className="whitespace-pre-wrap text-ink-muted">Response · {exam.response.note}</p> : null}
                 </>
               ) : <p className="text-ink-muted">No exit exam requested.</p>}
             </Card.Body>
-            {canReviewPlan && examPending ? <Card.Footer><Button onClick={() => openReview('exam')}>Review exit exam</Button></Card.Footer> : null}
+            {canReviewExam ? <Card.Footer><Button onClick={() => openReview('exam')}>Review exit exam</Button></Card.Footer> : null}
           </Card>
-          {plan.decision?.note ? <Card><Card.Header title="Plan decision" /><Card.Body dense><p className="whitespace-pre-wrap text-small">{plan.decision.note}</p></Card.Body></Card> : null}
+          {plan.reviews.length ? (
+            <Card>
+              <Card.Header title="Coordinator decisions" />
+              <Card.Body dense>
+                <ul className="divide-y divide-line">
+                  {plan.reviews.map((entry, index) => (
+                    <li key={index} className="space-y-1 py-2 first:pt-0 last:pb-0 text-small">
+                      <p className="flex flex-wrap items-center gap-2"><StatusBadge status={entry.decision} /><span className="text-ink-muted">{formatDateTime(entry.decidedAt, 'Date unavailable')}</span></p>
+                      <p className="whitespace-pre-wrap">{entry.note}</p>
+                    </li>
+                  ))}
+                </ul>
+              </Card.Body>
+            </Card>
+          ) : null}
           {canReviewPlan ? <div className="flex justify-end"><Button variant="primary" onClick={() => openReview('plan')}>Review graduation plan</Button></div> : null}
         </div>
       )}
       <DecisionDialog
-        open={Boolean(review && canReviewPlan)}
+        open={Boolean(review === 'exam' ? canReviewExam : review && canReviewPlan)}
         title={reviewingExam ? 'Review exit-exam request' : 'Review graduation plan'}
         description={plan?.student?.fullName}
         approve={reviewingExam ? { action: 'Approve exit exam' } : { title: 'Accept', action: 'Accept plan' }}

@@ -5,6 +5,7 @@ const schema = new mongoose.Schema({
   student: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   semesterNumber: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
   academicTerm: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicTerm', required: true },
+  bachelorProject: { type: Boolean, default: undefined },
   // An absent list means #63 has not saved. An explicit [] is a saved selection.
   mandatoryOfferingIds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'CourseOffering' }], default: undefined },
   nonMandatoryOfferingIds: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'CourseOffering' }], default: undefined },

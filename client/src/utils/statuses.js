@@ -145,6 +145,14 @@ export const EXIT_EXAM_STATUS = {
   REJECTED: 'REJECTED',
 }
 
+// Why an exit exam is requested (108), from server/models/exitExamRequestModel.js.
+export const EXIT_EXAM_REASON_TYPES = [
+  { value: 'NOT_OFFERED', label: 'Not offered before graduation' },
+  { value: 'NO_VALID_PLACEMENT', label: 'No valid place in the plan' },
+  { value: 'OTHER', label: 'Other reason' },
+]
+export const exitExamReasonLabel = (value) => EXIT_EXAM_REASON_TYPES.find((type) => type.value === value)?.label ?? value
+
 // Why an Advisor asks to remove a course from the mandatory list (64).
 export const REMOVAL_REASONS = [
   { value: 'MAKEUP_ELIGIBILITY', label: 'Wrong designation (makeup eligibility)' },

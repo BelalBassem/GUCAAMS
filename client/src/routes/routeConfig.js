@@ -43,7 +43,7 @@ export const ROUTES = [
   { path: '/requests', load: () => import('../pages/requests/MyRequestsPage.jsx'), roles: [ADVISING_STUDENT], label: 'Slot-change Requests', group: 'Advising', icon: 'inbox', owner: 'Loay', reqs: '40, 41, 42' },
   { path: '/extra-hours', load: () => import('../pages/extraHours/ExtraHoursPaymentPage.jsx'), roles: [ADVISING_STUDENT], label: 'Extra-hours Payment', group: 'Advising', icon: 'card', enabled: false, owner: 'Loay', reqs: '88, 90, 91, 92, 93, 97' },
   { path: '/extra-hours/receipts/:requestId', load: () => import('../pages/extraHours/ReceiptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Receipt', enabled: false, owner: 'Loay', reqs: '94' },
-  { path: '/graduation-plan', load: () => import('../pages/graduation/MyGraduationPlanPage.jsx'), roles: [ADVISING_STUDENT], label: 'Graduation Plan', group: 'Advising', icon: 'flag', enabled: false, owner: 'Alaa', reqs: '114, 115' },
+  { path: '/graduation-plan', load: () => import('../pages/graduation/MyGraduationPlanPage.jsx'), roles: [ADVISING_STUDENT], label: 'Graduation Plan', group: 'Advising', icon: 'flag', owner: 'Alaa', reqs: '114, 115' },
   // Google sends the student back here after the consent screen.
   { path: '/calendar/callback', load: () => import('../pages/schedule/CalendarCallbackPage.jsx'), roles: STUDENT_ROLES, label: 'Connecting your calendar', owner: 'Omar', reqs: '116' },
 
@@ -62,8 +62,8 @@ export const ROUTES = [
   // ---- Staff: request queues (Sprint 2). Each list opens its detail page.
   { path: '/slot-change-requests', load: () => import('../pages/requests/SlotChangeRequestsPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change Requests', group: 'Requests', icon: 'inbox', owner: 'Alaa', reqs: '43, 44, 45, 46' },
   { path: '/slot-change-requests/:requestId', load: () => import('../pages/requests/SlotChangeReviewPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Slot-change request', owner: 'Omar', reqs: '46, 47' },
-  { path: '/graduation-plans', load: () => import('../pages/graduation/GraduationPlansPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation Plans', group: 'Requests', icon: 'flag', enabled: false, owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
-  { path: '/graduation-plans/:planId', load: () => import('../pages/graduation/GraduationPlanDetailPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation plan', enabled: false, owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
+  { path: '/graduation-plans', load: () => import('../pages/graduation/GraduationPlansPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation Plans', group: 'Requests', icon: 'flag', owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
+  { path: '/graduation-plans/:planId', load: () => import('../pages/graduation/GraduationPlanDetailPage.jsx'), roles: [ADVISOR, COORDINATOR], label: 'Graduation plan', owner: 'Alaa', reqs: '109, 110, 111, 112, 113' },
   { path: '/mandatory-removal-requests', load: () => import('../pages/requests/RemovalRequestsPage.jsx'), roles: [COORDINATOR], label: 'Term Exemptions', group: 'Requests', icon: 'clipboard', owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
   { path: '/mandatory-removal-requests/:requestId', load: () => import('../pages/requests/RemovalRequestDetailPage.jsx'), roles: [COORDINATOR], label: 'Term exemption request', owner: 'Alaa', reqs: '65, 66, 67, 68, 69' },
   { path: '/extra-hours-requests', load: () => import('../pages/extraHours/ExtraHoursRequestsPage.jsx'), roles: [COORDINATOR], label: 'Extra-hours Requests', group: 'Requests', icon: 'clock', owner: 'Loay', reqs: '84, 85, 86, 87' },
