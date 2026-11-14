@@ -14,64 +14,86 @@ import { useAuth } from '../../hooks/useAuth.js'
 import {
   createGraduationPlan,
   deleteGraduationPlan,
+  getExitExamEligibility,
+  getGraduationPlan,
   getGraduationPlanOptions,
-  getStudentGraduationPlan,
   submitGraduationPlan,
   updateGraduationPlan,
 } from '../../services/graduationPlanService.js'
+import { plural } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
-import { EXIT_EXAM_STATUS, GRADUATION_PLAN_STATUS } from '../../utils/statuses.js'
+import { GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
 import ExitExamRequestDialog from './ExitExamRequestDialog.jsx'
 
+// The checks the server repeats on save: the term must be one of the course's offered
+// seasons, prerequisites must be passed or placed earlier, corequisites no later.
 function courseProblems(course, term, terms, coursesByCode, assignedTerms) {
   const problems = []
-  if (!course.seasons?.includes(term.season)) problems.push(`This course is not offered in ${term.name}.`)
+  if (!course.seasons?.includes(term.season)) {
+    problems.push(course.seasons?.length ? `Not offered in ${term.season} (offered in ${course.seasons.join(', ')}).` : 'Not offered in any planned term.')
+  }
   const termIndex = terms.indexOf(term)
+  const placedAt = (code) => terms.findIndex(({ key }) => key === assignedTerms.get(coursesByCode.get(code)?.courseId))
   for (const code of course.prerequisites) {
-    const prerequisite = coursesByCode.get(code)
-    if (!prerequisite) continue
-    const prerequisiteIndex = terms.findIndex(({ key }) => key === assignedTerms.get(prerequisite.courseId))
-    if (prerequisiteIndex < 0 || prerequisiteIndex >= termIndex) problems.push(`Place ${code} in an earlier term.`)
+    if (!coursesByCode.has(code)) continue
+    const index = placedAt(code)
+    if (index < 0 || index >= termIndex) problems.push(`Place ${code} in an earlier term.`)
+  }
+  for (const code of course.corequisites ?? []) {
+    if (!coursesByCode.has(code)) continue
+    const index = placedAt(code)
+    if (index < 0 || index > termIndex) problems.push(`Place ${code} in this term or earlier.`)
   }
   return problems
 }
 
-function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
+function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, refresh }) {
   const client = useQueryClient()
   const [edits, setEdits] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
   const [exitExamOpen, setExitExamOpen] = useState(false)
   const [notice, setNotice] = useState('')
   const placements = edits ?? plan?.placements ?? []
-  const editable = !plan || [GRADUATION_PLAN_STATUS.DRAFT, GRADUATION_PLAN_STATUS.REJECTED].includes(plan.status)
-  const terms = editable ? options.terms : plan.terms
-  const courses = editable ? options.remainingCourses : [...plan.terms.flatMap((term) => term.courses), ...plan.unplaced]
+  const editable = !plan || plan.status === GRADUATION_PLAN_STATUS.DRAFT
+  // A saved plan keeps the terms it was created with; a new one plans from the active term.
+  const terms = plan ? plan.terms : options.terms
+  const failedIds = new Set(eligibility?.failedCourseIds ?? [])
+  const courses = editable
+    ? [...options.requiredCourses, ...options.electiveOptions].map((course) => ({ ...course, failed: failedIds.has(course.courseId) }))
+    : [...plan.terms.flatMap((term) => term.courses), ...plan.unplaced]
   const assignedTerms = new Map(placements.map(({ courseId, termKey }) => [courseId, termKey]))
   const coursesByCode = new Map(courses.map((course) => [course.code, course]))
-  const unplaced = courses.filter((course) => !terms.some(({ key }) => key === assignedTerms.get(course.courseId)))
+  const isPlaced = (course) => terms.some(({ key }) => key === assignedTerms.get(course.courseId))
+  const examCoveredId = options?.exitExamCourse?.courseId ?? null
+  const unplacedRequired = courses.filter((course) => !course.elective && !isPlaced(course))
+  const covered = unplacedRequired.filter((course) => course.courseId === examCoveredId)
+  const unplaced = unplacedRequired.filter((course) => course.courseId !== examCoveredId)
+  const electiveOptions = courses.filter((course) => course.elective && !isPlaced(course))
+  const electiveSlots = editable ? options.electiveSlots : plan.electives?.required ?? 0
+  const electivesPlanned = courses.filter((course) => course.elective && isPlaced(course)).length
   const groups = terms.map((term) => {
     const termCourses = courses.filter((course) => assignedTerms.get(course.courseId) === term.key)
     const hours = termCourses.reduce((total, course) => total + course.creditHours, 0)
-    return { term, courses: termCourses, hours, overLimit: hours > term.creditLimit }
+    return { term, courses: termCourses, hours, overLimit: hours > term.creditLimit, extra: Math.max(0, hours - term.standardLimit) }
   })
   const errors = new Map(groups.flatMap(({ term, courses: termCourses }) => termCourses.map((course) => [
     course.courseId, courseProblems(course, term, terms, coursesByCode, assignedTerms).join(' '),
   ])))
-  const invalid = groups.some(({ overLimit }) => overLimit) || [...errors.values()].some(Boolean)
-  const coveredByExam = unplaced.length === 1 && unplaced[0].failed && plan?.exitExam?.status === EXIT_EXAM_STATUS.APPROVED
-    && plan.exitExam.courseId === unplaced[0].courseId
-  const failedCourses = courses.filter((course) => course.failed)
-  const examCourse = failedCourses.length === 1 && unplaced.includes(failedCourses[0]) ? failedCourses[0] : null
-  const examRequestAvailable = editable && plan && examCourse && (!plan.exitExam || plan.exitExam.status === EXIT_EXAM_STATUS.REJECTED)
+  const tooManyElectives = electivesPlanned > electiveSlots
+  const invalid = groups.some(({ overLimit }) => overLimit) || [...errors.values()].some(Boolean) || tooManyElectives
+  const examCourse = eligibility?.eligible ? unplaced.find((course) => course.courseId === eligibility.course?.courseId) ?? null : null
+  const examRequestAvailable = Boolean(editable && plan && examCourse)
   const examCourseFits = examRequestAvailable && groups.some(({ term, hours }) => hours + examCourse.creditHours <= term.creditLimit
     && !courseProblems(examCourse, term, terms, coursesByCode, assignedTerms).length)
   const examDisabled = edits ? 'Save your changes before requesting an exit exam.'
     : invalid ? 'Resolve the placement errors first.'
       : examCourseFits ? 'The failed course can still be placed in the plan.' : undefined
   const saveDisabled = invalid ? 'Resolve the placement errors first.' : plan && !edits ? 'Make a change before saving.' : undefined
+  const electivesShort = Math.max(0, electiveSlots - electivesPlanned)
   const submitDisabled = !plan || edits ? 'Save the draft before submitting.'
     : invalid || plan.problems.length ? 'Resolve the placement errors first.'
-      : unplaced.length && !coveredByExam ? 'Place every remaining course before submitting.' : undefined
+      : unplaced.length ? 'Place every remaining required course before submitting.'
+        : electivesShort ? `Plan ${plural(electivesShort, 'more elective')} before submitting.` : undefined
 
   const mutation = useMutation({
     mutationFn: (action) => {
@@ -79,8 +101,11 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
       if (action === 'submit') return submitGraduationPlan(plan.id)
       return plan ? updateGraduationPlan(plan.id, placements) : createGraduationPlan(studentId, placements)
     },
-    onSuccess: (next, action) => {
-      client.setQueryData(queryKey, next)
+    onSuccess: async (next, action) => {
+      client.setQueryData(planKey, next)
+      // The options say whether the student has a plan and which one; keep the edits on
+      // screen until they arrive, so a new plan never flashes empty.
+      if (action !== 'save' || !plan) await refresh()
       setEdits(null)
       setConfirmation(null)
       setNotice({ save: 'Draft saved.', delete: 'Draft deleted.', submit: 'Plan submitted for review.' }[action])
@@ -104,7 +129,10 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
     return (
       <li key={course.courseId} className="space-y-2 py-3 first:pt-0 last:pb-0">
         <p className="text-small font-medium text-ink-strong"><span className="font-mono">{course.code}</span> {course.name}</p>
-        <p className="text-caption text-ink-muted">{course.creditHours} credit hours{course.failed ? ' · Failed course' : ''}</p>
+        <p className="text-caption text-ink-muted">
+          {plural(course.creditHours, 'credit hour')}{course.elective ? ' · Elective' : ''}{course.failed ? ' · Failed course' : ''}
+          {editable && course.seasons?.length ? ` · Offered in ${course.seasons.join(', ')}` : ''}
+        </p>
         {editable ? (
           <Field label={`Term for ${course.code}`} error={errors.get(course.courseId)}>
             {(props) => <Select {...props} size="sm" value={assignedTerms.get(course.courseId) ?? ''} placeholder="Unplaced" options={terms.map(({ key, name }) => ({ value: key, label: name }))} disabled={mutation.isPending} onChange={(event) => moveCourse(course.courseId, event.target.value)} />}
@@ -115,26 +143,45 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
   }
 
   const deleting = confirmation === 'delete'
+  const saveError = mutation.error && !confirmation ? mutation.error : null
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-section font-semibold text-ink-strong">Graduation plan</h2>
         {plan ? <StatusBadge status={plan.status} /> : null}
       </div>
-      <p className="text-small text-ink-muted">{editable ? 'Assign the remaining courses to terms. Only you can see your draft until you submit it for review.' : 'This plan is read-only.'}</p>
+      <p className="text-small text-ink-muted">
+        {editable
+          ? 'Assign every remaining course to the terms below. A Winter or Spring can go up to its limit; hours above the standard allowance need extra hours. Only you can see your draft until you submit it.'
+          : plan.status === GRADUATION_PLAN_STATUS.SUBMITTED ? 'This plan is with the coordinator and is read-only.' : 'This plan is read-only.'}
+      </p>
       {notice ? <Alert tone="success">{notice}</Alert> : null}
-      {mutation.error && !confirmation ? <Alert tone="danger" title="Could not save the draft">{mutation.error.message}</Alert> : null}
-      {plan?.decision?.note ? <Alert title="Review note">{plan.decision.note}</Alert> : null}
-      {plan?.exitExam ? <div className="flex items-center gap-2 text-small">Exit exam{plan.exitExam.course?.code ? ` · ${plan.exitExam.course.code}` : ''} <StatusBadge status={plan.exitExam.status} /></div> : null}
+      {saveError ? (
+        <Alert tone="danger" title="Could not save the draft">
+          {saveError.details?.problems?.length ? saveError.details.problems.map((problem) => problem.message).join(' ') : saveError.message}
+        </Alert>
+      ) : null}
+      {plan?.returned ? (
+        <Alert tone="warning" title="Returned by the coordinator">{plan.decision.note}</Alert>
+      ) : plan?.decision?.note ? (
+        <Alert title={plan.decision.decision === 'REJECTED' ? 'Note from when the plan was returned' : "Coordinator's note"}>{plan.decision.note}</Alert>
+      ) : null}
+      {plan?.exitExam ? (
+        <div className="flex flex-wrap items-center gap-2 text-small">
+          Exit exam{plan.exitExam.course?.code ? ` · ${plan.exitExam.course.code}` : ''}{plan.exitExam.reasonType ? ` · ${exitExamReasonLabel(plan.exitExam.reasonType)}` : ''} <StatusBadge status={plan.exitExam.status} />
+          {plan.exitExam.response?.note ? <span className="text-ink-muted">· {plan.exitExam.response.note}</span> : null}
+        </div>
+      ) : null}
       {!edits && plan?.problems.length ? (
         <Alert tone="warning" title="Placement issues">{plan.problems.map((problem) => problem.message).join(' ')}</Alert>
       ) : null}
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        {groups.map(({ term, courses: termCourses, hours, overLimit }) => (
+      <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {groups.map(({ term, courses: termCourses, hours, overLimit, extra }) => (
           <Card key={term.key}>
             <Card.Header title={term.name} description={`${hours} of ${term.creditLimit} credit hours`} />
             <Card.Body dense className="space-y-3">
               {overLimit ? <Alert tone="danger">Remove {hours - term.creditLimit} credit hours from this term.</Alert> : null}
+              {!overLimit && extra ? <p className="text-caption text-ink-muted">{plural(extra, 'hour')} above the standard {term.standardLimit}: request extra hours for this term.</p> : null}
               {termCourses.length ? <ul className="divide-y divide-line">{termCourses.map(renderCourse)}</ul> : <p className="text-small text-ink-muted">No courses assigned.</p>}
             </Card.Body>
           </Card>
@@ -142,8 +189,26 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
       </div>
       {unplaced.length ? (
         <Card>
-          <Card.Header title={coveredByExam ? 'Covered by approved exit exam' : 'Unplaced courses'} />
+          <Card.Header title="Unplaced required courses" description={plural(unplaced.length, 'course')} />
           <Card.Body dense><ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">{unplaced.map(renderCourse)}</ul></Card.Body>
+        </Card>
+      ) : null}
+      {covered.length ? (
+        <Card>
+          <Card.Header title="Covered by approved exit exam" />
+          <Card.Body dense><ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">{covered.map((course) => renderCourse({ ...course, seasons: [] }))}</ul></Card.Body>
+        </Card>
+      ) : null}
+      {electiveSlots || electivesPlanned ? (
+        <Card>
+          <Card.Header
+            title="Electives"
+            description={`${electivesPlanned} of ${electiveSlots} planned${editable && electiveOptions.length ? '. Any elective below fills a slot.' : ''}`}
+          />
+          {tooManyElectives ? <Card.Body dense><Alert tone="danger">Remove {plural(electivesPlanned - electiveSlots, 'elective')}: the student needs {electiveSlots}.</Alert></Card.Body> : null}
+          {editable && electiveOptions.length ? (
+            <Card.Body dense><ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">{electiveOptions.map(renderCourse)}</ul></Card.Body>
+          ) : null}
         </Card>
       ) : null}
       {editable ? (
@@ -157,20 +222,21 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
       ) : null}
       {exitExamOpen && examRequestAvailable ? (
         <ExitExamRequestDialog
-          planId={plan.id}
+          studentId={studentId}
           course={examCourse}
+          reasonTypes={eligibility.reasonTypes}
           onClose={() => setExitExamOpen(false)}
-          onSuccess={(next) => {
-            client.setQueryData(queryKey, next)
+          onSuccess={async () => {
             setExitExamOpen(false)
-            setNotice('Exit-exam request sent.')
+            setNotice('Exit-exam request sent to the coordinators.')
+            await refresh()
           }}
         />
       ) : null}
       <ConfirmDialog
         open={Boolean(confirmation)}
         title={deleting ? 'Delete this draft?' : 'Submit this graduation plan?'}
-        description={deleting ? 'The saved draft and its course placements will be removed.' : 'The coordinator will receive the plan for review. It becomes read-only after submission.'}
+        description={deleting ? 'The saved draft and its course placements will be removed.' : 'The coordinators will receive the plan for review. It becomes read-only after submission.'}
         confirmLabel={deleting ? 'Delete draft' : 'Submit for review'}
         tone={deleting ? 'danger' : 'default'}
         icon={deleting ? 'trash' : 'check'}
@@ -183,27 +249,48 @@ function GraduationPlanEditor({ studentId, plan, options, queryKey }) {
   )
 }
 
+// Reqs 103-108: the student's assigned Advisor creates, edits, deletes and submits the plan,
+// and requests an exit exam. The options say whether a plan exists and whose it is.
 export default function GraduationPlanTab({ student }) {
   const { user } = useAuth()
+  const client = useQueryClient()
   const studentId = student?.id
   const permitted = Boolean(studentId && student.studentType === STUDENT_TYPES.ADVISING && user?.role === ROLES.ADVISOR)
-  const queryKey = ['student-graduation-plan', studentId, user?.id]
-  const planQuery = useQuery({ queryKey, queryFn: () => getStudentGraduationPlan(studentId), enabled: permitted, retry: false })
-  const plan = planQuery.data
-  const privatePlan = plan && [GRADUATION_PLAN_STATUS.DRAFT, GRADUATION_PLAN_STATUS.REJECTED].includes(plan.status)
-  const otherAdvisor = privatePlan && plan.advisor?.id !== String(user?.id)
-  const needsOptions = permitted && planQuery.isSuccess && !otherAdvisor && (!plan || privatePlan)
-  const optionsQuery = useQuery({
-    queryKey: ['graduation-plan-options', studentId, user?.id],
-    queryFn: () => getGraduationPlanOptions(studentId),
-    enabled: Boolean(needsOptions),
-    retry: false,
-  })
+  const optionsKey = ['graduation-plan-options', studentId, user?.id]
+  const planKey = ['student-graduation-plan', studentId, user?.id]
+  const eligibilityKey = ['exit-exam-eligibility', studentId, user?.id]
+  const optionsQuery = useQuery({ queryKey: optionsKey, queryFn: () => getGraduationPlanOptions(studentId), enabled: permitted, retry: false })
+  const existing = optionsQuery.data?.existingPlan ?? null
+  const planId = existing?.createdByMe ? existing.id : null
+  const planQuery = useQuery({ queryKey: planKey, queryFn: () => getGraduationPlan(planId), enabled: Boolean(planId), retry: false })
+  const eligibilityQuery = useQuery({ queryKey: eligibilityKey, queryFn: () => getExitExamEligibility(studentId), enabled: permitted && optionsQuery.isSuccess, retry: false })
+  const refresh = () => Promise.all([optionsKey, planKey, eligibilityKey].map((queryKey) => client.invalidateQueries({ queryKey })))
 
   if (!permitted) return <EmptyState icon="lock" title="Graduation plan editor is unavailable" description="Open an advising student's plan as an Advisor." />
-  if (planQuery.isPending || (needsOptions && optionsQuery.isPending)) return <div aria-busy="true" aria-label="Loading graduation plan"><Skeleton className="h-40 w-full" /></div>
+  const loading = <div aria-busy="true" aria-label="Loading graduation plan"><Skeleton className="h-40 w-full" /></div>
+  if (optionsQuery.isPending) return loading
+  if (optionsQuery.error) return <ErrorState title="Couldn't load planning options" error={optionsQuery.error} onRetry={optionsQuery.refetch} />
+  // Eligibility only decides whether an exit exam can be requested; its failure hides that button.
+  if ((planId && planQuery.isPending) || eligibilityQuery.isPending) return loading
   if (planQuery.error) return <ErrorState title="Couldn't load the graduation plan" error={planQuery.error} onRetry={planQuery.refetch} />
-  if (otherAdvisor) return <EmptyState icon="lock" title="No graduation plan available" description="Only the advisor who created a draft can open it." />
-  if (needsOptions && optionsQuery.error) return <ErrorState title="Couldn't load planning options" error={optionsQuery.error} onRetry={optionsQuery.refetch} />
-  return <GraduationPlanEditor key={`${studentId}:${user.id}`} studentId={studentId} plan={plan} options={optionsQuery.data} queryKey={queryKey} />
+  if (existing && !existing.createdByMe) {
+    return (
+      <EmptyState
+        icon="lock"
+        title="Another advisor created this student's plan"
+        description={existing.status === GRADUATION_PLAN_STATUS.DRAFT ? 'Only the advisor who created a draft can open it.' : 'The plan is with the coordinators; only the advisor who created it can open it here.'}
+      />
+    )
+  }
+  return (
+    <GraduationPlanEditor
+      key={`${studentId}:${user.id}`}
+      studentId={studentId}
+      plan={planId ? planQuery.data : null}
+      options={optionsQuery.data}
+      eligibility={eligibilityQuery.data}
+      planKey={planKey}
+      refresh={refresh}
+    />
+  )
 }

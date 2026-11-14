@@ -8,10 +8,10 @@ import Card from '../../components/ui/Card.jsx'
 import Detail from '../../components/ui/Detail.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
-import { getMyGraduationPlan } from '../../services/graduationPlanService.js'
+import { getMyExitExamRequests, getMyGraduationPlan } from '../../services/graduationPlanService.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
-import { GRADUATION_PLAN_STATUS } from '../../utils/statuses.js'
+import { GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
 
 function GraduationTerm({ term }) {
   const hours = term.courses.reduce((total, course) => total + course.creditHours, 0)
@@ -43,11 +43,13 @@ function ExitExamSummary({ exam }) {
           <dl className="grid gap-4 sm:grid-cols-2">
             <Detail label="Course">{exam.course ? `${exam.course.code} ${exam.course.name}` : 'Course details unavailable'}</Detail>
             <Detail label="Requested">{formatDateTime(exam.requestedAt, 'Date unavailable')}</Detail>
+            <Detail label="Reason">{exitExamReasonLabel(exam.reasonType)}</Detail>
+            <Detail label="Decided">{exam.response?.decidedAt ? formatDateTime(exam.response.decidedAt) : 'Not decided yet'}</Detail>
             <Detail label="Coordinator response" className="sm:col-span-2">
               <span className="whitespace-pre-wrap">{exam.response?.note || 'No response recorded yet.'}</span>
             </Detail>
           </dl>
-        ) : <p className="text-small text-ink-muted">No exit-exam request is listed on this plan.</p>}
+        ) : <p className="text-small text-ink-muted">Your advisor has not requested an exit exam for you.</p>}
       </Card.Body>
     </Card>
   )
@@ -62,7 +64,10 @@ export default function MyGraduationPlanPage() {
     enabled: permitted,
     retry: false,
   })
+  // Req 115: the exit-exam request and the coordinator's response, with or without an accepted plan.
+  const examsQuery = useQuery({ queryKey: ['my-exit-exams', user?.id], queryFn: getMyExitExamRequests, enabled: permitted, retry: false })
   const plan = query.isSuccess && query.data?.status === GRADUATION_PLAN_STATUS.ACCEPTED ? query.data : null
+  const latestExam = examsQuery.data?.[0] ?? null
   const schedule = { label: 'My Schedule', to: '/schedule' }
 
   return (
@@ -77,16 +82,22 @@ export default function MyGraduationPlanPage() {
         <div aria-busy="true" aria-label="Loading graduation plan"><Skeleton className="h-40 w-full" /></div>
       ) : query.error && query.error.status !== 404 ? (
         <ErrorState title="Couldn't load your graduation plan" error={query.error} onRetry={query.refetch} />
-      ) : !plan ? (
-        <Card>
-          <EmptyState icon="flag" title="No accepted graduation plan yet" description="Your plan will appear here once a coordinator accepts it." action={<Button to={schedule.to}>Go to My Schedule</Button>} />
-        </Card>
       ) : (
         <div className="space-y-5">
-          <div className="grid items-start gap-4 lg:grid-cols-3">
-            {plan.terms.map((term) => <GraduationTerm key={term.key} term={term} />)}
-          </div>
-          <ExitExamSummary exam={plan.exitExam} />
+          {plan ? (
+            <>
+              {plan.decision?.note ? <p className="text-small text-ink-muted">Accepted {formatDateTime(plan.decision.decidedAt, '')}: {plan.decision.note}</p> : null}
+              <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {plan.terms.map((term) => <GraduationTerm key={term.key} term={term} />)}
+              </div>
+            </>
+          ) : (
+            <Card>
+              <EmptyState icon="flag" title="No accepted graduation plan yet" description="Your plan will appear here once a coordinator accepts it." action={<Button to={schedule.to}>Go to My Schedule</Button>} />
+            </Card>
+          )}
+          {examsQuery.error ? <ErrorState compact title="Couldn't load your exit-exam request" error={examsQuery.error} onRetry={examsQuery.refetch} />
+            : examsQuery.isPending ? null : <ExitExamSummary exam={latestExam} />}
         </div>
       )}
     </>
