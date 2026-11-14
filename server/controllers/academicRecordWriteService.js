@@ -12,6 +12,7 @@ import { withCurriculumTransaction } from '../config/offeringTransactions.js';
 import { idOf, dependencyBlocks, expectedTermName, recommendedSemester } from '../config/studentStanding.js';
 import { readStandingContext, recalculateLockedStudentStanding } from './studentStandingService.js';
 import { deriveTermDetails } from '../config/termDetails.js';
+import { warnIfProbationStreak } from './probationWarningService.js';
 
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 function requireScaleGrade(value) {
@@ -22,6 +23,13 @@ function requireScaleGrade(value) {
 
 export async function withAcademicRecordTransaction(work) {
   return withCurriculumTransaction(work);
+}
+
+// #118: after a grade or makeup commits, check for a second consecutive probation semester (best-effort).
+async function warnAfterCommit(work) {
+  const result = await work;
+  await warnIfProbationStreak(result.record.studentId);
+  return result;
 }
 
 const STUDENT_STANDING_FIELDS = '_id studentId role isActive gpa academicStanding advisingReasons advisingEvidence standingConfigurationIssues classificationHistory major currentSemester assignedAdvisor';
@@ -101,7 +109,7 @@ export async function createCompletedAcademicRecord({ studentId, courseId, termI
   if (!['completed', 'in-progress'].includes(status)) fail(400, 'Invalid enrollment status');
   if (status === 'completed') grade = requireScaleGrade(grade);
   else if (grade !== undefined) fail(400, 'In-progress registrations cannot have a final grade');
-  return withAcademicRecordTransaction(async (session) => {
+  return warnAfterCommit(withAcademicRecordTransaction(async (session) => {
     const student = await lockStudentForAcademicRecords(studentId, session);
     await requireRecordReferences(courseId, termId, session);
     const enrollmentTerm = await AcademicTerm.findById(termId).session(session);
@@ -119,12 +127,12 @@ export async function createCompletedAcademicRecord({ studentId, courseId, termI
     await record.save({ session });
     const updatedStudent = await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'GRADE_CHANGE' });
     return { record: serializeRecord(record), student: updatedStudent };
-  });
+  }));
 }
 
 export async function setAcademicRecordGrade(recordId, grade, { courseworkGrade, actorId, asOf = new Date() } = {}) {
   grade = requireScaleGrade(grade);
-  return withAcademicRecordTransaction(async (session) => {
+  return warnAfterCommit(withAcademicRecordTransaction(async (session) => {
     const { student, record } = await lockedRecord(recordId, session);
     await requireRecordReferences(record.course, record.term, session);
     materializeHistory(record, asOf);
@@ -141,7 +149,7 @@ export async function setAcademicRecordGrade(recordId, grade, { courseworkGrade,
     await record.save({ session });
     const updatedStudent = await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'GRADE_CHANGE' });
     return { record: serializeRecord(record), student: updatedStudent };
-  });
+  }));
 }
 
 async function lockedRecord(recordId, session) {
@@ -191,7 +199,7 @@ export async function createEnrollments({ studentId, termId, courseIds }, { asOf
 export async function addMakeupResult(recordId, { attemptNumber, termId, grade }, { asOf = new Date() } = {}) {
   grade = requireScaleGrade(grade);
   if (![1, 2].includes(attemptNumber)) fail(400, 'Makeup attempt must be 1 or 2');
-  return withAcademicRecordTransaction(async (session) => {
+  return warnAfterCommit(withAcademicRecordTransaction(async (session) => {
     const { student, record } = await lockedRecord(recordId, session);
     materializeHistory(record, asOf);
     if (record.status !== 'completed' || !MAKEUP_GRADES.includes(record.grade)) fail(409, 'This grade is not eligible for a makeup');
@@ -212,7 +220,7 @@ export async function addMakeupResult(recordId, { attemptNumber, termId, grade }
     record.grade = grade;
     await record.save({ session });
     return { record: serializeRecord(record), student: await recalculateLockedStudentStanding(student, session, { asOf, trigger: 'MAKEUP' }) };
-  });
+  }));
 }
 export async function dropAcademicRegistration(recordId, { asOf = new Date() } = {}) {
   return withAcademicRecordTransaction(async (session) => {
