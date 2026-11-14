@@ -1,3 +1,4 @@
+import { matchPath } from 'react-router-dom'
 import { ALL_ROLES, ROLES, STAFF_ROLES, STUDENT_ROLES } from '../utils/roles.js'
 
 // Single source of truth for every signed-in route: path, page, who may open
@@ -41,10 +42,10 @@ export const ROUTES = [
   // Sprint 2
   { path: '/requests', load: () => import('../pages/requests/MyRequestsPage.jsx'), roles: [ADVISING_STUDENT], label: 'Slot-change Requests', group: 'Advising', icon: 'inbox', owner: 'Loay', reqs: '40, 41, 42' },
   { path: '/extra-hours', load: () => import('../pages/extraHours/ExtraHoursPaymentPage.jsx'), roles: [ADVISING_STUDENT], label: 'Extra-hours Payment', group: 'Advising', icon: 'card', enabled: false, owner: 'Loay', reqs: '88, 90, 91, 92, 93, 97' },
-  { path: '/extra-hours/receipts/:receiptId', load: () => import('../pages/extraHours/ReceiptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Receipt', enabled: false, owner: 'Loay', reqs: '94' },
+  { path: '/extra-hours/receipts/:requestId', load: () => import('../pages/extraHours/ReceiptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Receipt', enabled: false, owner: 'Loay', reqs: '94' },
   { path: '/graduation-plan', load: () => import('../pages/graduation/MyGraduationPlanPage.jsx'), roles: [ADVISING_STUDENT], label: 'Graduation Plan', group: 'Advising', icon: 'flag', enabled: false, owner: 'Alaa', reqs: '114, 115' },
   // Google sends the student back here after the consent screen.
-  { path: '/calendar/callback', load: () => import('../pages/schedule/CalendarCallbackPage.jsx'), roles: STUDENT_ROLES, label: 'Connecting your calendar', enabled: false, owner: 'Omar', reqs: '116' },
+  { path: '/calendar/callback', load: () => import('../pages/schedule/CalendarCallbackPage.jsx'), roles: STUDENT_ROLES, label: 'Connecting your calendar', owner: 'Omar', reqs: '116' },
 
   // ---- Staff: students
   { path: '/advising-students', load: () => import('../pages/students/AdvisingStudentsPage.jsx'), roles: [ADVISOR], label: 'Advising Students', group: 'Students', icon: 'user-check', owner: 'Alaa', reqs: '50, 51, 52, 53' },
@@ -94,6 +95,16 @@ export const PUBLIC_ROUTES = [
 ]
 
 export const enabledRoutes = () => ROUTES.filter((route) => route.enabled !== false && route.load)
+
+// The in-app address to open for a link the server sent (a notification's link,
+// 117-121), or null when no enabled page for this role matches it, so a link to a
+// page that has not merged yet is never shown as a dead link.
+export function appLinkFor(link, role) {
+  if (typeof link !== 'string' || !link.startsWith('/')) return null
+  const pathname = link.split(/[?#]/)[0]
+  const open = enabledRoutes().some((route) => (!route.roles || route.roles.includes(role)) && matchPath({ path: route.path, end: true }, pathname))
+  return open ? link : null
+}
 
 // Sidebar for a role: [{ label, items: [{ path, label, icon }] }], in config order.
 export function sidebarFor(role, user) {
