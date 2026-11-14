@@ -4,6 +4,7 @@ import {
   createSlotChangeRequest, getMySlotChangeOptions, listMySlotChangeRequests, withdrawSlotChangeRequest,
 } from '../controllers/slotChangeRequestController.js';
 import { getSlotChangeRequestForStaff, listSlotChangeRequests } from '../controllers/slotChangeQueueController.js';
+import { approveSlotChangeRequest, rejectSlotChangeRequest } from '../controllers/slotChangeDecisionController.js';
 
 const student = [requireAuth, requireRole('advising_student')];
 // Advisors see their assigned students' requests, Coordinators every request.
@@ -22,5 +23,8 @@ router.post('/:id/withdraw', ...student, withdrawSlotChangeRequest);
 router.get('/', ...staff, listSlotChangeRequests);
 // #46-47: one request with the comparison of its current slot and the alternatives.
 router.get('/:id', ...staff, getSlotChangeRequestForStaff);
+// #48: decide one Pending request; approval changes only the student's assigned meeting.
+router.post('/:id/approve', ...staff, approveSlotChangeRequest);
+router.post('/:id/reject', ...staff, rejectSlotChangeRequest);
 
 export default router;

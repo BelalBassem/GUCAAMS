@@ -43,7 +43,10 @@ async function fixture(page, settings = {}) {
   const state = {
     exists: settings.exists ?? true,
     revision: 0,
-    status: settings.ready ? 'READY_FOR_STUDENT_REVIEW' : 'DRAFT',
+    status: settings.processed ? 'PROCESSED' : settings.ready ? 'READY_FOR_STUDENT_REVIEW' : 'DRAFT',
+    blockers: settings.blockers ?? [],
+    lifecycle: [],
+    failNextStatus: settings.failNextStatus ?? null,
     selected: settings.selected ?? [],
     requests: [],
     puts: [],
@@ -167,7 +170,7 @@ async function fixture(page, settings = {}) {
     }
   }
   await page.addInitScript(
-    ({ user }) => localStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user: { ...user, role: user.role.toUpperCase() } })),
+    ({ user }) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'browser-test-token', user: { ...user, role: user.role.toUpperCase() } })),
     { user },
   )
   await page.route('**/api/**', async (route) => {
@@ -241,6 +244,33 @@ async function fixture(page, settings = {}) {
       const data = response()
       delete data.preferences
       return json(data)
+    }
+    // #81 / #82 as processBuilder / reopenBuilder answer them.
+    if (path === `/advising-schedules/${draftId}/process` || path === `/advising-schedules/${draftId}/reopen`) {
+      const action = path.endsWith('/process') ? 'process' : 'reopen'
+      const body = req.postDataJSON()
+      state.lifecycle.push({ action, body })
+      const refuse = (code, error, extra = {}) => json({ code, error, ...extra }, 409)
+      if (state.failNextStatus) {
+        const code = state.failNextStatus
+        state.failNextStatus = null
+        state.revision++
+        return refuse(code, 'The schedule changed; reload before saving')
+      }
+      if (body.expectedRevision !== state.revision) return refuse('SCHEDULE_CHANGED', 'The schedule changed; reload before saving')
+      if (action === 'process') {
+        if (state.status !== 'READY_FOR_STUDENT_REVIEW') return refuse('SCHEDULE_NOT_READY', 'Mark the schedule Ready for Student Review before processing it')
+        if (state.blockers.length) return refuse('PROCESSING_BLOCKED', 'Resolve the pending requests before processing', { blockers: state.blockers })
+        state.status = 'PROCESSED'
+      } else {
+        if (state.status !== 'PROCESSED') return refuse('SCHEDULE_NOT_PROCESSED', 'Only a processed schedule can be reopened')
+        if (!body.reason?.trim()) return json({ code: 'INVALID_REQUEST', error: 'A reason is required to reopen the schedule' }, 400)
+        state.status = 'DRAFT'
+      }
+      state.revision++
+      const data = response()
+      delete data.preferences
+      return json({ ...data, unchanged: false })
     }
     if (path.endsWith('/ready-for-review')) {
       state.status = 'READY_FOR_STUDENT_REVIEW'
@@ -600,4 +630,84 @@ test('student schedule adapter honors Ready and room locations while Draft stays
   await page.reload()
   await expect(page.getByText("Your schedule isn't available yet")).toBeVisible()
   await expect(page.getByRole('table')).toHaveCount(0)
+})
+
+// ---- #81 process and #82 reopen
+
+const COMPLETE = ['TUTORIAL:L-A:opaque', 'TUTORIAL:T-B:opaque', 'TUTORIAL:P-C:opaque']
+const BLOCKERS = [
+  { code: 'SLOT_CHANGE_PENDING', message: 'A slot-change request is still pending.', count: 1 },
+  { code: 'EXTRA_HOURS_PAYMENT_PENDING', message: 'Approved extra hours are still waiting for the student’s payment choice.', count: 1 },
+]
+
+test('processing lists every blocker with where to resolve it, then the processed schedule is read-only until reopened with a reason', async ({ page }) => {
+  const state = await fixture(page, { ready: true, selected: COMPLETE, blockers: BLOCKERS })
+  await page.goto(builderPath)
+
+  await page.getByRole('button', { name: 'Process schedule' }).click()
+  let dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText("Process Salma Hassan's schedule?")
+  await dialog.getByRole('button', { name: 'Process schedule' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Resolve the pending requests above, then process again.')
+  const blockers = dialog.getByRole('region', { name: 'What blocks processing' })
+  await expect(blockers).toContainText('A slot-change request is still pending.')
+  await expect(blockers).toContainText('The student chooses how to pay.')
+  await expect(blockers.getByRole('link', { name: 'Open slot-change requests' })).toHaveAttribute('href', '/slot-change-requests?search=64-12345&status=PENDING')
+  await expect(blockers.getByRole('link', { name: 'View extra hours' })).toHaveAttribute('href', `/students/${studentId}/extra-hours?draftId=${draftId}`)
+  expect(state.status).toBe('READY_FOR_STUDENT_REVIEW')
+
+  // Once the requests are resolved, the retry processes it.
+  state.blockers = []
+  await dialog.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByText('Schedule processed')).toBeVisible()
+  await expect(dialog).toHaveCount(0)
+  expect(state.lifecycle.map((entry) => entry.action)).toEqual(['process', 'process'])
+  expect(state.lifecycle[1].body).toEqual({ expectedRevision: 0 })
+  await expect(page.getByText('Processed · final. The student sees this schedule and can download it.')).toBeVisible()
+  // The locked banner (the disabled buttons carry the same reason for screen readers).
+  await expect(page.getByText('This schedule is processed and final. Reopen it to make changes.').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove all slots' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: /^Request extra hours/ })).toBeDisabled()
+  const picker = await openMath(page)
+  await expect(picker.getByText('This schedule is processed and final. Reopen it to make changes.').first()).toBeVisible()
+  await picker.getByRole('button', { name: /Done|Close/ }).first().click()
+
+  // Persisted across a reload.
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Reopen schedule' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Reopen schedule' }).click()
+  dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('The student stops seeing this schedule')
+  await dialog.getByRole('button', { name: 'Reopen schedule' }).click()
+  await expect(dialog.getByText('Give a reason. It is kept in the schedule history.')).toBeVisible()
+  expect(state.lifecycle).toHaveLength(2)
+  await dialog.getByLabel(/Reason for reopening/).fill('  A late grade changed the eligible courses.  ')
+  await dialog.getByRole('button', { name: 'Reopen schedule' }).click()
+  await expect(page.getByText('Schedule reopened')).toBeVisible()
+  expect(state.lifecycle[2]).toEqual({ action: 'reopen', body: { expectedRevision: 1, reason: 'A late grade changed the eligible courses.' } })
+  await expect(page.getByText('Draft · hidden from the student.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Ready for student review' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Remove all slots' })).toBeEnabled()
+  expect(state.unknown).toEqual([])
+})
+
+test('a stale revision on process reloads the schedule and the retry sends the new one; a Draft offers no Process', async ({ page }) => {
+  const state = await fixture(page, { ready: true, selected: COMPLETE, failNextStatus: 'SCHEDULE_CHANGED' })
+  await page.goto(builderPath)
+
+  await page.getByRole('button', { name: 'Process schedule' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Process schedule' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('The schedule changed after this page loaded.')
+  await dialog.getByRole('button', { name: 'Process schedule' }).click()
+  await expect(page.getByText('Schedule processed')).toBeVisible()
+  expect(state.lifecycle.map((entry) => entry.body.expectedRevision)).toEqual([0, 1])
+})
+
+test('Process is disabled with a reason while blocking validation issues remain', async ({ page }) => {
+  await fixture(page, { ready: true, selected: ['TUTORIAL:L-A:opaque'] })
+  await page.goto(builderPath)
+  await expect(page.getByRole('button', { name: /^Process schedule/ })).toBeDisabled()
+  await expect(page.getByRole('button', { name: /^Process schedule/ })).toHaveAttribute('title', 'Resolve the blocking validation issues first.')
 })

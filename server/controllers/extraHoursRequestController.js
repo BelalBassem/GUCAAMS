@@ -1,12 +1,13 @@
 import Joi from 'joi';
 import mongoose from 'mongoose';
-import Extra from '../models/extraHoursRequestModel.js';
+import Extra, { EXTRA_HOURS_REQUEST_STATUSES } from '../models/extraHoursRequestModel.js';
 import User from '../models/userModel.js';
 import { readBuilderContext, readBuilderState, advisingError } from './advisingScheduleService.js';
 import { creditSummary } from '../config/advisingEligibility.js';
 import { EXTRA_PRICES } from '../config/extraHours.js';
 import { idOf } from '../config/generatedTimetable.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { notifyExtraHoursDecision, notifyCoordinators } from '../config/notifications.js';
 
 const objectId = Joi.string().hex().length(24);
 const createSchema = Joi.object({ courses: Joi.array().min(1).max(30).unique('courseId').items(Joi.object({
@@ -17,14 +18,15 @@ const noteSchema = Joi.object({ note: Joi.string().trim().min(1).max(1000).requi
 // advisorId is the requesting Advisor; settlement filters follow settlementOf() (#86).
 export const SETTLEMENT_OPTIONS = ['PAY_NOW', 'NEXT_INSTALLMENT'];
 export const SETTLEMENT_STATUSES = ['AWAITING_PAYMENT_CHOICE', 'PAID', 'DEFERRED_TO_NEXT_INSTALLMENT', 'FAILED', 'CANCELLED', 'REFUNDED'];
-const listSchema = Joi.object({ status: Joi.string().uppercase().valid('PENDING', 'APPROVED', 'REJECTED').allow(''),
+const listSchema = Joi.object({ status: Joi.string().uppercase().valid(...EXTRA_HOURS_REQUEST_STATUSES).allow(''),
   search: Joi.string().trim().max(50).allow(''), advisorId: objectId.allow(''),
   settlementOption: Joi.string().trim().uppercase().valid(...SETTLEMENT_OPTIONS).allow(''),
   settlementStatus: Joi.string().trim().uppercase().valid(...SETTLEMENT_STATUSES).allow(''),
   page: Joi.number().integer().min(1).max(1000000).default(1), limit: Joi.number().integer().min(1).max(100).default(25),
 }).unknown(false);
 const references = [{ path: 'student', select: 'fullName studentId email' }, { path: 'requestedBy', select: 'fullName email' },
-  { path: 'academicTerm', select: 'name' }, { path: 'decidedBy', select: 'fullName role' }];
+  { path: 'academicTerm', select: 'name' }, { path: 'decidedBy', select: 'fullName role' },
+  { path: 'withdrawnBy', select: 'fullName' }];
 function validate(schema, input) {
   const { error, value } = schema.validate(input);
   if (error) throw advisingError(400, 'INVALID_REQUEST', error.details[0].message);
@@ -124,7 +126,8 @@ function serialize(row) {
     status: row.status, note: row.note, isPaid: row.isPaid === true, paidAt: row.paidAt ?? null, paymentReference: row.paymentReference ?? null,
     ...settlementOf(row),
     graduatingWithinOneYear: row.graduatingWithinOneYear === true, submittedAt: row.createdAt,
-    decision: row.decidedAt ? { note: row.responseNote, decidedAt: row.decidedAt, decidedBy: person(row.decidedBy) } : null };
+    decision: row.decidedAt ? { note: row.responseNote, decidedAt: row.decidedAt, decidedBy: person(row.decidedBy) } : null,
+    withdrawnBy: person(row.withdrawnBy) ?? null, withdrawnAt: row.withdrawnAt ?? null };
 }
 async function readDetail(id, actor) {
   const raw = await Extra.findById(id).lean();
@@ -164,7 +167,10 @@ export const createExtraHoursRequest = endpoint(async (req, res) => {
     await request.save({ session });
     return request._id;
   }, { lockCurriculum: true });
-  res.status(201).json({ request: await readDetail(id, req.user) });
+  const request = await readDetail(id, req.user);
+  // #120 - after the request is saved, so a failed notification never undoes it.
+  await notifyCoordinators('EXTRA_HOURS_REQUESTED', { requestId: id, studentId: initial.draft.student, advisor: req.user, hours: request.totalHours });
+  res.status(201).json({ request });
 });
 export const listDraftExtraHoursRequests = endpoint(async (req, res) => {
   validId(req.params.draftId);
@@ -180,6 +186,23 @@ export const listExtraHoursRequests = endpoint(async (req, res) => {
 });
 export const getExtraHoursRequest = endpoint(async (req, res) => {
   validId(req.params.id); res.json({ request: await readDetail(req.params.id, req.user) });
+});
+export const withdrawExtraHoursRequest = endpoint(async (req, res) => {
+  const { id } = req.params;
+  validId(id);
+  const initial = await Extra.findById(id).lean();
+  if (!initial) throw advisingError(404, 'EXTRA_HOURS_NOT_FOUND', 'Extra-hours request not found');
+
+  await withOfferingTermTransaction(initial.academicTerm, async (session) => {
+    await readBuilderContext(initial.draft, req.user, session);
+    const withdrawn = await Extra.findOneAndUpdate(
+      { _id: id, status: 'PENDING', isPaid: { $ne: true } },
+      { $set: { status: 'WITHDRAWN', withdrawnBy: req.user._id, withdrawnAt: new Date() } },
+      { session, returnDocument: 'after', runValidators: true },
+    ).lean();
+    if (!withdrawn) throw advisingError(409, 'NOT_PENDING', 'Only a pending extra-hours request can be withdrawn.');
+  }, { lockCurriculum: true });
+  res.json({ request: await readDetail(id, req.user) });
 });
 export const decideExtraHoursRequest = (status) => endpoint(async (req, res) => {
   validId(req.params.id); const value = validate(noteSchema, req.body);
@@ -197,5 +220,7 @@ export const decideExtraHoursRequest = (status) => endpoint(async (req, res) => 
     } }, { session, returnDocument: 'after', runValidators: true });
     if (!updated) throw advisingError(409, 'NOT_PENDING', 'This request has already been decided.');
   }, { lockCurriculum: true });
+  // #117 - after the decision is committed, so a failed notification never undoes it.
+  await notifyExtraHoursDecision({ studentId: initial.student, status, totalHours: initial.totalHours, note: value.note });
   res.json({ request: await readDetail(req.params.id, req.user) });
 });

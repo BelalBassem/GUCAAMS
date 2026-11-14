@@ -8,9 +8,10 @@ import Major from '../models/majorModel.js';
 import AcademicRecord from '../models/academicRecordModel.js';
 import AcademicTerm from '../models/termModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
+import { notifyGraduationPlanDecision, notifyCoordinators } from '../config/notifications.js';
 import { calculateElectiveProgress } from '../config/electiveProgress.js';
 import {
-  creditHours, evaluatePlan, placementSeasons, planningTerms, planRequirements, seasonOfPlanTerm, termCreditLimits,
+  creditHours, evaluatePlan, extraHoursNeeded, placementSeasons, planningTerms, planRequirements, seasonOfPlanTerm, termCreditLimits,
 } from '../config/graduationPlanning.js';
 
 const objectId = (name) => Joi.string().trim().hex().length(24)
@@ -97,7 +98,7 @@ async function loadPlanningContext(student, planTermNames = null) {
     requirements: planRequirements({ student, courses, records,
       electivesToRegister: electiveProgress.configured ? electiveProgress.remainingToRegister : 0 }),
     catalogue: new Map(courses.map((course) => [idOf(course), course])),
-    seasonsByCourse: new Map(courses.map((course) => [idOf(course), placementSeasons(course, student.major, offeringTerms.get(idOf(course)))])),
+    seasonsByCourse: new Map(courses.map((course) => [idOf(course), placementSeasons(offeringTerms.get(idOf(course)))])),
     exitExamCourseId: approvedExitExam ? idOf(approvedExitExam.course) : null,
   };
 }
@@ -120,7 +121,8 @@ function plannedTerms(plan, context) {
   return context.terms.map((term) => {
     const courses = plan.entries.filter((entry) => entry.term === term.name)
       .map((entry) => context.catalogue.get(idOf(entry.course))).filter(Boolean);
-    return { ...term, plannedHours: courses.reduce((sum, course) => sum + creditHours(course), 0), courses: courses.map((course) => course.code) };
+    const planned = { ...term, plannedHours: courses.reduce((sum, course) => sum + creditHours(course), 0), courses: courses.map((course) => course.code) };
+    return { ...planned, extraHoursNeeded: extraHoursNeeded(planned) };
   });
 }
 
@@ -329,11 +331,14 @@ export async function submitGraduationPlan(req, res) {
   const submitted = await GraduationPlan.findOneAndUpdate({ _id: plan._id, advisor: req.user._id, status: 'DRAFT' },
     { $set: { status: 'SUBMITTED', submittedAt: new Date() } }, { returnDocument: 'after', runValidators: true });
   if (!submitted) return res.status(409).json({ error: 'Only a draft plan can be submitted' });
+  // #120 - after the submission is saved, so a failed notification never undoes it.
+  await notifyCoordinators('GRADUATION_PLAN_SUBMITTED', { requestId: submitted._id, studentId: student._id, advisor: req.user });
   res.json(serializePlan(submitted, student, context, evaluation));
 }
 
 // #113 - Accept or reject a submitted plan with a response note. A rejected plan returns to its creating Advisor
 // as a private draft that can be corrected and submitted again; the note stays in the plan's reviews.
+// Acceptance confirms the student graduates within one year, which the extra-hours limit reads (#83).
 export async function decideGraduationPlan(req, res) {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Graduation plan not found' });
   const { error, value } = decisionSchema.validate(req.body);
@@ -348,10 +353,24 @@ export async function decideGraduationPlan(req, res) {
   const update = value.decision === 'ACCEPTED'
     ? { $set: { status: 'ACCEPTED' }, $push: { reviews: review } }
     : { $set: { status: 'DRAFT' }, $unset: { submittedAt: 1 }, $push: { reviews: review } };
-  // Matching the status makes a concurrent second decision fail instead of overwriting the first
-  const decided = await GraduationPlan.findOneAndUpdate({ _id: plan._id, status: 'SUBMITTED' }, update,
-    { returnDocument: 'after', runValidators: true }).populate('advisor', 'fullName email');
+  // Matching the status makes a concurrent second decision fail instead of overwriting the first.
+  // The plan and the student's graduation flag change together or not at all.
+  let decided;
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      decided = await GraduationPlan.findOneAndUpdate({ _id: plan._id, status: 'SUBMITTED' }, update,
+        { returnDocument: 'after', runValidators: true, session }).populate('advisor', 'fullName email');
+      if (decided && value.decision === 'ACCEPTED') {
+        await User.updateOne({ _id: student._id }, { $set: { graduatingWithinOneYear: true } }, { session });
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
   if (!decided) return res.status(409).json({ error: 'This graduation plan has already been decided' });
+  // #117 - after the decision is committed, so a failed notification never undoes it.
+  await notifyGraduationPlanDecision({ studentId: student._id, decision: value.decision, note: value.responseNote });
   res.json(serializePlan(decided, student, context));
 }
 

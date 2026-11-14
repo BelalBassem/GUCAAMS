@@ -1,6 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
+import DecisionDialog from '../../components/DecisionDialog.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
@@ -13,10 +14,11 @@ import Card from '../../components/ui/Card.jsx'
 import Detail from '../../components/ui/Detail.jsx'
 import Meter from '../../components/ui/Meter.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
-import { getSlotChangeRequest } from '../../services/slotChangeService.js'
+import { useToast } from '../../hooks/useToast.js'
+import { SLOT_CHANGE_DECISION_NOTE_MAX, approveSlotChange, getSlotChangeRequest, rejectSlotChange } from '../../services/slotChangeService.js'
 import { cn } from '../../utils/cn.js'
 import { formatDateTime } from '../../utils/formatters.js'
-import { ADVISING_STATUS, SLOT_CHANGE_STATUS, STATUS_META } from '../../utils/statuses.js'
+import { ADVISING_STATUS, DECISIONS, SLOT_CHANGE_STATUS, STATUS_META } from '../../utils/statuses.js'
 import { SESSION_TYPE_LABELS, dayLabel, meetingWhen, sessionGroup, sessionInstructor } from '../../utils/timetable.js'
 
 const QUEUE = '/slot-change-requests'
@@ -83,23 +85,119 @@ function AlternativeOption({ alternative, selected, onSelect }) {
   )
 }
 
+const isOpen = (alternative) => !alternative.clashes.length && alternative.remainingCapacity > 0
+
+// The alternative being previewed: the one picked, else the first free one without a clash.
+function chosenAlternative(comparison, selectedId) {
+  const alternatives = comparison?.alternatives ?? []
+  return alternatives.find((alternative) => alternative.id === selectedId) ?? alternatives.find(isOpen) ?? alternatives[0] ?? null
+}
+
+// Why the chosen alternative can't be approved, or undefined when it can. The
+// server checks all of this again (and the whole schedule) when approving.
+function approveBlockedReason(request, comparison, selected) {
+  if (request.currentSlots.length !== 1) return 'This older request names more than one meeting, so it can only be rejected. The student can send it again for one meeting.'
+  if (!comparison) return "The student's advising schedule no longer exists."
+  if (comparison.draftStatus !== ADVISING_STATUS.READY_FOR_STUDENT_REVIEW) {
+    return `The schedule is ${STATUS_META[comparison.draftStatus]?.label ?? 'not ready for review'}; only a schedule Ready for Student Review can be changed here.`
+  }
+  if (!comparison.current.length) return 'The requested meeting is no longer in the schedule.'
+  if (!selected) return 'There is no other meeting to move the student to.'
+  if (selected.remainingCapacity <= 0) return `${sessionGroup(selected)} is full.`
+  if (selected.clashes.length) return `${sessionGroup(selected)} clashes with ${selected.clashes.map((clash) => `${clash.courseCode} ${componentName(clash.componentType)}`).join(', ')}.`
+  return undefined
+}
+
+// Refusals after which the page must show the server's current state.
+const REFRESH_CODES = ['NOT_PENDING', 'SCHEDULE_CHANGED', 'CURRENT_SLOT_CHANGED', 'INVALID_REPLACEMENT', 'NOT_IN_REVIEW', 'REQUEST_SCHEDULE_MISMATCH', 'INVALID_ADVISING_STUDENT', 'SCHEDULE_INVALID']
+
+// The server's refusal, with what to do next.
+function decisionError(error) {
+  if (!error) return null
+  const next = {
+    SCHEDULE_CHANGED: "The student's schedule changed after this page loaded. The comparison has been refreshed: check it, then approve again.",
+    CURRENT_SLOT_CHANGED: 'The requested meeting is no longer in the student\'s schedule. Reject this request; the student can send a new one.',
+    INVALID_REPLACEMENT: 'That meeting can no longer be offered. The alternatives have been refreshed: pick another one.',
+    NOT_IN_REVIEW: 'The schedule is no longer Ready for Student Review, so it can\'t be changed from here. Reject the request, or open the Schedule Builder.',
+    REQUEST_SCHEDULE_MISMATCH: 'This request no longer matches the student\'s schedule for its term. Reject it instead.',
+    INVALID_ADVISING_STUDENT: 'The student is no longer an active advising student. Reject the request instead.',
+    REQUEST_SLOT_AMBIGUOUS: 'This older request names more than one meeting. Reject it; the student can send it again for one meeting.',
+  }[error.code]
+  const issues = error.code === 'SCHEDULE_INVALID' ? (error.details?.issues ?? []) : []
+  if (!issues.length) return next ?? error.message
+  return (
+    <span className="flex flex-col gap-1">
+      <span>The change would leave the schedule invalid, so nothing was changed:</span>
+      <ul className="list-disc pl-5">
+        {issues.map((issue, index) => (
+          <li key={`${issue.code}-${index}`}>{issue.message}</li>
+        ))}
+      </ul>
+    </span>
+  )
+}
+
+// Approve or reject, under the alternatives (req 48). Shown only while Pending.
+function DecisionBar({ request, selected, blockedReason, onDecide }) {
+  const current = request.currentSlots[0]
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4 shadow-xs md:flex-row md:items-center md:justify-between">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-body font-semibold text-ink-strong">Decide on this request</span>
+        {blockedReason ? (
+          <span className="text-small text-ochre-ink">Approve unavailable: {blockedReason}</span>
+        ) : (
+          <span className="text-small text-ink-muted">
+            Approving moves only {current ? <span className="font-mono">{when(current)}</span> : 'this meeting'} to{' '}
+            <span className="font-mono">{`${sessionGroup(selected)}, ${when(selected)}`}</span>. The schedule stays Ready for Student Review.
+          </span>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        <Button onClick={() => onDecide(DECISIONS.REJECT)}>Reject</Button>
+        <Button variant="primary" icon="check" disabledReason={blockedReason} onClick={() => onDecide(DECISIONS.APPROVE)}>
+          Approve
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+// A decided or withdrawn request: the student's schedule as it is now.
+function ScheduleNow({ request, comparison }) {
+  if (!comparison) return null
+  const replaced = request.status === SLOT_CHANGE_STATUS.APPROVED ? (request.response?.replacementSlots ?? []).map((session) => session.id) : []
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby="schedule-now">
+      <h2 id="schedule-now" className="text-section font-semibold text-ink-strong">
+        Student's schedule now
+      </h2>
+      {replaced.length ? <p className="text-small text-ink-muted">The new {componentName(request.componentType)} is outlined.</p> : null}
+      <div className="overflow-x-auto">
+        <WeeklyTimetable className="min-w-200" density="compact" sessions={comparison.schedule} highlightIds={replaced} label="The student's schedule now" />
+      </div>
+    </section>
+  )
+}
+
 // The comparison of the requested slot with every alternative (req 47).
-function Comparison({ request, comparison }) {
-  const [selectedId, setSelectedId] = useState(null)
+function Comparison({ request, comparison, selected, onSelect, actions }) {
   const type = componentName(request.componentType)
 
   if (!comparison) {
     return (
-      <Card>
-        <EmptyState icon="calendar" title="The student's advising schedule no longer exists" description="There is nothing to compare this request with. The request and its history stay as they are." />
-      </Card>
+      <>
+        <Card>
+          <EmptyState icon="calendar" title="The student's advising schedule no longer exists" description="There is nothing to compare this request with. The request and its history stay as they are." />
+        </Card>
+        {actions}
+      </>
     )
   }
   const { alternatives, current, schedule } = comparison
-  const selected = alternatives.find((alternative) => alternative.id === selectedId) ?? alternatives.find((alternative) => !alternative.clashes.length && alternative.remainingCapacity > 0) ?? alternatives[0]
   const currentIds = new Set(current.map((session) => session.id))
   const withReplacement = selected ? [...schedule.filter((session) => !currentIds.has(session.id)), selected] : schedule
-  const free = alternatives.filter((alternative) => !alternative.clashes.length && alternative.remainingCapacity > 0).length
+  const free = alternatives.filter(isOpen).length
 
   return (
     <section className="flex flex-col gap-4" aria-labelledby="slot-comparison">
@@ -137,7 +235,7 @@ function Comparison({ request, comparison }) {
       {alternatives.length ? (
         <div role="radiogroup" aria-label={`Alternative ${type} meetings to compare`} className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
           {alternatives.map((alternative) => (
-            <AlternativeOption key={alternative.id} alternative={alternative} selected={alternative.id === selected?.id} onSelect={() => setSelectedId(alternative.id)} />
+            <AlternativeOption key={alternative.id} alternative={alternative} selected={alternative.id === selected?.id} onSelect={() => onSelect(alternative.id)} />
           ))}
         </div>
       ) : (
@@ -145,6 +243,8 @@ function Comparison({ request, comparison }) {
           <EmptyState icon="calendar" title={`No alternative ${type} to offer`} description={`Every published ${request.course.code} ${type} meeting is already the student's own.`} />
         </Card>
       )}
+
+      {actions}
 
       <div className="grid items-start gap-5 2xl:grid-cols-2" aria-live="polite">
         <div className="flex min-w-0 flex-col gap-2">
@@ -243,11 +343,15 @@ function Loading() {
 }
 
 // One advising student's slot-change request for its Advisor or a Coordinator:
-// the request (46) and the comparison of the current slot with the alternatives,
-// their remaining seats and timetable clashes (47).
+// the request (46), the comparison of the current slot with the alternatives,
+// their remaining seats and timetable clashes (47), and the decision (48).
 export default function SlotChangeReviewPage() {
   const { requestId } = useParams()
   const [params] = useSearchParams()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const [selectedId, setSelectedId] = useState(null)
+  const [decision, setDecision] = useState(null)
   const query = useQuery({
     queryKey: ['slot-change-requests', 'staff', 'detail', requestId],
     queryFn: () => getSlotChangeRequest(requestId),
@@ -256,6 +360,37 @@ export default function SlotChangeReviewPage() {
   const candidate = params.get('from')
   const origin = candidate && /^\/slot-change-requests(\?[^#]*)?$/.test(candidate) ? candidate : QUEUE
   const request = query.data?.request
+  const comparison = query.data?.comparison ?? null
+  const selected = chosenAlternative(comparison, selectedId)
+  const pending = request?.status === SLOT_CHANGE_STATUS.PENDING
+  const blockedReason = request ? approveBlockedReason(request, comparison, selected) : undefined
+
+  const decide = useMutation({
+    mutationFn: ({ decision: choice, note, replacementSlotId, expectedRevision }) =>
+      choice === DECISIONS.APPROVE ? approveSlotChange(requestId, { replacementSlotId, expectedRevision, note }) : rejectSlotChange(requestId, { note }),
+    onSuccess: async (updated, { decision: choice, replacement }) => {
+      setDecision(null)
+      toast.success(choice === DECISIONS.APPROVE ? 'Slot change approved' : 'Slot change rejected', {
+        description:
+          choice === DECISIONS.APPROVE
+            ? `${updated.student.fullName} now has ${replacement}. The schedule stays Ready for Student Review.`
+            : `${updated.student.fullName}'s schedule stays as it is. They can see your answer on their requests page.`,
+      })
+      // The request, the queue, and every view of the student's schedule and builder.
+      await Promise.all(['slot-change-requests', 'advising-builder', 'builder-options', 'builder-slots', 'schedule'].map((name) => queryClient.invalidateQueries({ queryKey: [name] })))
+    },
+    onError: async (error) => {
+      if (REFRESH_CODES.includes(error.code)) await query.refetch()
+      if (error.code === 'NOT_PENDING') {
+        setDecision(null)
+        toast.error('This request was already decided', { description: 'Someone else decided it, or the student withdrew it. The page now shows what was recorded.' })
+      }
+    },
+  })
+  const openDecision = (choice) => {
+    decide.reset()
+    setDecision(choice)
+  }
 
   let content
   if (query.isPending) content = <Loading />
@@ -284,7 +419,17 @@ export default function SlotChangeReviewPage() {
     content = (
       <>
         <RequestSummary request={request} />
-        <Comparison request={request} comparison={query.data.comparison} />
+        {pending ? (
+          <Comparison
+            request={request}
+            comparison={comparison}
+            selected={selected}
+            onSelect={setSelectedId}
+            actions={<DecisionBar request={request} selected={selected} blockedReason={blockedReason} onDecide={openDecision} />}
+          />
+        ) : (
+          <ScheduleNow request={request} comparison={comparison} />
+        )}
       </>
     )
   }
@@ -305,6 +450,50 @@ export default function SlotChangeReviewPage() {
         }
       />
       {content}
+      <DecisionDialog
+        open={Boolean(decision) && Boolean(request)}
+        fixed
+        decision={decision ?? DECISIONS.APPROVE}
+        title={decision === DECISIONS.APPROVE ? 'Approve slot change' : 'Reject slot change'}
+        description={request ? `${request.student.fullName} · ${request.course.code} ${componentName(request.componentType)} · sent ${formatDateTime(request.submittedAt)}` : ''}
+        approve={{ action: 'Approve change' }}
+        reject={{ action: 'Reject request' }}
+        noteRequired={false}
+        noteMaxLength={SLOT_CHANGE_DECISION_NOTE_MAX}
+        noteHelp="Optional. The student sees this note with your decision."
+        notePlaceholder={{ approve: 'For example, why this meeting was chosen', reject: 'Why it was rejected, and what the student can do instead' }}
+        approveDisabledReason={blockedReason}
+        onCancel={() => setDecision(null)}
+        onSubmit={({ decision: choice, note }) =>
+          decide.mutate({
+            decision: choice,
+            note,
+            replacementSlotId: selected?.slotId,
+            expectedRevision: comparison?.revision,
+            replacement: selected ? `${sessionGroup(selected)}, ${when(selected)}` : '',
+          })
+        }
+        loading={decide.isPending}
+        error={decisionError(decide.error)}
+      >
+        {(choice) =>
+          request && choice === DECISIONS.APPROVE && selected ? (
+            <div className="flex flex-col gap-3 rounded-md bg-surface-sunken px-4 py-3">
+              <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Detail label="From">
+                  <MeetingList sessions={comparison?.current} empty="Not in the schedule" />
+                </Detail>
+                <Detail label="To">
+                  <MeetingList sessions={[selected]} empty="" />
+                </Detail>
+              </dl>
+              <p className="text-small text-ink-muted">Only this one meeting moves. The rest of the schedule and other students stay as they are.</p>
+            </div>
+          ) : choice === DECISIONS.REJECT ? (
+            <p className="text-small text-ink-muted">The student's schedule stays as it is. Before the advising deadline they can send a new request.</p>
+          ) : null
+        }
+      </DecisionDialog>
     </>
   )
 }

@@ -119,7 +119,7 @@ export async function listSlotChangeRequests(req, res, next) {
 const dayIndex = (day) => TEACHING_DAYS.findIndex((name) => name.toLowerCase() === String(day).toLowerCase());
 const byTime = (a, b) => dayIndex(a.day) - dayIndex(b.day) || a.slot - b.slot || a.slotId.localeCompare(b.slotId);
 
-// #47: the requested component's current meetings in the student's advising schedule, every other
+// #47: the requested meeting in the student's advising schedule, every other
 // published meeting of the same offering and component with its seats, and which of the student's
 // other meetings each one would clash with. Pure, so it can be checked without a database.
 //   state: readSeatState(term) of the draft's term
@@ -140,8 +140,11 @@ export function compareSlots(request, draft, state) {
 
   const selected = new Set((draft.selectedMeetings ?? []).map((reference) => reference.slotId));
   const schedule = state.meetings.filter((meeting) => selected.has(meeting.slotId)).sort(byTime);
-  const current = schedule.filter(isRequested);
-  const others = schedule.filter((meeting) => !isRequested(meeting));
+  // Legacy ambiguous requests stay readable, but cannot be approved by #48.
+  const requestedId = request.currentSlots?.length === 1 ? request.currentSlots[0].slotId : null;
+  const current = schedule.filter((meeting) => isRequested(meeting) && (!requestedId || meeting.slotId === requestedId));
+  const currentIds = new Set(current.map((meeting) => meeting.slotId));
+  const others = schedule.filter((meeting) => !currentIds.has(meeting.slotId));
   const occupants = seatOccupants(state);
   const published = offering?.publicationStatus === 'published';
   const alternatives = published
@@ -159,6 +162,7 @@ export function compareSlots(request, draft, state) {
     : [];
   return {
     draftStatus: draft.status ?? 'DRAFT',
+    revision: draft.revision ?? 0,
     offeringId,
     offeringPublished: published,
     current: current.map(describe),

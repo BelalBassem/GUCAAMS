@@ -30,16 +30,16 @@ export default function RemovalRequestsPage() {
     retry: false,
   })
   const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors })
-  const setFilters = (changes) =>
-    setParams((previous) => {
-      const next = new URLSearchParams(previous)
-      for (const [key, value] of Object.entries(changes)) {
-        if (value) next.set(key, value)
-        else next.delete(key)
-      }
-      if (!('page' in changes)) next.delete('page')
-      return next
-    })
+  const setFilters = (changes) => {
+    // Read the current URL so rapid changes retain filters set before React rerenders.
+    const next = new URLSearchParams(window.location.search)
+    for (const [key, value] of Object.entries(changes)) {
+      if (value) next.set(key, value)
+      else next.delete(key)
+    }
+    if (!('page' in changes)) next.delete('page')
+    setParams(next)
+  }
   const advisorOptions = new Map((advisors.data ?? []).map((advisor) => [advisor.id, { value: advisor.id, label: advisor.fullName }]))
   for (const row of query.data?.requests ?? []) if (row.advisor) advisorOptions.set(row.advisor.id, { value: row.advisor.id, label: row.advisor.fullName })
   if (filters.advisorId && !advisorOptions.has(filters.advisorId))

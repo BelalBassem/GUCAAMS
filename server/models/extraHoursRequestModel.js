@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 
+export const EXTRA_HOURS_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN'];
+
 const integer = { type: Number, required: true, min: 1, validate: Number.isSafeInteger };
 const line = new mongoose.Schema({
   courseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Course', required: true },
@@ -17,10 +19,11 @@ const schema = new mongoose.Schema({
   courses: { type: [line], required: true, validate: { validator: (rows) => rows.length > 0 && new Set(rows.map((row) => String(row.courseId))).size === rows.length, message: 'Select distinct courses' } },
   totalHours: integer, totalCost: integer,
   note: { type: String, trim: true, maxlength: 1000, default: '' },
-  status: { type: String, enum: ['PENDING', 'APPROVED', 'REJECTED'], default: 'PENDING', required: true },
+  status: { type: String, enum: EXTRA_HOURS_REQUEST_STATUSES, default: 'PENDING', required: true },
   graduatingWithinOneYear: { type: Boolean, default: false },
   responseNote: { type: String, trim: true, maxlength: 1000 },
   decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, decidedAt: Date,
+  withdrawnBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }, withdrawnAt: Date,
   // Only the future trusted payment backend may write these fields. There is
   // deliberately no HTTP operation for staff to mark a request paid.
   isPaid: { type: Boolean, default: false, required: true }, paidAt: Date,

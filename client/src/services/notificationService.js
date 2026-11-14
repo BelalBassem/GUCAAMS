@@ -2,14 +2,23 @@ import apiClient from './apiClient.js'
 
 // Contract status for every function in this file: agreed with Karam, read
 // from server/controllers/notificationController.js. Every function calls the
-// server, and every endpoint answers for the signed-in user only.
+// server, and every endpoint answers for the signed-in user only. The server
+// sends only notifications about the user's own role and requests (117-121).
 //
-//   notification: { id, title, message, createdAt, read, readAt }
+//   notification: { id, type, title, message, link, createdAt, read, readAt }
+//     type   NOTIFICATION_TYPES key (utils/statuses.js; notificationTypeMeta gives its
+//            label, category, icon and whether it is a deadline reminder); 'GENERAL'
+//            for older notifications
+//     link   the in-app page it is about ('/slot-change-requests/<id>', '/schedule'), or
+//            null. Pass it through appLinkFor(link, role) (routes/routeConfig.js)
+//            before linking: pages that have not merged yet return null.
 
 const toNotification = (notification) => ({
   id: notification.id,
+  type: notification.type ?? 'GENERAL',
   title: notification.title,
   message: notification.message,
+  link: notification.link ?? null,
   createdAt: notification.createdAt,
   read: notification.isRead,
   readAt: notification.readAt ?? null,
@@ -17,7 +26,7 @@ const toNotification = (notification) => ({
 
 // GET /notifications
 // The user's notifications, newest first (req 5).
-// Server:   { unreadCount, notifications: [{ id, title, message, isRead, readAt, createdAt }] }
+// Server:   { unreadCount, notifications: [{ id, type, title, message, link, isRead, readAt, createdAt }] }
 // Returns:  { items: [notification], unreadCount }
 export async function getNotifications() {
   const { data } = await apiClient.get('/notifications')

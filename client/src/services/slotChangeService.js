@@ -1,8 +1,7 @@
-import * as fake from '../mocks/slotChanges.js'
 import { toBuilderMeeting } from '../utils/advisingSchedule.js'
 import { toComponentGroup } from '../utils/scheduleAdapters.js'
 import { dayKey } from '../utils/timetable.js'
-import apiClient, { mockOr } from './apiClient.js'
+import apiClient from './apiClient.js'
 import { toStatus } from './authService.js'
 
 // Slot-change requests: an advising student asks to move one lecture,
@@ -16,8 +15,8 @@ import { toStatus } from './authService.js'
 //     12 Nov 2026). They always call the server.
 //   Staff list and detail (43-47): agreed with Karam, who handed the backend to Omar
 //     (server/controllers/slotChangeQueueController.js, 12 Nov 2026). They always call the server.
-//   Decisions (48): PROPOSED, not built on the server; they answer from mocks/slotChanges.js
-//     while VITE_USE_MOCKS=true.
+//   Decisions (48): agreed with Karam (SLOT_CHANGE_DECISIONS_HANDOFF.md,
+//     server/controllers/slotChangeDecisionController.js, 13 Nov 2026). They always call the server.
 //
 //   slotChangeRequest:
 //     { id, status (SLOT_CHANGE_STATUS),
@@ -113,15 +112,21 @@ export async function getMySlotChangeRequests() {
 }
 
 // POST /slot-change-requests   (req 40)
-// The student names the course and component; the server copies its current
-// meetings. The student never picks the new slot; staff do (48).
-// Request:  { courseId, componentType, note }   note optional, at most 500 characters
+// The student names the course, the component and, when that component meets
+// more than once a week, the exact meeting (currentSlotId = a slot id from the
+// options). The server saves only that meeting. The student never picks the
+// new slot; staff do (48).
+// Request:  { courseId, componentType, currentSlotId?, note }   currentSlotId required when the
+//           component has more than one meeting; note optional, at most 500 characters
 // Server:   201 { request }
 // Returns:  slotChangeRequest
 // Errors:   409 NOT_IN_REVIEW, ADVISING_DEADLINE_PASSED, NO_ACTIVE_TERM, REQUEST_ALREADY_PENDING;
-//           400 NO_CURRENT_SLOT (fieldErrors.componentType), INVALID_REQUEST
-export async function createSlotChangeRequest({ courseId, componentType, note }) {
-  const { data } = await apiClient.post('/slot-change-requests', { courseId, componentType, note })
+//           400 CURRENT_SLOT_REQUIRED (several meetings, none chosen),
+//           NO_CURRENT_SLOT (fieldErrors.componentType when the component isn't in the schedule;
+//           without fieldErrors when the chosen meeting isn't assigned any more), INVALID_REQUEST
+export async function createSlotChangeRequest({ courseId, componentType, currentSlotId, note }) {
+  const body = { courseId, componentType, note, ...(currentSlotId ? { currentSlotId } : {}) }
+  const { data } = await apiClient.post('/slot-change-requests', body)
   return toSlotChangeRequest(data.request)
 }
 
@@ -180,15 +185,19 @@ export async function getSlotChangeRequests(filters = {}) {
 // GET /slot-change-requests/:id   (reqs 46, 47)
 // Assigned Advisor or Coordinator; anyone else gets 404 NOT_FOUND.
 // Server:   { request: request + { draftId, academicTerm: { id, name } },
-//             comparison: { draftStatus, offeringId, offeringPublished,
-//               current: [meeting],        the component's meetings in the student's schedule now
+//             comparison: { draftStatus, revision, offeringId, offeringPublished,
+//               current: [meeting],        the requested meeting in the student's schedule now
+//                                          (every meeting of the component for a legacy request)
 //               schedule: [meeting],       every meeting of the student's schedule
 //               alternatives: [meeting + { capacity, remainingCapacity,
 //                 clashes: [{ slotId, courseCode, courseName, componentType, day, slot, weekPattern }] }] } | null }
 //             meetings carry courseId, courseCode and courseName; comparison is null when the draft is gone
 // Returns:  { request: slotChangeRequest + { draftId, academicTerm },
-//             comparison: { draftStatus, offeringPublished, current, schedule: [session],
+//             comparison: { draftStatus, revision (send it back as expectedRevision), offeringPublished,
+//               current, schedule: [session],
 //               alternatives: [session + { capacity, remainingCapacity, clashes: [{ ...clash, day ('MON') }] }] } | null }
+//           request.currentSlots has exactly one meeting unless it is a legacy request,
+//           which can only be rejected (409 REQUEST_SLOT_AMBIGUOUS on approval).
 // Errors:   400 INVALID_ID, 404 NOT_FOUND
 // Contract: agreed with Karam (handed to Omar, 12 Nov 2026).
 export async function getSlotChangeRequest(requestId) {
@@ -203,6 +212,7 @@ export async function getSlotChangeRequest(requestId) {
     comparison: comparison
       ? {
           draftStatus: toStatus(comparison.draftStatus),
+          revision: comparison.revision ?? 0,
           offeringPublished: Boolean(comparison.offeringPublished),
           current: comparison.current.map(toAnyMeeting),
           schedule: comparison.schedule.map(toAnyMeeting),
@@ -217,24 +227,35 @@ export async function getSlotChangeRequest(requestId) {
   }
 }
 
-// ---- Decisions (req 48): PROPOSED, not built on the server yet; answer from mocks/slotChanges.js.
+// ---- Decisions (req 48). The student's current Advisor or any Coordinator; others get 404.
+// Allowed after the advising deadline and in an inactive term, never in an archived one.
 
-// POST /slot-change-requests/:id/approve   (req 47)
-// Approval moves the student to exactly this group; the server rechecks seats
-// and clashes. The schedule stays Ready for Student Review.
-// Request:  { replacementGroupId, note }   note optional
-// Server:   { request }
-// Errors:   409 SEAT_TAKEN, SLOT_CLASH (refetch the request), NOT_PENDING; 400 INVALID_REPLACEMENT
-export async function approveSlotChange(requestId, { replacementGroupId, note }) {
-  const data = await mockOr(() => fake.approveRequest(requestId, { replacementGroupId, note }), () => apiClient.post(`/slot-change-requests/${requestId}/approve`, { replacementGroupId, note }))
+// The longest decision note the server keeps (NOTE_MAX_LENGTH in the model).
+export const SLOT_CHANGE_DECISION_NOTE_MAX = 500
+
+// POST /slot-change-requests/:id/approve   (req 48)
+// Moves only this student's one requested meeting to the chosen published meeting
+// of the same offering and component. Nothing else changes, and the schedule stays
+// Ready for Student Review. The server runs the full builder validation (seats,
+// clashes, counts, credits) and refuses the whole change if anything fails.
+// Request:  { replacementSlotId (an alternative's slotId), expectedRevision (comparison.revision), note? }
+// Server:   { request }   status APPROVED, response.replacementSlots = [the new meeting]
+// Errors:   409 NOT_PENDING (already decided or withdrawn), SCHEDULE_CHANGED (reload, then retry
+//           with the new revision), CURRENT_SLOT_CHANGED, INVALID_REPLACEMENT,
+//           SCHEDULE_INVALID (details.issues), NOT_IN_REVIEW, REQUEST_SCHEDULE_MISMATCH,
+//           INVALID_ADVISING_STUDENT, REQUEST_SLOT_AMBIGUOUS, DRAFT_TERM_ARCHIVED, INVALID_DRAFT_TERM;
+//           404 NOT_FOUND; 400 INVALID_ID, INVALID_REQUEST
+export async function approveSlotChange(requestId, { replacementSlotId, expectedRevision, note = '' }) {
+  const { data } = await apiClient.post(`/slot-change-requests/${requestId}/approve`, { replacementSlotId, expectedRevision, note })
   return toSlotChangeRequest(data.request)
 }
 
 // POST /slot-change-requests/:id/reject   (req 48)
-// Request:  { note }
-// Server:   { request }
-// Errors:   409 NOT_PENDING
-export async function rejectSlotChange(requestId, { note }) {
-  const data = await mockOr(() => fake.rejectRequest(requestId, { note }), () => apiClient.post(`/slot-change-requests/${requestId}/reject`, { note }))
+// Works whatever state the schedule is in, so stale requests can always be closed.
+// Request:  { note? }
+// Server:   { request }   status REJECTED
+// Errors:   409 NOT_PENDING, DRAFT_TERM_ARCHIVED; 404 NOT_FOUND
+export async function rejectSlotChange(requestId, { note = '' }) {
+  const { data } = await apiClient.post(`/slot-change-requests/${requestId}/reject`, { note })
   return toSlotChangeRequest(data.request)
 }

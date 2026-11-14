@@ -15,7 +15,7 @@ async function fixture(page, { coordinator = false, pending = false, probation =
   if (pending) state.requests.push(request())
   const builder = () => ({ schedule: { _id: draftId, student: studentId, advisor: id(1), academicTerm: termId, semesterNumber: 6, courses: [], selectedMeetings: [], status: 'DRAFT', revision: 0 },
     preferences: null, creditHours: { selected: 28, standard: 30, allowed: 30, extra: 0, unpaidExtra: state.requests.filter((row) => row.status === 'APPROVED').reduce((sum, row) => sum + row.totalHours, 0), remaining: 2 }, validation: { valid: false, issues: [] } })
-  await page.addInitScript((user) => localStorage.setItem('acl.session', JSON.stringify({ token: 'intercepted-test', user: { ...user, role: user.role.toUpperCase() } })), user)
+  await page.addInitScript((user) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'intercepted-test', user: { ...user, role: user.role.toUpperCase() } })), user)
   await page.route('**/api/**', async (route) => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname.replace('/api', ''), method = req.method()
     const json = (body, status = 200) => route.fulfill({ json: body, status })
