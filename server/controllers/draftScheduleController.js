@@ -9,6 +9,7 @@ import { isMandatoryBacklogCourse, mandatoryCurriculumSemester } from '../config
 import { readAdvisingEligibility } from '../config/advisingEligibility.js';
 import { readBuilderContext, readBuilderState, saveLegacyMandatorySelection } from './advisingScheduleService.js';
 import { builderHandler } from './advisingScheduleController.js';
+import { notifyCoordinators } from '../config/notifications.js';
 
 const createSchema = Joi.object({ studentId: Joi.string().hex().length(24).lowercase().required() }).unknown(false).required();
 const fail = (status, code, message) => { throw Object.assign(new Error(message), { status, code }); };
@@ -49,6 +50,8 @@ export const createMandatoryCourseRemovalRequest = builderHandler(async (req, va
         academicTerm: draft.academicTerm, course: course._id, requestedBy: req.user._id, reason: value.reason });
       return removal.save({ session });
     });
+    // #120 - after the request is saved, so a failed notification never undoes it.
+    await notifyCoordinators('MANDATORY_REMOVAL_REQUESTED', { requestId: request._id, studentId: request.student, advisor: req.user, courseId: request.course });
     return { request };
   } catch (error) {
     if (error.code === 11000) fail(409, 'PENDING_REMOVAL_EXISTS', 'A pending removal request already exists for this course and term');

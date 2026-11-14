@@ -8,7 +8,7 @@ import Major from '../models/majorModel.js';
 import AcademicRecord from '../models/academicRecordModel.js';
 import AcademicTerm from '../models/termModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
-import { notifyGraduationPlanDecision } from '../config/notifications.js';
+import { notifyGraduationPlanDecision, notifyCoordinators } from '../config/notifications.js';
 import { calculateElectiveProgress } from '../config/electiveProgress.js';
 import {
   creditHours, evaluatePlan, extraHoursNeeded, placementSeasons, planningTerms, planRequirements, seasonOfPlanTerm, termCreditLimits,
@@ -331,6 +331,8 @@ export async function submitGraduationPlan(req, res) {
   const submitted = await GraduationPlan.findOneAndUpdate({ _id: plan._id, advisor: req.user._id, status: 'DRAFT' },
     { $set: { status: 'SUBMITTED', submittedAt: new Date() } }, { returnDocument: 'after', runValidators: true });
   if (!submitted) return res.status(409).json({ error: 'Only a draft plan can be submitted' });
+  // #120 - after the submission is saved, so a failed notification never undoes it.
+  await notifyCoordinators('GRADUATION_PLAN_SUBMITTED', { requestId: submitted._id, studentId: student._id, advisor: req.user });
   res.json(serializePlan(submitted, student, context, evaluation));
 }
 

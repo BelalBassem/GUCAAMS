@@ -1,4 +1,6 @@
 import Notification from '../models/notificationModel.js';
+import User from '../models/userModel.js';
+import Course from '../models/courseModel.js';
 
 // Saves one in-app notification for one user (#117-121).
 // Call it after the main action is saved. A failed notification only writes to the log:
@@ -128,4 +130,56 @@ export function notifyExitExamDecision({ studentId, decision, courseCode, note }
   return notifyStudent(studentId, approved ? 'EXIT_EXAM_APPROVED' : 'EXIT_EXAM_REJECTED',
     approved ? 'Exit exam approved' : 'Exit exam rejected',
     withNote(`${subject} was ${approved ? 'approved' : 'rejected'}.`, note), '/graduation-plan');
+}
+
+// ---- #120: notifications to coordinators when a request needs their action.
+// Every active coordinator is told, because any coordinator can decide any of these requests.
+// Links are the coordinator's frontend pages (client/src/routes/routeConfig.js); exit exams are reviewed
+// from the graduation-plans pages.
+
+const COORDINATOR_REQUESTS = {
+  GRADUATION_PLAN_SUBMITTED: {
+    title: 'Graduation plan submitted',
+    message: ({ advisor, student }) => `${advisor} submitted a graduation plan for ${student}.`,
+    link: (id) => `/graduation-plans/${id}`,
+  },
+  EXIT_EXAM_REQUESTED: {
+    title: 'Exit-exam request',
+    message: ({ advisor, student, course }) => `${advisor} requested an exit exam${course ? ` in ${course}` : ''} for ${student}.`,
+    link: () => '/graduation-plans',
+  },
+  MANDATORY_REMOVAL_REQUESTED: {
+    title: 'Mandatory-course removal request',
+    message: ({ advisor, student, course }) => `${advisor} requested removing ${course ?? 'a mandatory course'} from ${student}'s schedule.`,
+    link: (id) => `/mandatory-removal-requests/${id}`,
+  },
+  EXTRA_HOURS_REQUESTED: {
+    title: 'Extra-hours request',
+    message: ({ advisor, student, hours }) => `${advisor} requested ${hours} extra credit hour${hours === 1 ? '' : 's'} for ${student}.`,
+    link: (id) => `/extra-hours-requests/${id}`,
+  },
+};
+
+// Never throws: a failed lookup or write is logged and returns [], so the request that triggered it is kept.
+export async function notifyCoordinators(type, { requestId, studentId, advisor, courseId = null, hours = null }) {
+  try {
+    const kind = COORDINATOR_REQUESTS[type];
+    const [coordinators, student, course] = await Promise.all([
+      User.find({ role: 'coordinator', isActive: { $ne: false } }).select('_id').lean(),
+      User.findById(studentId).select('fullName studentId').lean(),
+      courseId ? Course.findById(courseId).select('code').lean() : null,
+    ]);
+    if (!coordinators.length) return [];
+    const message = kind.message({
+      advisor: advisor?.fullName ? `Advisor ${advisor.fullName}` : 'An advisor',
+      student: student ? (student.studentId ? `${student.fullName} (${student.studentId})` : student.fullName) : 'a student',
+      course: course?.code ?? null, hours,
+    });
+    return await Notification.insertMany(coordinators.map(({ _id }) => ({
+      recipient: _id, type, title: kind.title, message, link: kind.link(requestId),
+    })));
+  } catch (error) {
+    console.error(`Coordinator notification "${type}" failed:`, error.message);
+    return [];
+  }
 }
