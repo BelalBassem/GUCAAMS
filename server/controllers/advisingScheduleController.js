@@ -4,7 +4,7 @@ import User from '../models/userModel.js';
 import Term from '../models/termModel.js';
 import DraftSchedule from '../models/draftScheduleModel.js';
 import { readBuilderContext, readBuilderState, getBuilder, availableSlots, validateBuilder,
-  saveCourseSlots, markBuilderReady, processBuilder, reopenBuilder, advisingError } from './advisingScheduleService.js';
+  saveCourseSlots, markBuilderReady, processBuilder, reopenBuilder, addBachelorProject, advisingError } from './advisingScheduleService.js';
 import { notifyScheduleStatus } from '../config/notifications.js';
 
 const objectId = Joi.string().hex().length(24).lowercase();
@@ -12,6 +12,7 @@ const revision = Joi.number().integer().min(0).max(Number.MAX_SAFE_INTEGER).requ
 const slotsBody = Joi.object({ slotIds: Joi.array().items(Joi.string().min(1).max(240)).max(90).unique().required(),
   expectedRevision: revision }).unknown(false).required();
 const readyBody = Joi.object({ expectedRevision: revision }).unknown(false).required();
+const bachelorBody = Joi.object({ academicTermId: objectId.required(), expectedRevision: revision }).unknown(false).required();
 const reopenBody = Joi.object({ expectedRevision: revision,
   reason: Joi.string().trim().min(1).required()
     .messages({ 'string.empty': 'A reason is required to reopen the schedule', 'any.required': 'A reason is required to reopen the schedule' }) })
@@ -51,6 +52,9 @@ export const findDraftSchedule = builderHandler(async (req) => {
   return draft ? getBuilder(draft._id, req.user) : { schedule: null };
 });
 export const getDraftSchedule = builderHandler((req) => getBuilder(req.params.draftId, req.user));
+export const putBachelorProject = builderHandler((req, value) => addBachelorProject(
+  req.params.draftId, req.user, value.academicTermId, value.expectedRevision,
+), bachelorBody);
 export const getDraftCourseOptions = builderHandler(async (req) => {
   const context = await readBuilderContext(req.params.draftId, req.user);
   return (await readBuilderState(context)).options;

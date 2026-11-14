@@ -4,7 +4,7 @@ import {
   createDraftSchedule, listDraftMandatoryCourses, saveDraftMandatoryCourses, createMandatoryCourseRemovalRequest,
 } from '../controllers/draftScheduleController.js';
 import { findDraftSchedule, getDraftSchedule, getDraftCourseOptions, getDraftCourseSlots,
-  putDraftCourseSlots, getDraftValidation, readyDraftSchedule, processDraftSchedule, reopenDraftSchedule } from '../controllers/advisingScheduleController.js';
+  putDraftCourseSlots, getDraftValidation, readyDraftSchedule, processDraftSchedule, reopenDraftSchedule, putBachelorProject } from '../controllers/advisingScheduleController.js';
 import { listDraftMandatoryRemovalRequests } from '../controllers/mandatoryCourseRemovalRequestController.js';
 import { getExtraHoursOptions, createExtraHoursRequest, listDraftExtraHoursRequests } from '../controllers/extraHoursRequestController.js';
 
@@ -19,6 +19,7 @@ function captureReceivedAt(req, res, next) {
 router.post('/', captureReceivedAt, requireAuth, requireRole('advisor', 'coordinator'), createDraftSchedule);
 router.get('/', requireAuth, requireRole('advisor', 'coordinator'), findDraftSchedule);
 router.get('/:draftId', requireAuth, requireRole('advisor', 'coordinator'), getDraftSchedule);
+router.put('/:draftId/bachelor-project', requireAuth, requireRole('advisor', 'coordinator'), putBachelorProject);
 router.get('/:draftId/course-options', requireAuth, requireRole('advisor', 'coordinator'), getDraftCourseOptions);
 router.get('/:draftId/courses/:offeringId/slots', requireAuth, requireRole('advisor', 'coordinator'), getDraftCourseSlots);
 router.put('/:draftId/courses/:offeringId/slots', requireAuth, requireRole('advisor', 'coordinator'), putDraftCourseSlots);

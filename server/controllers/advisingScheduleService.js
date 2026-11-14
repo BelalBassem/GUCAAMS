@@ -15,6 +15,9 @@ import SlotChangeRequest from '../models/slotChangeRequestModel.js';
 import MandatoryCourseRemovalRequest from '../models/mandatoryCourseRemovalRequestModel.js';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ScheduleActivity from '../models/scheduleActivityModel.js';
+import { bachelorEligibility } from '../config/bachelorEligibility.js';
+import { bachelorCourseIssue } from '../config/bachelorProject.js';
+import { deriveTermDetails } from '../config/termDetails.js';
 
 export const DRAFT = 'DRAFT';
 export const READY_FOR_STUDENT_REVIEW = 'READY_FOR_STUDENT_REVIEW';
@@ -72,7 +75,20 @@ export function validateBuilder(context, state) {
   const seen = new Set();
   const offeringLists = [...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? [])].map(idOf);
   if (new Set(offeringLists).size !== offeringLists.length) add('DUPLICATE_COURSE', 'A course offering may only appear once in the selected course lists.');
-  if (!ids.length) add('EMPTY_SCHEDULE', 'Select at least one course before sharing.');
+  if (!ids.length && !draft.bachelorProject) add('EMPTY_SCHEDULE', 'Select at least one course before sharing.');
+  if (draft.bachelorProject) {
+    const eligibility = bachelorEligibility(academic.courses, academic.records, context.student.major);
+    if (!eligibility.eligible) add('BACHELOR_INELIGIBLE', eligibility.missing.join(' '));
+    const courses = selected.flatMap(({ course }) => course ? [course] : []);
+    const issue = bachelorCourseIssue(courses);
+    if (issue) add('BACHELOR_COURSE_LIMIT', issue);
+    for (const offering of selected) {
+      if (offering.course && (state.extraFunding?.byOffering[idOf(offering)] ?? 0) < creditHours(offering.course)) {
+        add('BACHELOR_COURSE_UNFUNDED', 'Each accompanying course needs activated extra hours for its full credit value.',
+          { offeringId: idOf(offering) });
+      }
+    }
+  }
   if (term.isArchived) add('DRAFT_TERM_ARCHIVED', 'The draft term is archived.');
   if (credits.allowed === null) add('CREDIT_ALLOWANCE_UNCONFIGURED', 'The credit allowance for semesters 1–2 is not configured.');
   else if (credits.selected > credits.allowed) add('CREDIT_LIMIT_EXCEEDED', 'The selected courses exceed the currently usable allowance.');
@@ -135,14 +151,14 @@ export function validateBuilder(context, state) {
     && !academic.mandatoryExemptions.has(idOf(row.course))), ...selectedMandatoryElectives].map(idOf);
   const paidFor = (offeringId) => credits.extra ? state.extraFunding?.byOffering[offeringId] ?? 0 : 0;
   const mandatoryRemaining = credits.base === null ? null : credits.base - mandatoryHours + mandatoryIds.reduce((sum, offeringId) => sum + paidFor(offeringId), 0);
-  for (const course of options.mandatory.filter((row) => !row.mandatoryExemptForTerm && !ids.includes(row.offeringId))) {
+  for (const course of options.mandatory.filter((row) => !draft.bachelorProject && !row.mandatoryExemptForTerm && !ids.includes(row.offeringId))) {
     const fits = mandatoryRemaining !== null && course.creditHours <= mandatoryRemaining + paidFor(course.offeringId) && mandatoryHours + course.creditHours <= 34;
     add(fits ? 'MISSING_MANDATORY_COURSE' : 'MANDATORY_OVER_ALLOWANCE', fits
       ? 'This mandatory course fits before optional courses; select it or obtain an approved exemption for this term.'
       : 'This mandatory course remains outstanding beyond the mandatory credit allowance.',
     { courseId: course.courseId, offeringId: course.offeringId }, fits ? 'ERROR' : 'WARNING');
   }
-  if (draft.semesterNumber >= 9) {
+  if (draft.semesterNumber >= 9 && !draft.bachelorProject) {
     if (!academic.electiveProgress?.configured) add('ELECTIVE_REQUIREMENTS_UNCONFIGURED', 'Configure the major elective quotas.');
     for (const message of academic.electiveProgress?.configurationIssues ?? []) add('ELECTIVE_CALENDAR_UNCONFIGURED', message);
     if (electiveSelections.length > academic.electiveLimit) add('ELECTIVE_QUOTA_EXCEEDED', 'The elective selection exceeds the remaining requirement or term limit.');
@@ -214,7 +230,8 @@ export async function persistBuilderDraft(before, after, session) {
   const result = await DraftSchedule.updateOne({ _id: before._id,
     $or: [{ revision: before.revision }, ...(before.revision === 0 ? [{ revision: { $exists: false } }] : [])] },
   { $set: { mandatoryOfferingIds: after.mandatoryOfferingIds ?? [], nonMandatoryOfferingIds: after.nonMandatoryOfferingIds ?? [],
-    selectedMeetings: after.selectedMeetings, status: after.status, revision: before.revision + 1 } }, { runValidators: true, session });
+    selectedMeetings: after.selectedMeetings, status: after.status, revision: before.revision + 1,
+    ...(after.bachelorProject === true ? { bachelorProject: true } : {}) } }, { runValidators: true, session });
   if (result.matchedCount !== 1) throw advisingError(409, 'SCHEDULE_CHANGED', 'The schedule changed; reload before saving');
   return normalizeDraft(await DraftSchedule.findById(before._id).session(session).lean());
 }
@@ -270,6 +287,26 @@ export async function saveCourseSlots(draftId, actor, offeringId, slotIds, expec
       && JSON.stringify((before.nonMandatoryOfferingIds ?? []).map(idOf).sort()) === JSON.stringify(after.nonMandatoryOfferingIds);
     if (!unchanged) nextContext.draft = await persistBuilderDraft(before, after, session);
     return { ...builderResponse(nextContext, state), unchanged };
+  });
+}
+
+export async function addBachelorProject(sourceDraftId, actor, academicTermId, expectedRevision) {
+  const { draft: source } = await readBuilderContext(sourceDraftId, actor);
+  const target = await DraftSchedule.findOne({ student: source.student, academicTerm: academicTermId }).select('_id').lean();
+  if (!target) throw advisingError(404, 'BACHELOR_DRAFT_NOT_FOUND', 'Create a draft for the selected Winter or Spring term first.');
+
+  return editBuilder(target._id, actor, expectedRevision, async (context, state, session) => {
+    const season = deriveTermDetails(context.term.name)?.season;
+    if (!['Winter', 'Spring'].includes(season)) {
+      throw advisingError(409, 'BACHELOR_TERM_INVALID', 'Choose a Winter or Spring term for the bachelor project.');
+    }
+    const before = context.draft;
+    const nextContext = { ...context, draft: { ...before, bachelorProject: true } };
+    const validation = validateBuilder(nextContext, state);
+    const issues = validation.issues.filter(({ code }) => code.startsWith('BACHELOR_'));
+    if (issues.length) throw advisingError(409, issues[0].code, issues[0].message, { issues });
+    if (!before.bachelorProject) nextContext.draft = await persistBuilderDraft(before, nextContext.draft, session);
+    return { ...builderResponse(nextContext, state), unchanged: before.bachelorProject === true };
   });
 }
 
