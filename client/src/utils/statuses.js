@@ -187,12 +187,9 @@ export const PENDING_REQUEST_TYPES = [
 ]
 export const pendingRequestTypeLabel = (value) => PENDING_REQUEST_TYPES.find((type) => type.value === value)?.label ?? value
 
-// What an entry of the schedule activity history records (123-126).
+// What an entry of the schedule activity history records (123-126): the server
+// writes an entry only when a schedule is processed (81) or reopened (82).
 export const SCHEDULE_ACTIONS = [
-  { value: 'DRAFT_CREATED', label: 'Draft created' },
-  { value: 'DRAFT_SAVED', label: 'Draft saved' },
-  { value: 'READY_FOR_REVIEW', label: 'Sent for student review' },
-  { value: 'SLOT_CHANGE_APPLIED', label: 'Slot change applied' },
   { value: 'PROCESSED', label: 'Processed' },
   { value: 'REOPENED', label: 'Reopened' },
 ]
