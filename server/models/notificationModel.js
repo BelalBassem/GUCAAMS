@@ -23,6 +23,12 @@ export const NOTIFICATION_TYPES = [
   'GRADUATION_PLAN_REJECTED', // #113
   'EXIT_EXAM_APPROVED', // #109
   'EXIT_EXAM_REJECTED', // #109
+  // #120 - sent to every active coordinator when a request needs their action
+  'GRADUATION_PLAN_SUBMITTED', // #107
+  'EXIT_EXAM_REQUESTED', // #108
+  'MANDATORY_REMOVAL_REQUESTED', // #64
+  'EXTRA_HOURS_REQUESTED', // #83
+  'ADVISING_DEADLINE_REMINDER', // #121 - to advisors and coordinators, 3 days and 1 day before advisingEnd
 ];
 
 const notificationSchema = new mongoose.Schema(

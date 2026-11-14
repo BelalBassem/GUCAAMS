@@ -7,7 +7,7 @@ import { creditSummary } from '../config/advisingEligibility.js';
 import { EXTRA_PRICES } from '../config/extraHours.js';
 import { idOf } from '../config/generatedTimetable.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
-import { notifyExtraHoursDecision } from '../config/notifications.js';
+import { notifyExtraHoursDecision, notifyCoordinators } from '../config/notifications.js';
 
 const objectId = Joi.string().hex().length(24);
 const createSchema = Joi.object({ courses: Joi.array().min(1).max(30).unique('courseId').items(Joi.object({
@@ -167,7 +167,10 @@ export const createExtraHoursRequest = endpoint(async (req, res) => {
     await request.save({ session });
     return request._id;
   }, { lockCurriculum: true });
-  res.status(201).json({ request: await readDetail(id, req.user) });
+  const request = await readDetail(id, req.user);
+  // #120 - after the request is saved, so a failed notification never undoes it.
+  await notifyCoordinators('EXTRA_HOURS_REQUESTED', { requestId: id, studentId: initial.draft.student, advisor: req.user, hours: request.totalHours });
+  res.status(201).json({ request });
 });
 export const listDraftExtraHoursRequests = endpoint(async (req, res) => {
   validId(req.params.draftId);

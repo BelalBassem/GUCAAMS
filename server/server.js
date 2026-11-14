@@ -16,6 +16,7 @@ import academicRecordRoutes from './routes/academicRecordRoutes.js';
 import academicRecordGradeRoutes from './routes/academicRecordGradeRoutes.js';
 import prerequisiteApprovalRoutes from './routes/prerequisiteApprovalRoutes.js';
 import { startStudentStandingJob } from './config/studentStandingJob.js';
+import { startAdvisingReminderJob } from './config/advisingReminderJob.js';
 import walletRoutes from './routes/walletRoutes.js';
 import courseOfferingRoutes from './routes/courseOfferingRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
@@ -109,6 +110,7 @@ const PORT = process.env.PORT || 4000;
 async function bootstrap() {
   await connectDB();
   startStudentStandingJob();
+  startAdvisingReminderJob(); // #121
   app.listen(PORT, () => {
     console.log(`API listening on http://localhost:${PORT}`);
   });
