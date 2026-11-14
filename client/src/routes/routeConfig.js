@@ -81,7 +81,7 @@ export const ROUTES = [
   // ---- Coordinator and Administrator: records (Sprint 2)
   { path: '/financial-records', load: () => import('../pages/finance/FinancialRecordsPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial Records', group: 'Records', icon: 'receipt', enabled: false, owner: 'Loay', reqs: '98, 99, 100, 101, 102, 127' },
   { path: '/financial-records/:recordId', load: () => import('../pages/finance/FinancialRecordDetailPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial record', enabled: false, owner: 'Loay', reqs: '98, 99, 100, 101, 102' },
-  { path: '/activity-history', load: () => import('../pages/activity/ActivityHistoryPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Activity History', group: 'Records', icon: 'history', enabled: false, owner: 'Alaa', reqs: '123, 124, 125, 126' },
+  { path: '/activity-history', load: () => import('../pages/activity/ActivityHistoryPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Activity History', group: 'Records', icon: 'history', owner: 'Alaa', reqs: '123, 124, 125, 126' },
 
   // ---- Everyone (reached from the top bar, not the sidebar)
   { path: '/profile', load: () => import('../pages/account/ProfilePage.jsx'), roles: ALL_ROLES, label: 'Profile', owner: 'Loay', reqs: '4, 15' },

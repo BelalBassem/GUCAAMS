@@ -158,7 +158,8 @@ A1  Advising summary on the Overview tab                           3 marks
     File      src/pages/students/StudentOverviewTab.jsx
     Branch    page/advising-summary
     Reqs      59                  Backend: Mazen      Artboard: Student detail - Overview
-    [ ] Advising reasons, system-calculated credit-hour allowance (34 sem 3-4,
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API)
+    [x] Advising reasons, system-calculated credit-hour allowance (34 sem 3-4,
         30 sem 5-6, 28 sem 7, 24 from 8; probation 25% less rounded up, no
         increase), schedule status, bachelor-project eligibility with what is
         missing. Visible to Advisor, Coordinator, Administrator.
@@ -238,9 +239,11 @@ A9  Schedule activity history (Coordinator, Administrator)        14 marks
               src/pages/activity/StudentActivityTab.jsx
     Branch    page/activity-history
     Reqs      123, 124, 125, 126  Backend: Belal      Artboard: Activity history
-    [ ] Entries: student ID, action, schedule version, staff name, GUC email,
+    Status    built by Alaa, integrated by Omar 14 Nov 2026 (real API; entries are
+              written only by Process (81) and Reopen (82))
+    [x] Entries: student ID, action, schedule version, staff name, GUC email,
         role, date and time, reopening reason.
-    [ ] Filters: action type, date range. Search: student ID, staff name or
+    [x] Filters: action type, date range. Search: student ID, staff name or
         email. Export what is displayed.
 
 
