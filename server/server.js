@@ -34,6 +34,7 @@ import advisingStudentRoutes from './routes/advisingStudentRoutes.js';
 import draftScheduleRoutes from './routes/draftScheduleRoutes.js';
 import mandatoryCourseRemovalRequestRoutes from './routes/mandatoryCourseRemovalRequestRoutes.js';
 import extraHoursPaymentRoutes from './routes/extraHoursPaymentRoutes.js';
+import financialRecordRoutes from './routes/financialRecordRoutes.js';
 import extraHoursRequestRoutes from './routes/extraHoursRequestRoutes.js';
 import exitExamRoutes from './routes/exitExamRoutes.js';
 import graduationPlanRoutes from './routes/graduationPlanRoutes.js';
@@ -41,6 +42,7 @@ import roomRoutes from './routes/roomRoutes.js';
 import { generatedTemplateRoutes } from './routes/generatedScheduleTemplateRoutes.js';
 import swapRequestRoutes from './routes/swapRequestRoutes.js';
 import slotChangeRequestRoutes from './routes/slotChangeRequestRoutes.js';
+import scheduleActivityRoutes from './routes/scheduleActivityRoutes.js';
 import './models/studentScheduleModel.js';
 
 //Initialize app
@@ -79,6 +81,7 @@ app.use('/api/advising-schedules', draftScheduleRoutes);
 app.use('/api/mandatory-removal-requests', mandatoryCourseRemovalRequestRoutes);
 app.use('/api/extra-hours-requests', extraHoursRequestRoutes);
 app.use('/api/extra-hours', extraHoursPaymentRoutes);
+app.use('/api/financial-records', financialRecordRoutes);
 app.use('/api/exit-exam-requests', exitExamRoutes);
 app.use('/api/graduation-plans', graduationPlanRoutes);
 app.use('/api/rooms', roomRoutes);
@@ -86,6 +89,7 @@ app.use('/api/lecture-schedule-templates', generatedTemplateRoutes('LECTURE'));
 app.use('/api/tutorial-schedule-templates', generatedTemplateRoutes('TUTORIAL'));
 app.use('/api/swap-requests', swapRequestRoutes);
 app.use('/api/slot-change-requests', slotChangeRequestRoutes);
+app.use('/api/schedule-activity', scheduleActivityRoutes);
 
 //Error handling
 app.use((req, res) => {

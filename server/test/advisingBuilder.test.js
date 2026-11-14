@@ -498,15 +498,17 @@ test('concurrent-course requirements may be completed during draft editing but m
   assert.equal((await save(f, concurrent.offering, await slotsOf(f, concurrent.offering))).validation.valid, true);
 });
 
-test('student slot-change submission stores real mixed meetings, and its snapshot survives later Advisor edits', async (t) => {
+test('student slot-change submission stores one chosen mixed meeting, and its snapshot survives later Advisor edits', async (t) => {
   const f = builderFixture(t); const { course, offering } = f.addCourse({ hours: [4, 0, 0] }); fill(f, offering, course);
   const saved = await save(f, offering, await slotsOf(f, offering)); await markBuilderReady(f.draft._id, f.advisor, saved.schedule.revision);
   const created = [];
   t.mock.method(SlotRequest, 'create', async ([data]) => { const request = new SlotRequest(data); await request.validate(); created.push(request); return [request]; });
   t.mock.method(User.collection, 'updateOne', async () => ({ matchedCount: 1 }));
   t.mock.method(Notification, 'create', async () => ({}));
-  const res = await call(createSlotChangeRequest, { user: f.student, body: { courseId: course._id, componentType: 'LECTURE', note: 'Prefer a later meeting.' } });
-  assert.equal(res.statusCode, 201); assert.equal(res.body.request.currentSlots.length, 2);
+  const currentSlotId = saved.schedule.selectedMeetings[0].slotId;
+  const res = await call(createSlotChangeRequest, { user: f.student, body: { courseId: course._id, componentType: 'LECTURE', currentSlotId, note: 'Prefer a later meeting.' } });
+  assert.equal(res.statusCode, 201); assert.equal(res.body.request.currentSlots.length, 1);
+  assert.equal(res.body.request.currentSlots[0].slotId, currentSlotId);
   const snapshot = JSON.stringify(created[0].currentSlots);
   await save(f, offering, []);
   assert.equal(JSON.stringify(created[0].currentSlots), snapshot);

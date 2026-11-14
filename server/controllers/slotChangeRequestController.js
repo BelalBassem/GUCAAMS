@@ -5,6 +5,8 @@ import AcademicTerm from '../models/termModel.js';
 import SlotChangeRequest, { COMPONENT_TYPES, NOTE_MAX_LENGTH } from '../models/slotChangeRequestModel.js';
 import { advisingScheduleReader, PROCESSED, READY_FOR_STUDENT_REVIEW } from '../config/slotChangeSchedule.js';
 import { notifyAdvisorOfSlotChange } from '../config/notifications.js';
+import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
+import { lockStudentForAcademicRecords } from './academicRecordWriteService.js';
 
 const LOCKED_REASONS = {
   NO_ACTIVE_TERM: 'There is no active academic term.',
@@ -19,6 +21,7 @@ const createSchema = Joi.object({
     .messages({ 'string.hex': 'courseId must be a valid id', 'string.length': 'courseId must be a valid id' }),
   componentType: Joi.string().trim().uppercase().valid(...COMPONENT_TYPES).required()
     .messages({ 'any.only': 'componentType must be LECTURE, TUTORIAL or LAB' }),
+  currentSlotId: Joi.string().min(1).max(240),
   note: Joi.string().trim().allow('').max(NOTE_MAX_LENGTH).default(''),
 }).unknown(false);
 
@@ -43,7 +46,7 @@ async function readRequestWindow(studentId, now, session = null) {
   const schedule = await advisingScheduleReader.read(studentId, term._id, session);
   let lockedCode = null;
   // "Before the advising deadline": closed from the deadline moment on, as in #39 and #57.
-  if (now >= term.advisingEnd) lockedCode = 'ADVISING_DEADLINE_PASSED';
+  if (now >= new Date(term.advisingEnd)) lockedCode = 'ADVISING_DEADLINE_PASSED';
   // #81: no new pre-processing request once the schedule is final.
   else if (schedule?.status === PROCESSED) lockedCode = 'SCHEDULE_PROCESSED';
   else if (schedule?.status !== READY_FOR_STUDENT_REVIEW) lockedCode = 'NOT_IN_REVIEW';
@@ -127,21 +130,32 @@ export async function createSlotChangeRequest(req, res, next) {
   const { error, value } = createSchema.validate(req.body ?? {});
   if (error) return res.status(400).json({ error: error.details[0].message, code: 'INVALID_REQUEST' });
 
-  const session = await mongoose.startSession();
   let created;
   let student;
   try {
-    await session.withTransaction(async () => {
-      student = await User.findById(req.user._id).select('fullName email studentId role assignedAdvisor').session(session);
+    const initialTerm = await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).select('_id').lean();
+    if (!initialTerm) throw refusal(409, 'NO_ACTIVE_TERM', LOCKED_REASONS.NO_ACTIVE_TERM);
+    await withOfferingTermTransaction(initialTerm._id, async (session) => {
+      await lockStudentForAcademicRecords(req.user._id, session);
+      student = await User.findById(req.user._id).session(session);
+      if (!student.isActive || student.role !== 'advising_student') {
+        throw refusal(409, 'INVALID_ADVISING_STUDENT', 'An active advising student is required.');
+      }
       const { term, schedule, lockedCode } = await readRequestWindow(student._id, now, session);
       if (lockedCode) throw refusal(409, lockedCode, LOCKED_REASONS[lockedCode]);
+      if (String(term._id) !== String(initialTerm._id)) throw refusal(409, 'TERM_CHANGED', 'The active term changed; reload before submitting.');
 
-      const course = schedule.courses.find((entry) => String(entry.courseId) === value.courseId);
+      const course = schedule.courses.find((entry) => String(entry.courseId) === value.courseId.toLowerCase());
       const group = course?.components?.[value.componentType];
-      if (!group || (Array.isArray(group.slots) && !group.slots.length)) {
+      if (!group?.slots?.length) {
         throw refusal(400, 'NO_CURRENT_SLOT', 'Pick a course component that is in your schedule.',
           { fieldErrors: { componentType: 'Pick a component that is in your schedule.' } });
       }
+      if (!value.currentSlotId && group.slots.length !== 1) {
+        throw refusal(400, 'CURRENT_SLOT_REQUIRED', 'Choose the exact meeting you want to change.');
+      }
+      const current = value.currentSlotId ? group.slots.find((slot) => slot.slotId === value.currentSlotId) : group.slots[0];
+      if (!current) throw refusal(400, 'NO_CURRENT_SLOT', 'Choose a meeting currently assigned for this course component.');
 
       const pending = await SlotChangeRequest.exists({
         student: student._id, academicTerm: term._id, course: value.courseId, componentType: value.componentType, status: 'PENDING',
@@ -160,9 +174,7 @@ export async function createSlotChangeRequest(req, res, next) {
         courseCode: course.code,
         courseName: course.name,
         componentType: value.componentType,
-        ...(group.slots ? { currentSlots: group.slots } : {
-          currentGroup: { groupId: group.groupId, groupNumber: group.groupNumber, meetings: group.meetings ?? [] },
-        }),
+        currentSlots: [current],
         note: value.note,
         submittedAt: now,
       }], { session });
@@ -179,11 +191,9 @@ export async function createSlotChangeRequest(req, res, next) {
           },
         },
       }], { session });
-    });
+    }, { lockCurriculum: true });
   } catch (createError) {
     return handleError(createError, res, next);
-  } finally {
-    await session.endSession();
   }
 
   // #119 - after the request is saved, so a failed notification never undoes it.
@@ -205,6 +215,22 @@ export async function listMySlotChangeRequests(req, res, next) {
   }
 }
 
+// Shared by withdrawal and staff decisions; the caller's transaction includes the request write.
+export async function clearSlotChangePendingType(studentId, session) {
+  const stillPending = await SlotChangeRequest.exists({ student: studentId, status: 'PENDING' }).session(session);
+  if (stillPending) return;
+  await User.collection.updateOne({ _id: studentId, role: 'advising_student' }, [{
+    $set: {
+      pendingRequestTypes: {
+        $let: {
+          vars: { rest: { $filter: { input: { $ifNull: ['$pendingRequestTypes', []] }, cond: { $ne: ['$$this', 'SLOT_CHANGE'] } } } },
+          in: { $cond: [{ $eq: [{ $size: '$$rest' }, 0] }, ['NONE'], '$$rest'] },
+        },
+      },
+    },
+  }], { session });
+}
+
 // #42 - Withdraw one of my Pending requests. Allowed at any time while it is Pending (no deadline).
 // The status change is conditional on PENDING, so a withdrawal and a staff decision (#48) cannot
 // both succeed.
@@ -219,6 +245,8 @@ export async function withdrawSlotChangeRequest(req, res, next) {
   let withdrawn;
   try {
     await session.withTransaction(async () => {
+      // Serialize flag cleanup with submissions and decisions for other requests of this student.
+      await lockStudentForAcademicRecords(studentId, session);
       // Another student's request is reported as not found.
       const own = await SlotChangeRequest.exists({ _id: req.params.id, student: studentId }).session(session);
       if (!own) throw refusal(404, 'NOT_FOUND', 'Slot-change request not found');
@@ -232,19 +260,7 @@ export async function withdrawSlotChangeRequest(req, res, next) {
 
       // Menna's #52 filter: drop SLOT_CHANGE when no Pending slot-change request is left, and
       // write NONE when nothing else is pending, so "No pending requests" finds the student.
-      const stillPending = await SlotChangeRequest.exists({ student: studentId, status: 'PENDING' }).session(session);
-      if (!stillPending) {
-        await User.collection.updateOne({ _id: studentId, role: 'advising_student' }, [{
-          $set: {
-            pendingRequestTypes: {
-              $let: {
-                vars: { rest: { $filter: { input: { $ifNull: ['$pendingRequestTypes', []] }, cond: { $ne: ['$$this', 'SLOT_CHANGE'] } } } },
-                in: { $cond: [{ $eq: [{ $size: '$$rest' }, 0] }, ['NONE'], '$$rest'] },
-              },
-            },
-          },
-        }], { session });
-      }
+      await clearSlotChangePendingType(studentId, session);
     });
   } catch (withdrawError) {
     return handleError(withdrawError, res, next);
