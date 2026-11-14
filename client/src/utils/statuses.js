@@ -177,15 +177,69 @@ export const PROCESS_BLOCKERS = {
   PAYMENT_CHOICE: 'PAYMENT_CHOICE',
 }
 
-// Kinds of request awaiting staff action, for the pending-work dashboard (122).
+// Kinds of request awaiting action, for the pending-work dashboard (122). The values
+// are the server's item types (server/controllers/pendingWorkService.js).
 export const PENDING_REQUEST_TYPES = [
   { value: 'SLOT_CHANGE', label: 'Slot change' },
   { value: 'MANDATORY_REMOVAL', label: 'Mandatory-course removal' },
   { value: 'EXTRA_HOURS', label: 'Extra hours' },
-  { value: 'GRADUATION_PLAN', label: 'Graduation plan' },
+  { value: 'EXTRA_HOURS_PAYMENT', label: 'Extra-hours payment choice' },
   { value: 'EXIT_EXAM', label: 'Exit exam' },
+  { value: 'GRADUATION_PLAN', label: 'Graduation plan' },
+  { value: 'SWAP_REQUEST', label: 'Schedule swap' },
 ]
 export const pendingRequestTypeLabel = (value) => PENDING_REQUEST_TYPES.find((type) => type.value === value)?.label ?? value
+
+// Who has to act on a pending-work item (the server's actionBy).
+export const PENDING_ACTION_BY = {
+  ADVISOR_OR_COORDINATOR: 'Advisor or Coordinator',
+  COORDINATOR: 'Coordinator',
+  STUDENT: 'Student',
+  OTHER_STUDENTS: 'Another eligible student',
+}
+
+// In-app notification types (5, 117, 119-121), from server/models/notificationModel.js.
+// category groups them for the Notifications filter (120); reminder marks the
+// advising-deadline reminders the page highlights (121).
+export const NOTIFICATION_CATEGORIES = [
+  { value: 'SCHEDULE', label: 'Schedule' },
+  { value: 'SWAPS', label: 'Schedule swaps' },
+  { value: 'SLOT_CHANGES', label: 'Slot changes' },
+  { value: 'EXTRA_HOURS', label: 'Extra hours and payments' },
+  { value: 'GRADUATION', label: 'Graduation' },
+  { value: 'REQUESTS', label: 'Requests to review' },
+  { value: 'ADVISING', label: 'Advising' },
+  { value: 'REMINDERS', label: 'Deadline reminders' },
+  { value: 'GENERAL', label: 'General' },
+]
+const N = (label, category, icon, extra = {}) => ({ label, category, icon, ...extra })
+export const NOTIFICATION_TYPES = {
+  GENERAL: N('General', 'GENERAL', 'bell'),
+  ADVISING_STUDENT_ASSIGNED: N('Advising student assigned', 'ADVISING', 'users'),
+  SLOT_CHANGE_SUBMITTED: N('Slot-change request submitted', 'SLOT_CHANGES', 'inbox'),
+  SLOT_CHANGE_WITHDRAWN: N('Slot-change request withdrawn', 'SLOT_CHANGES', 'inbox'),
+  SWAP_REQUEST_OPENED: N('Swap request opened', 'SWAPS', 'swap'),
+  SWAP_REQUEST_COMPLETED: N('Swap completed', 'SWAPS', 'swap'),
+  SCHEDULE_READY_FOR_REVIEW: N('Schedule ready for review', 'SCHEDULE', 'eye'),
+  SCHEDULE_PROCESSED: N('Schedule processed', 'SCHEDULE', 'calendar'),
+  SCHEDULE_REOPENED: N('Schedule reopened', 'SCHEDULE', 'calendar'),
+  SLOT_CHANGE_APPROVED: N('Slot change approved', 'SLOT_CHANGES', 'check'),
+  SLOT_CHANGE_REJECTED: N('Slot change rejected', 'SLOT_CHANGES', 'x'),
+  EXTRA_HOURS_APPROVED: N('Extra hours approved', 'EXTRA_HOURS', 'clock'),
+  EXTRA_HOURS_REJECTED: N('Extra hours rejected', 'EXTRA_HOURS', 'clock'),
+  EXTRA_HOURS_PAID: N('Payment received', 'EXTRA_HOURS', 'card'),
+  EXTRA_HOURS_DEFERRED: N('Added to next installment', 'EXTRA_HOURS', 'receipt'),
+  GRADUATION_PLAN_ACCEPTED: N('Graduation plan accepted', 'GRADUATION', 'flag'),
+  GRADUATION_PLAN_REJECTED: N('Graduation plan returned', 'GRADUATION', 'flag'),
+  EXIT_EXAM_APPROVED: N('Exit exam approved', 'GRADUATION', 'cap'),
+  EXIT_EXAM_REJECTED: N('Exit exam rejected', 'GRADUATION', 'cap'),
+  GRADUATION_PLAN_SUBMITTED: N('Graduation plan submitted', 'REQUESTS', 'flag'),
+  EXIT_EXAM_REQUESTED: N('Exit exam requested', 'REQUESTS', 'cap'),
+  MANDATORY_REMOVAL_REQUESTED: N('Mandatory-course removal requested', 'REQUESTS', 'clipboard'),
+  EXTRA_HOURS_REQUESTED: N('Extra hours requested', 'REQUESTS', 'clock'),
+  ADVISING_DEADLINE_REMINDER: N('Advising deadline reminder', 'REMINDERS', 'alert', { reminder: true }),
+}
+export const notificationTypeMeta = (type) => NOTIFICATION_TYPES[type] ?? NOTIFICATION_TYPES.GENERAL
 
 // What an entry of the schedule activity history records (123-126): the server
 // writes an entry only when a schedule is processed (81) or reopened (82).
