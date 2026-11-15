@@ -85,7 +85,7 @@ test('Coordinator queue uses server pagination; required note approves without p
   await dialog.getByRole('textbox', { name: 'Response note' }).fill('Approved two extra hours for Networks.')
   await dialog.getByRole('button', { name: 'Approve request' }).click()
   await expect(dialog).not.toBeVisible()
-  await expect(page.getByText('Approved · awaiting payment · zero usable extra hours.')).toBeVisible()
+  await expect(page.getByText('Approved · awaiting the student’s payment choice · zero usable extra hours.')).toBeVisible()
   await page.reload()
   await expect(page.getByText('Approved two extra hours for Networks.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)

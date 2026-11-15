@@ -26,8 +26,8 @@ import { ALL_ROLES, ROLES, STAFF_ROLES, STUDENT_ROLES } from '../utils/roles.js'
 const { NORMAL_STUDENT, ADVISING_STUDENT, ADVISOR, COORDINATOR, ADMINISTRATOR } = ROLES
 
 export const ROUTES = [
-  // ---- Coordinator overview (Sprint 2). Becomes the Coordinator landing page when it merges.
-  { path: '/dashboard', load: () => import('../pages/dashboard/PendingWorkPage.jsx'), roles: [COORDINATOR], label: 'Pending Work', group: 'Overview', icon: 'grid', enabled: false, owner: 'Loay', reqs: '122' },
+  // ---- Coordinator overview (Sprint 2). The Coordinator landing page (utils/roles.js).
+  { path: '/dashboard', load: () => import('../pages/dashboard/PendingWorkPage.jsx'), roles: [COORDINATOR], label: 'Pending Work', group: 'Overview', icon: 'grid', owner: 'Loay', reqs: '122' },
 
   // ---- Students
   { path: '/schedule', load: () => import('../pages/schedule/MySchedulePage.jsx'), roles: STUDENT_ROLES, label: 'My Schedule', group: 'Schedule', icon: 'calendar', owner: 'Omar', reqs: '31, 49' },
@@ -80,8 +80,8 @@ export const ROUTES = [
   { path: '/offerings/:offeringId', load: () => import('../pages/offerings/OfferingDetailPage.jsx'), roles: [ADMINISTRATOR], label: 'Offering', owner: 'Omar', reqs: '23, 25, 26' },
 
   // ---- Coordinator and Administrator: records (Sprint 2)
-  { path: '/financial-records', load: () => import('../pages/finance/FinancialRecordsPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial Records', group: 'Records', icon: 'receipt', enabled: false, owner: 'Loay', reqs: '98, 99, 100, 101, 102, 127' },
-  { path: '/financial-records/:recordId', load: () => import('../pages/finance/FinancialRecordDetailPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial record', enabled: false, owner: 'Loay', reqs: '98, 99, 100, 101, 102' },
+  { path: '/financial-records', load: () => import('../pages/finance/FinancialRecordsPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial Records', group: 'Records', icon: 'receipt', owner: 'Loay', reqs: '98, 99, 100, 101, 102, 127' },
+  { path: '/financial-records/:recordId', load: () => import('../pages/finance/FinancialRecordDetailPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial record', owner: 'Loay', reqs: '98, 99, 100, 101, 102' },
   { path: '/activity-history', load: () => import('../pages/activity/ActivityHistoryPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Activity History', group: 'Records', icon: 'history', owner: 'Alaa', reqs: '123, 124, 125, 126' },
 
   // ---- Everyone (reached from the top bar, not the sidebar)
