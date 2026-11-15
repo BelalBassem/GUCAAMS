@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
@@ -14,23 +15,42 @@ import Modal from '../../components/ui/Modal.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import ToggleChip from '../../components/ui/ToggleChip.jsx'
 import { useToast } from '../../hooks/useToast.js'
-import { PAYMENT_ERRORS, deferCharge, getMyCharges, payWithWallet } from '../../services/paymentService.js'
+import {
+  PAYMENT_ERRORS,
+  confirmGatewayPayment,
+  deferCharge,
+  getMyCharges,
+  getMyPaymentHistory,
+  payWithWallet,
+  startGatewayPayment,
+} from '../../services/paymentService.js'
 import { formatDate, formatDateTime, formatMoney, formatTime, plural } from '../../utils/formatters.js'
 import { PAYMENT_METHODS, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS } from '../../utils/statuses.js'
 
 // Extra-hours payment (Loay; reqs 88, 90, 91, 92, 93, 97). Advising Student only.
 // Every approved extra-hours request with its itemized price, the wallet balance,
-// the Pay now / Add to next installment choice and the settlement history.
+// the Pay now (wallet or sandbox card gateway) / Add to next installment choice, the
+// return from the card gateway, and the payment and deferral history.
 // Contract: services/paymentService.js (agreed with Mariam). The charge id is the
-// extra-hours request id.
+// extra-hours request id. Card details are typed on the gateway's page only; this page
+// never sees or stores them.
 
 const CHARGES_KEY = ['payments', 'me']
+const HISTORY_KEY = ['payments', 'me', 'history']
 const BREADCRUMBS = [{ label: 'My schedule', to: '/schedule' }, { label: 'Extra-hours payment' }]
 const WALLET = 'WALLET'
 const GATEWAY = 'GATEWAY'
 const NEXT_INSTALLMENT = 'NEXT_INSTALLMENT'
+const DEFERRAL = 'DEFERRAL'
+const PAID = 'PAID'
+const PENDING = 'PENDING'
 
-// Refusals after which the page's view of the charge or the wallet is stale.
+// The gateway sends the browser back to /extra-hours?gatewayReturn=<requestId>, adding
+// its own transaction id as `id`.
+const RETURN_PARAM = 'gatewayReturn'
+const TRANSACTION_ID = /^\d{1,20}$/
+
+// Refusals after which the page's view of the charges or the wallet is stale.
 const REFETCH_ON = [
   PAYMENT_ERRORS.INSUFFICIENT_BALANCE,
   PAYMENT_ERRORS.CHOICE_ALREADY_MADE,
@@ -39,10 +59,10 @@ const REFETCH_ON = [
   PAYMENT_ERRORS.NEXT_INSTALLMENT_UNAVAILABLE,
 ]
 
-// Card payment stays off until the page can confirm the gateway's answer on return
-// (paymentService has no gateway-return call yet). Starting a checkout that cannot be
-// confirmed would lock the other options for 30 minutes and never mark it Paid.
-const GATEWAY_UNAVAILABLE_REASON = "Card payment can't be confirmed yet. Pay from your wallet or add it to your next installment."
+// The gateway answered that the payment did not go through: every option opens again (93).
+const RETRYABLE = [PAYMENT_ERRORS.PAYMENT_FAILED, PAYMENT_ERRORS.PAYMENT_CANCELLED]
+// Checking again cannot change these answers.
+const FINAL_RETURN_ERRORS = [...RETRYABLE, PAYMENT_ERRORS.DUPLICATE_PAYMENT, PAYMENT_ERRORS.NO_GATEWAY_PAYMENT]
 
 const labelOf = (options, value) => options.find((option) => option.value === value)?.label ?? null
 
@@ -58,13 +78,27 @@ function isOpen(charge) {
 // The server's reason, plus when an open checkout lets go of the charge.
 function refusalMessage(error) {
   if (error.code === PAYMENT_ERRORS.PAYMENT_IN_PROGRESS && error.details?.expiresAt) {
-    return `${error.message} You can choose again after ${formatTime(error.details.expiresAt)}, or finish that payment first.`
+    return `${error.message} You can choose again after ${formatTime(error.details.expiresAt)}, or finish that card payment first.`
   }
   return error.message
 }
 
 function chargeTitle(charge) {
-  return `${charge.termName || 'Extra hours'} · ${plural(charge.totalHours, 'extra hour')}`
+  return `${charge.termName || 'Extra hours'} · ${plural(charge.totalHours ?? 0, 'extra hour')}`
+}
+
+// Reads the gateway's return from the address. The gateway may append `?id=` even
+// though the address already has a query, so both spellings are accepted.
+function readGatewayReturn(params) {
+  const raw = params.get(RETURN_PARAM)
+  if (!raw) return null
+  const [requestId, extra] = raw.split('?')
+  const transactionId = params.get('id') ?? (extra ? new URLSearchParams(extra).get('id') : null)
+  return { requestId, transactionId: transactionId && TRANSACTION_ID.test(transactionId) ? transactionId : null }
+}
+
+function receiptPath(receiptId) {
+  return `/extra-hours/receipts/${encodeURIComponent(receiptId)}`
 }
 
 function WalletCard({ balance }) {
@@ -109,8 +143,16 @@ function OpenCharge({ charge, onPay, onDefer }) {
   return (
     <section className="flex flex-col gap-3">
       {failed || cancelled ? (
-        <Alert tone="warning" title={failed ? 'Your card payment failed.' : 'Your card payment was cancelled or expired.'}>
-          Nothing was charged. Choose Pay now or Add to next installment to try again.
+        <Alert
+          tone="warning"
+          title={failed ? 'Your card payment failed.' : 'Your card payment was cancelled or expired.'}
+          action={
+            <Button size="sm" icon="refresh" onClick={() => onPay(charge)}>
+              Try again
+            </Button>
+          }
+        >
+          Nothing was charged. Pay again, or add the amount to your next installment.
         </Alert>
       ) : null}
       <DataTable
@@ -138,7 +180,7 @@ function OpenCharge({ charge, onPay, onDefer }) {
         empty={{ icon: 'book', title: 'No courses on this request', description: 'Ask your Advisor to check the approved request.' }}
         footer={
           <>
-            <span>Total · {plural(charge.totalHours, 'extra hour')}</span>
+            <span>Total · {plural(charge.totalHours ?? 0, 'extra hour')}</span>
             <span className="font-mono">{formatMoney(charge.totalAmount)}</span>
           </>
         }
@@ -151,39 +193,52 @@ function OpenCharge({ charge, onPay, onDefer }) {
   )
 }
 
-function PayNowDialog({ charge, balance, onClose, onPaid }) {
+function PayNowDialog({ charge, balance, onClose }) {
   const toast = useToast()
   const queryClient = useQueryClient()
   const short = balance < charge.totalAmount
   const walletReason = short
     ? `Your wallet has ${formatMoney(balance)}; this payment needs ${formatMoney(charge.totalAmount)}. Payments can't be split.`
     : null
-  const [method, setMethod] = useState(short ? null : WALLET)
+  const [method, setMethod] = useState(short ? GATEWAY : WALLET)
   const [error, setError] = useState(null)
 
-  const pay = useMutation({
+  const refuse = (title) => (refusal) => {
+    setError(refusalMessage(refusal))
+    if (REFETCH_ON.includes(refusal.code)) queryClient.invalidateQueries({ queryKey: CHARGES_KEY })
+    toast.error(title, { description: refusalMessage(refusal) })
+  }
+
+  const wallet = useMutation({
     mutationFn: () => payWithWallet(charge.id),
     onSuccess: ({ charge: paid, walletBalance }) => {
       queryClient.invalidateQueries({ queryKey: CHARGES_KEY })
       toast.success('Paid from your wallet', {
         description: `${formatMoney(paid.totalAmount)} paid${paid.transactionReference ? `, reference ${paid.transactionReference}` : ''}. Your extra hours are active. Wallet balance: ${formatMoney(walletBalance)}.`,
       })
-      onPaid()
+      onClose()
     },
-    onError: (refusal) => {
-      setError(refusalMessage(refusal))
-      if (REFETCH_ON.includes(refusal.code)) queryClient.invalidateQueries({ queryKey: CHARGES_KEY })
-      toast.error("The payment wasn't made", { description: refusalMessage(refusal) })
-    },
+    onError: refuse("The payment wasn't made"),
   })
 
-  const confirmReason = method === WALLET ? walletReason : method === GATEWAY ? GATEWAY_UNAVAILABLE_REASON : 'Choose how to pay.'
+  // The browser leaves for the gateway's own checkout page and comes back here.
+  const gateway = useMutation({
+    mutationFn: () => startGatewayPayment(charge.id, `${window.location.origin}/extra-hours?${RETURN_PARAM}=${encodeURIComponent(charge.id)}`),
+    onSuccess: ({ redirectUrl }) => {
+      toast.success('Opening the secure card payment page', { description: 'You will come back here when you finish or cancel.' })
+      window.location.assign(redirectUrl)
+    },
+    onError: refuse("The card payment couldn't start"),
+  })
+
+  const busy = wallet.isPending || gateway.isPending || gateway.isSuccess
+  const confirmReason = method === WALLET ? walletReason : null
 
   return (
     <Modal
       open
       onClose={onClose}
-      busy={pay.isPending}
+      busy={busy}
       title={`Pay ${formatMoney(charge.totalAmount)} now?`}
       description={`${chargeTitle(charge)}. The hours activate as soon as the payment is confirmed.`}
       icon={
@@ -193,11 +248,20 @@ function PayNowDialog({ charge, balance, onClose, onPaid }) {
       }
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={pay.isPending}>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => { setError(null); pay.mutate() }} loading={pay.isPending} disabledReason={confirmReason}>
-            Pay {formatMoney(charge.totalAmount)}
+          <Button
+            variant="primary"
+            onClick={() => {
+              setError(null)
+              if (method === WALLET) wallet.mutate()
+              else gateway.mutate()
+            }}
+            loading={busy}
+            disabledReason={confirmReason}
+          >
+            {method === WALLET ? `Pay ${formatMoney(charge.totalAmount)} from wallet` : 'Continue to card payment'}
           </Button>
         </>
       }
@@ -209,21 +273,28 @@ function PayNowDialog({ charge, balance, onClose, onPaid }) {
             <ToggleChip icon="wallet" pressed={method === WALLET} onChange={() => setMethod(WALLET)} disabledReason={walletReason}>
               {labelOf(PAYMENT_METHODS, WALLET)}
             </ToggleChip>
-            <ToggleChip icon="card" pressed={method === GATEWAY} onChange={() => setMethod(GATEWAY)} disabledReason={GATEWAY_UNAVAILABLE_REASON}>
+            <ToggleChip icon="card" pressed={method === GATEWAY} onChange={() => setMethod(GATEWAY)}>
               {labelOf(PAYMENT_METHODS, GATEWAY)}
             </ToggleChip>
           </div>
         </div>
-        {walletReason ? (
-          <Alert tone="warning" title="Not enough in your wallet.">
-            {walletReason} You can add this amount to your next installment instead.
-          </Alert>
-        ) : (
+        {method === WALLET ? (
           <p className="text-small text-ink-muted">
             {formatMoney(charge.totalAmount)} will be taken from your wallet ({formatMoney(balance)} now, {formatMoney(balance - charge.totalAmount)} after).
           </p>
+        ) : (
+          <>
+            {walletReason ? (
+              <Alert tone="warning" title="Not enough in your wallet.">
+                {walletReason} You can pay by card or add this amount to your next installment.
+              </Alert>
+            ) : null}
+            <Alert tone="info">
+              You will enter your card details on the gateway&apos;s secure page; this app never sees or stores them. While that checkout is open (up to 30 minutes),
+              the other options are locked. You come back to this page when you finish or cancel.
+            </Alert>
+          </>
         )}
-        <Alert tone="info">{GATEWAY_UNAVAILABLE_REASON} Card details are never typed into or stored by this app.</Alert>
         {error ? (
           <Alert tone="danger" title="The server refused the payment.">
             {error}
@@ -234,7 +305,7 @@ function PayNowDialog({ charge, balance, onClose, onPaid }) {
   )
 }
 
-function DeferDialog({ charge, onClose, onDeferred }) {
+function DeferDialog({ charge, onClose }) {
   const toast = useToast()
   const queryClient = useQueryClient()
   const [error, setError] = useState(null)
@@ -246,7 +317,7 @@ function DeferDialog({ charge, onClose, onDeferred }) {
       toast.success('Added to your next installment', {
         description: `${formatMoney(deferred.totalAmount)} will be on your ${deferred.installment ?? 'next'} installment${deferred.deferredChargeReference ? ` (${deferred.deferredChargeReference})` : ''}. Your extra hours are active now.`,
       })
-      onDeferred()
+      onClose()
     },
     onError: (refusal) => {
       setError(refusalMessage(refusal))
@@ -261,7 +332,10 @@ function DeferDialog({ charge, onClose, onDeferred }) {
       tone="default"
       icon="calendar"
       onCancel={onClose}
-      onConfirm={() => { setError(null); defer.mutate() }}
+      onConfirm={() => {
+        setError(null)
+        defer.mutate()
+      }}
       loading={defer.isPending}
       error={error}
       title={`Add ${formatMoney(charge.totalAmount)} to your next installment?`}
@@ -271,7 +345,7 @@ function DeferDialog({ charge, onClose, onDeferred }) {
       <ul className="flex flex-col gap-2 text-small text-ink">
         <li className="flex items-start gap-2">
           <Icon name="check-circle" className="mt-px text-moss-600" />
-          Your {plural(charge.totalHours, 'extra hour')} activate now.
+          Your {plural(charge.totalHours ?? 0, 'extra hour')} activate now.
         </li>
         <li className="flex items-start gap-2">
           <Icon name="calendar" className="mt-px text-ink-muted" />
@@ -286,30 +360,104 @@ function DeferDialog({ charge, onClose, onDeferred }) {
   )
 }
 
+// What the gateway answered when the browser came back from the card checkout.
+function GatewayReturnBanner({ confirm, onCheckAgain, onRetry }) {
+  if (confirm.isPending) {
+    return <Alert tone="info" title="Checking your card payment…">This takes a few seconds. Don&apos;t pay again in the meantime.</Alert>
+  }
+  if (confirm.isSuccess && confirm.data.result === PAID) {
+    return (
+      <Alert
+        tone="success"
+        title="Card payment confirmed."
+        action={
+          confirm.data.receiptId ? (
+            <Button size="sm" icon="receipt" to={receiptPath(confirm.data.receiptId)}>
+              View receipt
+            </Button>
+          ) : null
+        }
+      >
+        {formatMoney(confirm.data.charge.totalAmount)} was paid{confirm.data.charge.transactionReference ? `, reference ${confirm.data.charge.transactionReference}` : ''}. Your extra hours are active.
+      </Alert>
+    )
+  }
+  if (confirm.isSuccess && confirm.data.result === PENDING) {
+    return (
+      <Alert
+        tone="warning"
+        title="Your card payment is still being processed."
+        action={
+          <Button size="sm" icon="refresh" onClick={onCheckAgain}>
+            Check again
+          </Button>
+        }
+      >
+        The gateway hasn&apos;t confirmed it yet{confirm.data.expiresAt ? `; the checkout stays open until ${formatTime(confirm.data.expiresAt)}` : ''}. Don&apos;t pay again
+        meanwhile.
+      </Alert>
+    )
+  }
+  if (confirm.isError) {
+    const error = confirm.error
+    const retryable = RETRYABLE.includes(error.code)
+    return (
+      <Alert
+        tone={retryable ? 'warning' : 'danger'}
+        title={retryable ? "The card payment didn't go through." : "The card payment couldn't be checked."}
+        action={
+          retryable ? (
+            <Button size="sm" icon="refresh" onClick={onRetry}>
+              Try again
+            </Button>
+          ) : FINAL_RETURN_ERRORS.includes(error.code) ? null : (
+            <Button size="sm" icon="refresh" onClick={onCheckAgain}>
+              Check again
+            </Button>
+          )
+        }
+      >
+        {error.message}
+      </Alert>
+    )
+  }
+  return null
+}
+
+function historyOption(entry) {
+  if (entry.settlementOption === NEXT_INSTALLMENT) return entry.installment ? `${entry.installment} installment` : 'Next installment'
+  return labelOf(PAYMENT_METHODS, entry.paymentMethod)
+}
+
+function attemptSummary(entry) {
+  const attempts = entry.attempts ?? []
+  if (!attempts.length) return null
+  const last = attempts[attempts.length - 1]
+  const lastStatus = String(last.status ?? '').toLowerCase()
+  return `${plural(attempts.length, 'card attempt')} · last ${lastStatus}${last.failureReason ? `: ${last.failureReason}` : ''}`
+}
+
 const HISTORY_COLUMNS = [
   {
     key: 'request',
     header: 'Request',
-    render: (charge) => (
+    render: (entry) => (
       <span className="flex flex-col py-2">
-        <span className="text-ink-strong">{charge.termName || 'Extra hours'}</span>
-        <span className="text-caption text-ink-muted">{plural(charge.totalHours, 'extra hour')}</span>
+        <span className="text-ink-strong">{entry.termName || 'Extra hours'}</span>
+        <span className="text-caption text-ink-muted">{plural(entry.totalHours ?? 0, 'extra hour')}</span>
       </span>
     ),
   },
-  { key: 'amount', header: 'Amount', align: 'right', mono: true, width: '140px', render: (charge) => formatMoney(charge.totalAmount) },
+  { key: 'amount', header: 'Amount', align: 'right', mono: true, width: '140px', render: (entry) => formatMoney(entry.totalAmount) },
   {
     key: 'option',
     header: 'Option',
-    width: '170px',
-    render: (charge) => (
+    width: '200px',
+    render: (entry) => (
       <span className="flex flex-col py-2">
-        <span className="text-ink-strong">{labelOf(SETTLEMENT_OPTIONS, charge.settlementOption) ?? 'None confirmed'}</span>
-        {charge.settlementOption === NEXT_INSTALLMENT ? (
-          <span className="text-caption text-ink-muted">{charge.installment ? `${charge.installment} installment` : 'Next installment'}</span>
-        ) : charge.paymentMethod ? (
-          <span className="text-caption text-ink-muted">{labelOf(PAYMENT_METHODS, charge.paymentMethod)}</span>
-        ) : null}
+        <span className="text-ink-strong">{labelOf(SETTLEMENT_OPTIONS, entry.settlementOption) ?? 'None confirmed'}</span>
+        {historyOption(entry) ? <span className="text-caption text-ink-muted">{historyOption(entry)}</span> : null}
+        {attemptSummary(entry) ? <span className="text-caption text-ink-muted">{attemptSummary(entry)}</span> : null}
       </span>
     ),
   },
@@ -318,19 +466,33 @@ const HISTORY_COLUMNS = [
     header: 'Reference',
     mono: true,
     width: '190px',
-    render: (charge) => charge.transactionReference ?? charge.deferredChargeReference ?? <span className="font-sans font-normal text-ink-muted">None</span>,
+    render: (entry) => entry.transactionReference ?? entry.deferredChargeReference ?? <span className="font-sans font-normal text-ink-muted">None</span>,
   },
-  { key: 'date', header: 'Date', width: '190px', render: (charge) => formatDateTime(charge.settledAt ?? charge.createdAt) },
-  { key: 'status', header: 'Status', width: '190px', render: (charge) => <StatusBadge status={charge.settlementStatus} /> },
+  { key: 'date', header: 'Date', width: '190px', render: (entry) => formatDateTime(entry.settledAt ?? entry.updatedAt ?? entry.createdAt) },
+  {
+    key: 'status',
+    header: 'Status',
+    width: '190px',
+    render: (entry) => (
+      <span className="flex flex-col items-start gap-1 py-2">
+        <StatusBadge status={entry.settlementStatus} />
+        {entry.reversals?.map((reversal) => (
+          <span key={reversal.id} className="text-caption text-ink-muted">
+            {formatMoney(reversal.amount)} reversed {formatDate(reversal.at)}
+          </span>
+        ))}
+      </span>
+    ),
+  },
   {
     key: 'receipt',
     header: <span className="sr-only">Receipt</span>,
     align: 'right',
-    width: '130px',
-    render: (charge) =>
-      charge.receiptId ? (
-        <Button size="sm" variant="ghost" icon="receipt" to={`/extra-hours/receipts/${charge.requestId}`}>
-          {charge.settlementOption === NEXT_INSTALLMENT ? 'Confirmation' : 'Receipt'}
+    width: '140px',
+    render: (entry) =>
+      entry.receiptId ? (
+        <Button size="sm" variant="ghost" icon="receipt" to={receiptPath(entry.receiptId)}>
+          {entry.receiptKind === DEFERRAL || entry.settlementOption === NEXT_INSTALLMENT ? 'Confirmation' : 'Receipt'}
         </Button>
       ) : null,
   },
@@ -351,25 +513,53 @@ function LoadingView() {
 }
 
 export default function ExtraHoursPaymentPage() {
-  const query = useQuery({ queryKey: CHARGES_KEY, queryFn: getMyCharges })
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const [params, setParams] = useSearchParams()
+  const charges = useQuery({ queryKey: CHARGES_KEY, queryFn: getMyCharges })
+  const history = useQuery({ queryKey: HISTORY_KEY, queryFn: getMyPaymentHistory })
   const [paying, setPaying] = useState(null)
   const [deferring, setDeferring] = useState(null)
 
-  const charges = query.data?.charges ?? []
-  const balance = query.data?.walletBalance ?? 0
-  const open = charges.filter(isOpen)
-  const history = charges.filter((charge) => charge.settlementStatus !== SETTLEMENT_STATUS.AWAITING_PAYMENT_CHOICE)
+  // The return from the card gateway, read once; the address is then cleaned so a
+  // refresh doesn't check the same payment again.
+  const [gatewayReturn] = useState(() => readGatewayReturn(params))
+  const confirm = useMutation({
+    mutationFn: ({ requestId, transactionId }) => confirmGatewayPayment(requestId, transactionId),
+    onSuccess: (outcome) => {
+      queryClient.invalidateQueries({ queryKey: CHARGES_KEY })
+      if (outcome.result === PAID) toast.success('Card payment confirmed', { description: 'Your extra hours are active.' })
+      else toast.info('Card payment still processing', { description: 'Check again in a moment.' })
+    },
+    onError: (error) => {
+      queryClient.invalidateQueries({ queryKey: CHARGES_KEY })
+      toast.error(RETRYABLE.includes(error.code) ? "The card payment didn't go through" : "The card payment couldn't be checked", { description: error.message })
+    },
+  })
+  const { mutate: checkReturn } = confirm
+  const checked = useRef(false)
+  useEffect(() => {
+    if (!gatewayReturn || checked.current) return
+    checked.current = true
+    checkReturn(gatewayReturn)
+    setParams({}, { replace: true })
+  }, [gatewayReturn, checkReturn, setParams])
+
+  const all = charges.data?.charges ?? []
+  const balance = charges.data?.walletBalance ?? 0
+  const open = all.filter(isOpen)
+  const retryCharge = gatewayReturn ? all.find((charge) => charge.id === gatewayReturn.requestId && isOpen(charge)) : null
 
   let body
-  if (query.isPending) {
+  if (charges.isPending) {
     body = <LoadingView />
-  } else if (query.isError) {
+  } else if (charges.isError) {
     body = (
       <Card>
-        <ErrorState title="Couldn't load your extra hours" error={query.error} onRetry={() => query.refetch()} />
+        <ErrorState title="Couldn't load your extra hours" error={charges.error} onRetry={() => charges.refetch()} />
       </Card>
     )
-  } else if (charges.length === 0) {
+  } else if (all.length === 0) {
     body = (
       <Card>
         <EmptyState
@@ -403,17 +593,22 @@ export default function ExtraHoursPaymentPage() {
         </section>
 
         <DataTable
-          caption="Extra-hours payments and deferred charges, newest first"
+          caption="Extra-hours payments and deferred charges, most recent first"
           toolbar={
             <>
               <span className="text-section font-semibold text-ink-strong">Payment and deferral history</span>
-              <span>{plural(history.length, 'record')}</span>
+              {history.isSuccess ? <span>{plural(history.data.length, 'record')}</span> : null}
             </>
           }
           columns={HISTORY_COLUMNS}
-          rows={history}
-          rowKey={(charge) => charge.id}
-          empty={{ icon: 'history', title: 'No payments or deferrals yet', description: 'Once you pay or defer an approved request, it is listed here with its receipt.' }}
+          rows={history.data ?? []}
+          rowKey={(entry) => entry.id}
+          loading={history.isPending}
+          error={history.isError ? history.error : null}
+          errorTitle="Couldn't load your payment history"
+          onRetry={() => history.refetch()}
+          skeletonRows={3}
+          empty={{ icon: 'history', title: 'No payments or deferrals yet', description: 'Once you pay, try a card payment or defer an approved request, it is listed here with its receipt.' }}
         />
       </div>
     )
@@ -426,18 +621,33 @@ export default function ExtraHoursPaymentPage() {
         title="Extra-hours payment"
         meta={['Approved extra hours count only after you pay now or add them to your next installment']}
         actions={
-          query.isSuccess ? (
-            <Button icon="refresh" onClick={() => query.refetch()} loading={query.isFetching}>
+          charges.isSuccess ? (
+            <Button
+              icon="refresh"
+              onClick={() => {
+                charges.refetch()
+                history.refetch()
+              }}
+              loading={charges.isFetching || history.isFetching}
+            >
               Refresh
             </Button>
           ) : null
         }
       />
 
+      {gatewayReturn ? (
+        <GatewayReturnBanner
+          confirm={confirm}
+          onCheckAgain={() => checkReturn(gatewayReturn)}
+          onRetry={retryCharge ? () => setPaying(retryCharge) : () => charges.refetch()}
+        />
+      ) : null}
+
       {body}
 
-      {paying ? <PayNowDialog charge={paying} balance={balance} onClose={() => setPaying(null)} onPaid={() => setPaying(null)} /> : null}
-      {deferring ? <DeferDialog charge={deferring} onClose={() => setDeferring(null)} onDeferred={() => setDeferring(null)} /> : null}
+      {paying ? <PayNowDialog charge={paying} balance={balance} onClose={() => setPaying(null)} /> : null}
+      {deferring ? <DeferDialog charge={deferring} onClose={() => setDeferring(null)} /> : null}
     </>
   )
 }
