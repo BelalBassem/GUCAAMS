@@ -3,7 +3,7 @@ import { toStatus } from './authService.js'
 
 // An advising student settles approved extra hours: pay now (wallet or the
 // Paymob test gateway) or defer to the next installment. /extra-hours and
-// /extra-hours/receipts/:requestId (Loay, 88, 90-94, 97).
+// /extra-hours/receipts/:receiptId (Loay, 88, 90-94, 97).
 //
 // Contract status: agreed with Mariam, read from
 // server/controllers/extraHoursPaymentController.js and extraHoursPaymentService.js.
@@ -17,10 +17,10 @@ import { toStatus } from './authService.js'
 // failed or cancelled gateway payment opens every option again; while a gateway
 // checkout is open (30 minutes) the other options are refused.
 //
-// Gateway status (14 Nov 2026): startGatewayPayment reaches Paymob, but the return
-// verification that marks the charge Paid is Mariam's PR #161, not yet on main, and
-// the server also needs CLIENT_URL and PAYMOB_* settings (503 GATEWAY_NOT_CONFIGURED
-// without them). Until then a gateway payment never becomes Paid (91 gateway, 93).
+// Gateway (91, 93): Paymob test checkout. The browser leaves for redirectUrl and comes back
+// to returnUrl, which must be a page of this app (the server's CLIENT_URL origin); the page
+// then calls confirmGatewayPayment. Without CLIENT_URL and PAYMOB_* in server/.env the
+// server answers 503 GATEWAY_NOT_CONFIGURED.
 //
 //   charge:
 //     { id (= requestId), requestId, chargeId | null, termName,
@@ -45,6 +45,10 @@ export const PAYMENT_ERRORS = {
   NEXT_INSTALLMENT_UNAVAILABLE: 'NEXT_INSTALLMENT_UNAVAILABLE',
   GATEWAY_UNAVAILABLE: 'GATEWAY_UNAVAILABLE',
   GATEWAY_NOT_CONFIGURED: 'GATEWAY_NOT_CONFIGURED',
+  PAYMENT_FAILED: 'PAYMENT_FAILED',
+  PAYMENT_CANCELLED: 'PAYMENT_CANCELLED',
+  DUPLICATE_PAYMENT: 'DUPLICATE_PAYMENT',
+  NO_GATEWAY_PAYMENT: 'NO_GATEWAY_PAYMENT',
 }
 
 // Also used by financialService for staff records, which add student and reversals.
@@ -101,7 +105,7 @@ export async function payWithWallet(requestId) {
 // POST /extra-hours/requests/:requestId/pay   { method: 'GATEWAY', returnUrl }   (reqs 91, 93)
 // returnUrl must be a page of this app (the server's CLIENT_URL origin). The browser is
 // sent to redirectUrl (Paymob test checkout), which brings it back to returnUrl. Nothing
-// is paid until the return is verified; see "Gateway status" above.
+// is paid until the return is verified by confirmGatewayPayment.
 // Server:   { redirectUrl, reference, expiresAt, charge }
 // Errors:   400 INVALID_RETURN_URL; 409 as payWithWallet; 502 GATEWAY_UNAVAILABLE;
 //           503 GATEWAY_NOT_CONFIGURED
@@ -120,31 +124,61 @@ export async function deferCharge(requestId) {
   return { charge: toCharge(data.charge), receiptId: data.receiptId ?? null }
 }
 
-// The receipt or deferral confirmation of one request (req 94), built from its charge:
-// the server has no separate receipts endpoint. /extra-hours/receipts/:requestId.
-//   receipt:
-//     { id ('RCPT-...'), kind ('PAYMENT' | 'DEFERRAL'), requestId, termName, courses, totalHours,
-//       totalAmount, paymentMethod, transactionReference, deferredChargeReference, installment,
-//       status (SETTLEMENT_STATUS), confirmedAt }   a DEFERRAL is never labelled as paid
-// Errors:   404 EXTRA_HOURS_NOT_FOUND; NO_RECEIPT (404) when no option is confirmed yet
-export async function getReceipt(requestId) {
-  const charge = await getMyCharge(requestId)
-  if (!charge.receiptId) {
-    throw new ApiError({ message: 'No payment or deferral has been confirmed for this request yet.', status: 404, code: 'NO_RECEIPT' })
-  }
+// POST /extra-hours/requests/:requestId/gateway-return   (reqs 91, 93)
+// Call when the browser comes back from Paymob to returnUrl. Paymob adds ?id=<transaction id>;
+// pass it as transactionId when present.
+// Request:  {} or { transactionId }
+// Server:   200 { charge, receiptId } paid; 202 { status: 'PENDING', charge, expiresAt } not finished yet
+// Returns:  { result: 'PAID' | 'PENDING', charge, receiptId | null, expiresAt | null }
+// Errors:   402 PAYMENT_FAILED / PAYMENT_CANCELLED (details.charge; every option opens again, 93);
+//           409 DUPLICATE_PAYMENT (already settled; the extra payment is recorded for a refund),
+//           NO_GATEWAY_PAYMENT; 400 TRANSACTION_MISMATCH; 502 GATEWAY_UNAVAILABLE
+export async function confirmGatewayPayment(requestId, transactionId = null) {
+  const response = await apiClient.post(`/extra-hours/requests/${requestId}/gateway-return`, transactionId ? { transactionId: String(transactionId) } : {})
+  const { data } = response
   return {
-    id: charge.receiptId,
-    kind: charge.settlementOption === 'NEXT_INSTALLMENT' ? 'DEFERRAL' : 'PAYMENT',
-    requestId: charge.requestId,
-    termName: charge.termName,
-    courses: charge.courses,
-    totalHours: charge.totalHours,
-    totalAmount: charge.totalAmount,
-    paymentMethod: charge.paymentMethod,
-    transactionReference: charge.transactionReference,
-    deferredChargeReference: charge.deferredChargeReference,
-    installment: charge.installment,
-    status: charge.settlementStatus,
-    confirmedAt: charge.settledAt,
+    result: response.status === 202 ? 'PENDING' : 'PAID',
+    charge: toCharge(data.charge),
+    receiptId: data.receiptId ?? null,
+    expiresAt: data.expiresAt ?? null,
+  }
+}
+
+// GET /extra-hours/me/history   (req 97)
+// Every charge on which something happened (paid, deferred, or any gateway attempt), most
+// recent activity first. Approved requests not acted on yet are only in getMyCharges.
+// Server:   { history: [charge + { receiptKind, updatedAt, attempts: [{ method, status, reference,
+//             gatewayTransactionId, failureReason, startedAt, completedAt }], reversals: [{ kind, amount,
+//             note, byRole, at }] }] }
+export async function getMyPaymentHistory() {
+  const { data } = await apiClient.get('/extra-hours/me/history')
+  return data.history.map((entry) => ({ ...toCharge(entry), receiptKind: entry.receiptKind ?? null, updatedAt: entry.updatedAt ?? null, attempts: entry.attempts ?? [] }))
+}
+
+// GET /extra-hours/receipts/:receiptId   (req 94)   receiptId is the receipt number 'RCPT-2026-...'
+// A payment receipt (kind PAYMENT) or a deferred-payment confirmation (kind DEFERRAL), which
+// is never labelled as paid: it has no payment method or transaction reference, and amountDue.
+// Server:   { receipt: { id, receiptNumber, kind, title, issuedAt, confirmedAt, chargeId, requestId,
+//             student: { fullName, studentId, email }, termName, courses, totalHours, totalAmount,
+//             currency, status, settlementOption, paymentMethod, transactionReference,
+//             gatewayTransactionId, deferredChargeReference, installment, amountDue, statement } }
+// Errors:   400 INVALID_ID; 404 RECEIPT_NOT_FOUND (also another student's receipt)
+export async function getReceipt(receiptId) {
+  const { data } = await apiClient.get(`/extra-hours/receipts/${encodeURIComponent(receiptId)}`)
+  return { ...data.receipt, status: toStatus(data.receipt.status) }
+}
+
+// GET /extra-hours/receipts/:receiptId/pdf   (req 94)
+// Returns:  a PDF Blob to save; the page names the file after the receipt number.
+// Errors:   as getReceipt. They arrive as a Blob too, so the server's JSON reason is read back here.
+export async function downloadReceiptPdf(receiptId) {
+  try {
+    const { data } = await apiClient.get(`/extra-hours/receipts/${encodeURIComponent(receiptId)}/pdf`, { responseType: 'blob' })
+    return data
+  } catch (error) {
+    const blob = error.cause?.response?.data
+    if (!(blob instanceof Blob)) throw error
+    const body = await blob.text().then(JSON.parse).catch(() => null)
+    throw body?.error ? new ApiError({ message: body.error, status: error.status, code: body.code ?? null, details: body, cause: error.cause }) : error
   }
 }
