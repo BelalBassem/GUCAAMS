@@ -72,13 +72,18 @@ L2  Extra Hours tab on the student detail hub (Advisor)            7 marks
     Reqs      83, 95, 96          Backend: Mazen      Artboard: Extra-hours payment & receipt
     Service   ready on the real API (Omar, 14 Nov 2026): extraHoursService.withdrawExtraHoursRequest(id)
               (assigned Advisor, Pending only; 409 NOT_PENDING otherwise).
-    [ ] Request form: courses and hours, with live checks: probation cannot
+    Status    built and integrated (16 Nov 2026 check). 95 waits on one backend fix: the
+              server reports settlement from isPaid only (see L3).
+    [x] Request form: courses and hours, with live checks: probation cannot
         receive extra hours; max 34 total; +3 max above the allowance when not
         graduating within one year.
-    [ ] Itemized cost: repeated-course hour EGP 1,000, new-course hour EGP 800.
+    [x] Itemized cost: repeated-course hour EGP 1,000, new-course hour EGP 800.
     [ ] History timeline: decision and settlement status (Awaiting Payment
         Choice, Paid, Deferred to Next Installment, Failed, Cancelled, Refunded).
-    [ ] Withdraw only before the Coordinator decides; otherwise show why not.
+        Frontend done 16 Nov (ExtraHoursRequestSummary shows the settlement badge
+        and what it means for usable hours); correct only once the server's
+        settlementOf() reads the ExtraHoursCharge record.
+    [x] Withdraw only before the Coordinator decides; otherwise show why not.
 
 L3  Extra-hours requests queue (Coordinator)                       8 marks
     Route     /extra-hours-requests  and  /extra-hours-requests/:requestId
@@ -86,13 +91,20 @@ L3  Extra-hours requests queue (Coordinator)                       8 marks
               src/pages/extraHours/ExtraHoursRequestDetailPage.jsx
     Branch    page/extra-hours-requests
     Reqs      84, 85, 86, 87      Backend: Mazen      Artboard: Request queue
-    [ ] Columns: student, requesting Advisor, courses and hours, eligibility
+    Status    built and integrated (16 Nov 2026 check). BACKEND GAP for 86:
+              server/controllers/extraHoursRequestController.js settlementOf() and
+              listFilter() still read only isPaid, so a deferred request shows "Awaiting
+              Payment Choice" and the Next installment / Deferred / Failed / Cancelled /
+              Refunded filters match nothing. They must read the ExtraHoursCharge record
+              Mariam's payment work added. Owner: Mazen or Mariam (or Omar, if he
+              authorizes it).
+    [x] Columns: student, requesting Advisor, courses and hours, eligibility
         checks, itemized cost, decision, settlement status, submission date.
     [x] Search by student ID. Filters: Advisor, decision, settlement option,
         settlement status; combinable, Clear all. (85, 86 integrated by Omar,
-        12 Nov 2026; settlement is derived from the payment record until
-        Mariam's payment work adds deferral and refunds)
-    [ ] Approve/reject with a note (DecisionDialog). Say approval alone does not
+        12 Nov 2026; settlement values other than Paid / Awaiting Payment
+        Choice need the backend fix above)
+    [x] Approve/reject with a note (DecisionDialog). Say approval alone does not
         activate the hours.
 
 L4  Extra-hours payment (Advising Student)                        12 marks
@@ -105,15 +117,18 @@ L4  Extra-hours payment (Advising Student)                        12 marks
               return page; 202 = still pending, 402 PAYMENT_FAILED/CANCELLED = retry, 93),
               getMyPaymentHistory (97). Charge id = request id. The gateway needs CLIENT_URL and
               PAYMOB_* in server/.env (503 GATEWAY_NOT_CONFIGURED without them).
-    [ ] Approved request: courses, hours, price per hour, subtotals, total.
-    [ ] Choice: Pay now or Add to next installment (Awaiting Payment Choice
+    Status    built and integrated (16 Nov 2026 check). PAYMOB_* and CLIENT_URL are now in
+              server/.env; one real sandbox card payment (and a failed one + retry) is
+              still to be tried end to end.
+    [x] Approved request: courses, hours, price per hour, subtotals, total.
+    [x] Choice: Pay now or Add to next installment (Awaiting Payment Choice
         until confirmed).
-    [ ] Pay now: wallet (disabled with reason when balance is too low; no split)
+    [x] Pay now: wallet (disabled with reason when balance is too low; no split)
         or sandbox gateway (redirect, then a return page). Never store cards.
-    [ ] Defer: confirmation explaining hours activate now, amount goes on the
+    [x] Defer: confirmation explaining hours activate now, amount goes on the
         next installment, nothing charged to wallet or gateway.
-    [ ] Retry a failed or cancelled gateway payment.
-    [ ] History of payments and deferred charges with option and status.
+    [x] Retry a failed or cancelled gateway payment.
+    [x] History of payments and deferred charges with option and status.
 
 L5  Payment receipt / deferred confirmation                        2 marks
     Route     /extra-hours/receipts/:receiptId
@@ -123,7 +138,8 @@ L5  Payment receipt / deferred confirmation                        2 marks
     Service   ready on the real API (Omar, 15 Nov 2026): paymentService.getReceipt(receiptId) and
               downloadReceiptPdf(receiptId); receiptId is the receipt number (RCPT-...), from
               charge.receiptId. A DEFERRAL has amountDue and no payment method: never "paid".
-    [ ] Paid: method and transaction reference. Deferred: installment, amount
+    Status    built and integrated (16 Nov 2026 check).
+    [x] Paid: method and transaction reference. Deferred: installment, amount
         due, confirmation date; never labelled as paid. Download and print.
 
 L6  Financial records (Coordinator, Administrator)                22 marks
@@ -136,14 +152,18 @@ L6  Financial records (Coordinator, Administrator)                22 marks
               (server-side search, option, status, fromDate/toDate; returns every match, so export
               what it returns) and getFinancialRecord(id). Refund/cancel (102) have no backend
               yet: keep those buttons disabled with the reason.
-    [ ] Columns: student, request, amount, settlement option, transaction or
+    Status    built and integrated; routes enabled by Omar 16 Nov 2026. 102 BLOCKED on
+              Mariam: no POST /financial-records/:id/refund or /cancel on the server.
+    [x] Columns: student, request, amount, settlement option, transaction or
         deferred-charge reference, date, status.
-    [ ] Search: student ID, request ID, transaction ref, deferred-charge ref.
+    [x] Search: student ID, request ID, transaction ref, deferred-charge ref.
         Filters: date range (DateRangeFilter), option, status.
-    [ ] Detail page from a row.
+    [x] Detail page from a row.
     [ ] Refund a paid charge to the wallet / cancel an unpaid deferred charge
-        (ConfirmDialog); reversal history; cannot refund twice.
-    [ ] Export the filtered records (ExportCsvButton).
+        (ConfirmDialog); reversal history; cannot refund twice. (Buttons and
+        reasons built, disabled until Mariam ships 102; then financialService
+        refundRecord / cancelDeferredCharge lose their mock branch.)
+    [x] Export the filtered records (ExportCsvButton).
 
 L7  Sprint 2 notifications                                        12 marks
     Route     /notifications and the top-bar bell
@@ -155,8 +175,10 @@ L7  Sprint 2 notifications                                        12 marks
               notificationTypeMeta(type) and NOTIFICATION_CATEGORIES (utils/statuses.js) for
               label, icon, category and reminder, and appLinkFor(link, role)
               (routes/routeConfig.js) before linking.
-    [ ] New types with icon and label; each links to its related page.
-    [ ] Filter by category and unread. Deadline reminders (121) highlighted.
+    Status    built and integrated (16 Nov 2026 check); the server sends all 22 types,
+              including the scheduled deadline reminders.
+    [x] New types with icon and label; each links to its related page.
+    [x] Filter by category and unread. Deadline reminders (121) highlighted.
 
 L8  Pending-work dashboard (Coordinator landing page)              2 marks
     Route     /dashboard
@@ -166,9 +188,11 @@ L8  Pending-work dashboard (Coordinator landing page)              2 marks
     Service   ready on the real API (Omar, 14 Nov 2026): dashboardService.getPendingWork() returns
               students (workflowStatuses[], blockingSteps[]), items (summary, link, actionBy)
               and unlinkedItems; labels in PENDING_REQUEST_TYPES and PENDING_ACTION_BY.
-    [ ] Workflow status, blocking step and requests awaiting action, grouped by
+    Status    built and integrated; route enabled by Omar 16 Nov 2026.
+    [x] Workflow status, blocking step and requests awaiting action, grouped by
         student type, request type and Advisor. Read-only statuses; click-through.
-    [ ] Omar switches the Coordinator landing page to /dashboard when it merges.
+    [x] Omar switches the Coordinator landing page to /dashboard when it merges.
+        (done 16 Nov 2026, utils/roles.js)
 
 
 ALAA - advising records, removal requests, slot-change queue, graduation, history

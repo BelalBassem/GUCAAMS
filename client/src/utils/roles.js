@@ -32,7 +32,7 @@ export const LANDING_PATHS = {
   [ROLES.ADVISING_STUDENT]: '/schedule',
   [ROLES.STAFF]: '/profile',
   [ROLES.ADVISOR]: '/advising-students',
-  [ROLES.COORDINATOR]: '/students',
+  [ROLES.COORDINATOR]: '/dashboard',
   [ROLES.ADMINISTRATOR]: '/students',
 }
 
