@@ -42,7 +42,7 @@ export const ROUTES = [
   // Sprint 2
   { path: '/requests', load: () => import('../pages/requests/MyRequestsPage.jsx'), roles: [ADVISING_STUDENT], label: 'Slot-change Requests', group: 'Advising', icon: 'inbox', owner: 'Loay', reqs: '40, 41, 42' },
   { path: '/extra-hours', load: () => import('../pages/extraHours/ExtraHoursPaymentPage.jsx'), roles: [ADVISING_STUDENT], label: 'Extra-hours Payment', group: 'Advising', icon: 'card', enabled: false, owner: 'Loay', reqs: '88, 90, 91, 92, 93, 97' },
-  { path: '/extra-hours/receipts/:requestId', load: () => import('../pages/extraHours/ReceiptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Receipt', enabled: false, owner: 'Loay', reqs: '94' },
+  { path: '/extra-hours/receipts/:receiptId', load: () => import('../pages/extraHours/ReceiptPage.jsx'), roles: [ADVISING_STUDENT], label: 'Receipt', enabled: false, owner: 'Loay', reqs: '94' },
   { path: '/graduation-plan', load: () => import('../pages/graduation/MyGraduationPlanPage.jsx'), roles: [ADVISING_STUDENT], label: 'Graduation Plan', group: 'Advising', icon: 'flag', owner: 'Alaa', reqs: '114, 115' },
   // Google sends the student back here after the consent screen.
   { path: '/calendar/callback', load: () => import('../pages/schedule/CalendarCallbackPage.jsx'), roles: STUDENT_ROLES, label: 'Connecting your calendar', owner: 'Omar', reqs: '116' },

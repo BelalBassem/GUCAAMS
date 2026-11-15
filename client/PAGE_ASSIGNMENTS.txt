@@ -100,10 +100,11 @@ L4  Extra-hours payment (Advising Student)                        12 marks
     File      src/pages/extraHours/ExtraHoursPaymentPage.jsx
     Branch    page/extra-hours-payment
     Reqs      88, 90, 91, 92, 93, 97   Backend: Mariam  Artboard: Extra-hours payment & receipt
-    Service   ready on the real API (Omar, 14 Nov 2026): paymentService getMyCharges, getMyCharge,
-              payWithWallet, deferCharge, startGatewayPayment. Charge id = request id. Gateway
-              return verification (91 gateway, 93 retry) waits for Mariam's PR #161 and the
-              server's CLIENT_URL/PAYMOB_* settings: until then it answers 503 GATEWAY_NOT_CONFIGURED.
+    Service   ready on the real API (Omar, 15 Nov 2026): paymentService getMyCharges, getMyCharge,
+              payWithWallet, deferCharge, startGatewayPayment + confirmGatewayPayment (the
+              return page; 202 = still pending, 402 PAYMENT_FAILED/CANCELLED = retry, 93),
+              getMyPaymentHistory (97). Charge id = request id. The gateway needs CLIENT_URL and
+              PAYMOB_* in server/.env (503 GATEWAY_NOT_CONFIGURED without them).
     [ ] Approved request: courses, hours, price per hour, subtotals, total.
     [ ] Choice: Pay now or Add to next installment (Awaiting Payment Choice
         until confirmed).
@@ -115,12 +116,13 @@ L4  Extra-hours payment (Advising Student)                        12 marks
     [ ] History of payments and deferred charges with option and status.
 
 L5  Payment receipt / deferred confirmation                        2 marks
-    Route     /extra-hours/receipts/:requestId
+    Route     /extra-hours/receipts/:receiptId
     File      src/pages/extraHours/ReceiptPage.jsx
     Branch    page/payment-receipt
     Reqs      94                  Backend: Mariam     Artboard: Extra-hours payment & receipt
-    Service   ready (Omar, 14 Nov 2026): paymentService.getReceipt(requestId); the route is
-              /extra-hours/receipts/:requestId. 404 NO_RECEIPT before an option is confirmed.
+    Service   ready on the real API (Omar, 15 Nov 2026): paymentService.getReceipt(receiptId) and
+              downloadReceiptPdf(receiptId); receiptId is the receipt number (RCPT-...), from
+              charge.receiptId. A DEFERRAL has amountDue and no payment method: never "paid".
     [ ] Paid: method and transaction reference. Deferred: installment, amount
         due, confirmation date; never labelled as paid. Download and print.
 
@@ -130,6 +132,10 @@ L6  Financial records (Coordinator, Administrator)                22 marks
               src/pages/finance/FinancialRecordDetailPage.jsx
     Branch    page/financial-records
     Reqs      98, 99, 100, 101, 102, 127   Backend: Mariam   Artboard: Request queue
+    Service   ready on the real API (Omar, 15 Nov 2026): financialService.getFinancialRecords(filters)
+              (server-side search, option, status, fromDate/toDate; returns every match, so export
+              what it returns) and getFinancialRecord(id). Refund/cancel (102) have no backend
+              yet: keep those buttons disabled with the reason.
     [ ] Columns: student, request, amount, settlement option, transaction or
         deferred-charge reference, date, status.
     [ ] Search: student ID, request ID, transaction ref, deferred-charge ref.
