@@ -92,7 +92,22 @@ export default function ExtraHoursRequestsPage() {
         </ul>
       ),
     },
-    { key: 'cost', header: 'Cost', mono: true, align: 'right', render: (row) => formatMoney(row.totalCost) },
+    {
+      key: 'cost',
+      header: 'Itemized cost',
+      align: 'right',
+      render: (row) => (
+        <span className="flex flex-col items-end py-1">
+          {row.courses.map((course) => (
+            <span key={course.courseId} className="font-mono text-caption text-ink-muted">
+              {course.code} · {course.hours} × {formatMoney(course.pricePerHour)}
+              {course.repeated ? ' (repeated)' : ''} = {formatMoney(course.subtotal)}
+            </span>
+          ))}
+          <span className="font-mono text-small font-medium text-ink-strong">{formatMoney(row.totalCost)}</span>
+        </span>
+      ),
+    },
     { key: 'status', header: 'Decision', render: (row) => <StatusBadge status={row.status} /> },
     { key: 'settlement', header: 'Settlement', render: (row) => <Settlement row={row} /> },
     { key: 'submittedAt', header: 'Submitted', mono: true, render: (row) => formatDateTime(row.submittedAt, '—') },
