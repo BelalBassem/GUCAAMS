@@ -6,10 +6,13 @@ import ErrorState from '../../components/ErrorState.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
+import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { appLinkFor } from '../../routes/routeConfig.js'
 import { getNotifications, markAllNotificationsRead, markNotificationRead } from '../../services/notificationService.js'
 import { cn } from '../../utils/cn.js'
 import { formatRelative } from '../../utils/formatters.js'
+import { notificationTypeMeta } from '../../utils/statuses.js'
 
 // How many of the latest notifications the dropdown shows; the rest are on /notifications.
 const LATEST_COUNT = 5
@@ -30,8 +33,11 @@ function LoadingList() {
 
 // Notification bell in the top bar (req 5): unread count on the bell, a
 // dropdown with the latest notifications, mark as read, and a link to the
-// Notifications page.
+// Notifications page. Sprint 2 (117, 119-121): each notification shows its type's
+// icon and label, deadline reminders are highlighted, and one with a related page
+// opens it (marking it read on the way); the others are marked read when selected.
 export default function NotificationBell() {
+  const { user } = useAuth()
   const queryClient = useQueryClient()
   const toast = useToast()
   const [open, setOpen] = useState(false)
@@ -142,29 +148,52 @@ export default function NotificationBell() {
 
           {latest.length > 0 ? (
             <ul className="flex max-h-96 flex-col gap-0.5 overflow-y-auto p-1.5">
-              {latest.map((notification) => (
-                <li key={notification.id}>
-                  <button
-                    type="button"
-                    disabled={notification.read || markOne.isPending}
-                    onClick={() => markOne.mutate(notification.id)}
-                    className={cn(
-                      'flex w-full gap-3 rounded-md px-2.5 py-2.5 text-left transition-colors duration-150 ease-out',
-                      notification.read ? 'cursor-default' : 'bg-surface-sunken hover:bg-surface-muted',
-                    )}
-                  >
+              {latest.map((notification) => {
+                const meta = notificationTypeMeta(notification.type)
+                const link = appLinkFor(notification.link, user?.role)
+                const rowClass = cn(
+                  'flex w-full gap-3 rounded-md px-2.5 py-2.5 text-left no-underline transition-colors duration-150 ease-out',
+                  meta.reminder ? 'bg-ochre-50 hover:bg-surface-muted' : notification.read ? (link ? 'hover:bg-surface-muted' : 'cursor-default') : 'bg-surface-sunken hover:bg-surface-muted',
+                )
+                const content = (
+                  <>
                     <span aria-hidden="true" className={cn('mt-1.5 size-2 shrink-0 rounded-full', notification.read ? 'bg-transparent' : 'bg-graphite-900')} />
+                    <Icon name={meta.icon} size={16} className={cn('mt-0.5 shrink-0', meta.reminder ? 'text-ochre-600' : 'text-ink-muted')} />
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="flex items-baseline justify-between gap-3">
                         <span className={cn('truncate text-small text-ink-strong', !notification.read && 'font-semibold')}>{notification.title}</span>
                         <span className="shrink-0 text-caption text-ink-muted">{formatRelative(notification.createdAt)}</span>
                       </span>
                       <span className="line-clamp-2 text-small text-ink">{notification.message}</span>
-                      <span className="text-caption text-ink-muted">{notification.read ? 'Read' : 'Unread. Select to mark as read.'}</span>
+                      <span className={cn('text-caption', meta.reminder ? 'font-medium text-ochre-ink' : 'text-ink-muted')}>
+                        {meta.reminder ? 'Deadline reminder' : meta.label}
+                        {' · '}
+                        {link ? (notification.read ? 'Select to open' : 'Unread. Select to open.') : notification.read ? 'Read' : 'Unread. Select to mark as read.'}
+                      </span>
                     </span>
-                  </button>
-                </li>
-              ))}
+                  </>
+                )
+                return (
+                  <li key={notification.id}>
+                    {link ? (
+                      <Link
+                        to={link}
+                        className={rowClass}
+                        onClick={() => {
+                          if (!notification.read) markOne.mutate(notification.id)
+                          setOpen(false)
+                        }}
+                      >
+                        {content}
+                      </Link>
+                    ) : (
+                      <button type="button" disabled={notification.read || markOne.isPending} onClick={() => markOne.mutate(notification.id)} className={rowClass}>
+                        {content}
+                      </button>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           ) : null}
 
