@@ -19,6 +19,11 @@ import StandardScheduleTemplate from '../models/standardScheduleTemplateModel.js
 import Schedule from '../models/scheduleModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import DraftSchedule from '../models/draftScheduleModel.js';
+import SlotChangeRequest from '../models/slotChangeRequestModel.js';
+import RemovalRequest from '../models/mandatoryCourseRemovalRequestModel.js';
+import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
+import SwapRequest from '../models/swapRequestModel.js';
+import ExitExamRequest from '../models/exitExamRequestModel.js';
 import { registerOfferingReferenceModels, offeringReferenceBlocker } from '../config/offeringReferences.js';
 import { assertScheduledCourseChangeAllowed } from '../config/generatedScheduleReferences.js';
 import { generateTemplates, editTemplate, getTemplate, listTemplates, deleteCohortTemplates } from '../controllers/generatedScheduleTemplateService.js';
@@ -573,6 +578,11 @@ test('both template APIs require active authenticated coordinators and reject ma
 
 test('student workflow follows assignment and single/cohort unassignment without changing publication', async (t) => {
   const f = fixture(t, 2);
+  t.mock.method(AcademicTerm, 'findOne', () => query(f.term));
+  for (const Model of [SlotChangeRequest, RemovalRequest, ExtraHoursRequest, SwapRequest, ExitExamRequest]) {
+    t.mock.method(Model, 'find', () => query([]));
+  }
+  t.mock.method(StudentSchedule, 'find', (filter) => query(f.state.assignments.filter((entry) => matches(entry, filter))));
   const advising = { ...f.users[0], _id: id(), role: 'advising_student', populate: async () => {} };
   f.users.push(advising);
   const statusOf = async (user) => {
@@ -582,18 +592,19 @@ test('student workflow follows assignment and single/cohort unassignment without
   };
   const unassigned = { code: 'NO_SCHEDULE_YET', label: 'No Schedule Yet' };
   const assigned = { code: 'SCHEDULE_ASSIGNED', label: 'Schedule Assigned' };
-  for (const user of f.users) assert.deepEqual(await statusOf(user), unassigned);
+  const notStarted = { code: 'NOT_STARTED', label: 'Not Started' };
+  for (const user of f.users) assert.deepEqual(await statusOf(user), user === advising ? notStarted : unassigned);
   await generateTemplates('LECTURE', f.cohort);
   await generateTemplates('TUTORIAL', f.cohort);
   assert.deepEqual(await statusOf(f.users[0]), unassigned, 'Generating templates is not a student assignment');
   await assignCohort(f.cohort);
   for (const user of f.users.slice(0, 2)) assert.deepEqual(await statusOf(user), assigned);
-  assert.deepEqual(await statusOf(advising), unassigned, 'Advising students are not automatically assigned');
+  assert.deepEqual(await statusOf(advising), notStarted, 'Advising students are not automatically assigned');
   await unassignCohort(f.cohort, f.users[0]._id);
   assert.deepEqual(await statusOf(f.users[0]), unassigned);
   assert.deepEqual(await statusOf(f.users[1]), assigned);
   await unassignCohort(f.cohort);
-  for (const user of f.users) assert.deepEqual(await statusOf(user), unassigned);
+  for (const user of f.users) assert.deepEqual(await statusOf(user), user === advising ? notStarted : unassigned);
   assert.ok([...f.lectures.values(), ...f.tutorials.values()].every((entry) => entry.publicationStatus === 'published'));
 });
 

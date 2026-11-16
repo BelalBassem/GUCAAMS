@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { readSession, setUnauthorizedHandler, writeSession } from '../services/apiClient.js'
+import { readSession, setUnauthorizedHandler, setWorkflowMutationHandler, writeSession } from '../services/apiClient.js'
+import { invalidateWorkflow } from '../utils/workflow.js'
 import * as authService from '../services/authService.js'
 import { AuthContext } from './authContext.js'
 
@@ -42,8 +43,9 @@ export default function AuthProvider({ children }) {
 
   useEffect(() => {
     setUnauthorizedHandler(clear)
-    return () => setUnauthorizedHandler(null)
-  }, [clear])
+    setWorkflowMutationHandler(() => invalidateWorkflow(queryClient))
+    return () => { setUnauthorizedHandler(null); setWorkflowMutationHandler(null) }
+  }, [clear, queryClient])
 
   // A stored session is checked against the server once per visit: a changed
   // role or profile is picked up, and an expired token signs the user out (401).

@@ -45,9 +45,9 @@ export async function readBuilderContext(draftId, actor, session = null) {
   return { draft: normalizeDraft(saved), student, term };
 }
 
-export async function readBuilderState(context, session = null) {
+export async function readBuilderState(context, session = null, { seats: sharedSeats } = {}) {
   const academic = await readAdvisingEligibility(context, session);
-  const seats = await readSeatState(context.draft.academicTerm, session);
+  const seats = sharedSeats ? await sharedSeats : await readSeatState(context.draft.academicTerm, session);
   const extraFunding = await readExtraFunding(context, session);
   return { academic, seats, extraFunding, options: courseOptions(context, academic, seats.offerings) };
 }

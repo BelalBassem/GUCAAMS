@@ -399,7 +399,7 @@ test('3: every student has every applicable status and every blocking step', asy
   const rows = byId((await readPendingWork({ asOf: AS_OF })).students);
   const expected = {
     [s(21)]: [['READY_FOR_STUDENT_REVIEW', 'CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE'],
-      ['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE']],
+      ['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE', 'SCHEDULE_INVALID']],
     [s(22)]: [['NOT_STARTED'], []],
     [s(23)]: [['REOPENED', 'AWAITING_PAYMENT_CHOICE', 'DEFERRED_TO_NEXT_INSTALLMENT'], ['AWAITING_PAYMENT_CHOICE']],
     [s(24)]: [['PROCESSED', 'AWAITING_PAYMENT_CHOICE'], ['AWAITING_PAYMENT_CHOICE']],
@@ -733,7 +733,7 @@ test('H1: pending staff requests from an inactive, non-archived term are listed 
   assert.deepEqual(rows[s(25)].workflowStatuses, ['NOT_STARTED']);
   assert.deepEqual(rows[s(25)].blockingSteps, []);
   assert.deepEqual(rows[s(21)].workflowStatuses, ['READY_FOR_STUDENT_REVIEW', 'CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE']);
-  assert.deepEqual(rows[s(21)].blockingSteps, ['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE']);
+  assert.deepEqual(rows[s(21)].blockingSteps, ['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE', 'SCHEDULE_INVALID']);
 });
 
 test('H2: pending staff requests from an archived term are excluded by dashboard policy', async (t) => {

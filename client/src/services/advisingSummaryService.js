@@ -1,5 +1,6 @@
 import apiClient from './apiClient.js'
 import { toStatus } from './authService.js'
+import { workflowFields } from '../utils/workflow.js'
 
 // The advising summary of one advising student: the Overview tab's summary
 // card (Alaa, 59) and the bachelor-project button in the builder (Omar, 60).
@@ -21,5 +22,5 @@ import { toStatus } from './authService.js'
 // Errors:   400 not an advising student; 404 no such student
 export async function getAdvisingSummary(studentId) {
   const { data } = await apiClient.get(`/students/${studentId}/advising-summary`)
-  return { ...data, scheduleStatus: toStatus(data.scheduleStatus) }
+  return { ...data, scheduleStatus: toStatus(data.scheduleStatus), ...workflowFields(data) }
 }

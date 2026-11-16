@@ -23,7 +23,7 @@ export default function ExtraHoursRequestDetailPage() {
     onSuccess: async (request) => {
       client.setQueryData(['extra-hours-request', requestId], request)
       await Promise.all(['extra-hours-requests', 'extra-hours-history', 'extra-hours-options', 'advising-builder'].map((name) => client.invalidateQueries({ queryKey: [name] })))
-      setDecision(null); setNotice('Decision recorded. Approval does not activate hours before payment.')
+      setDecision(null); setNotice('Decision recorded. Funding activates after successful payment or confirmed installment deferral.')
     },
     onError: async (error) => {
       const refreshed = await query.refetch()
@@ -40,6 +40,17 @@ export default function ExtraHoursRequestDetailPage() {
       {notice ? <Alert tone="info">{notice}</Alert> : null}
       <p className="text-small text-ink-muted">Requested by {request.advisor?.fullName ?? 'Unavailable Advisor'} · {request.advisor?.email}. {request.graduatingWithinOneYear ? 'Graduating-within-one-year flag was recorded at submission.' : 'Standard three-hour increase limit applies.'}</p>
       <ExtraHoursRequestSummary request={request} />
+      {request.eligibility ? <section aria-label="Eligibility checks" className="border-t border-line pt-4 text-small">
+        <h2 className="font-semibold">Current eligibility checks</h2>
+        <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+          <div><dt>Eligible for approval</dt><dd>{request.eligibility.eligible ? 'Yes' : 'No'}</dd></div>
+          <div><dt>Probation</dt><dd>{request.eligibility.probation ? 'Yes — no increase permitted' : 'No'}</dd></div>
+          <div><dt>Standard allowance</dt><dd>{request.eligibility.standardAllowance ?? 'Unconfigured'} hours</dd></div>
+          <div><dt>Maximum increase</dt><dd>{request.eligibility.maximumIncrease} hours</dd></div>
+          <div><dt>Previously approved</dt><dd>{request.eligibility.approvedHours} hours</dd></div>
+          <div><dt>Remaining requestable</dt><dd>{request.eligibility.remainingRequestableHours} hours</dd></div>
+        </dl>
+      </section> : null}
       {request.status === 'PENDING' && request.approvalIssue ? <Alert tone="warning" title="Approval unavailable">{request.approvalIssue}</Alert> : null}
       {request.status === 'PENDING' ? <div className="flex justify-end gap-2 border-t border-line pt-4">
         <Button onClick={() => { mutation.reset(); setDecision(DECISIONS.REJECT) }}>Reject</Button>

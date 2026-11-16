@@ -51,6 +51,11 @@ export class ApiError extends Error {
 }
 
 let onUnauthorized = null
+let onWorkflowMutation = null
+
+export function setWorkflowMutationHandler(handler) {
+  onWorkflowMutation = handler
+}
 
 // AuthProvider registers a handler that signs the user out when the server
 // answers 401 (expired or invalid session), or 403 because the account was
@@ -92,7 +97,14 @@ apiClient.interceptors.request.use((config) => {
 })
 
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const { method, url = '' } = response.config
+    if (!['get', 'head', 'options'].includes(method) &&
+      /\/(advising-schedules|advising-students|mandatory-removal-requests|extra-hours|extra-hours-requests|slot-change-requests|swap-requests|schedule-assignments|graduation-plans|exit-exam-requests|elective-declarations|academic-records|users|terms)(\/|$)/.test(url)) {
+      Promise.resolve(onWorkflowMutation?.()).catch(() => {})
+    }
+    return response
+  },
   (error) => {
     const status = error.response?.status ?? 0
     const body = error.response?.data

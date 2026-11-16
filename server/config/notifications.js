@@ -19,12 +19,23 @@ const COMPONENT_LABELS = { LECTURE: 'lecture', TUTORIAL: 'tutorial', LAB: 'lab' 
 // #119 - Tells the student's assigned advisor that a slot-change request was submitted (#40)
 // or withdrawn (#42). A student without an assigned advisor notifies nobody.
 export async function notifyAdvisorOfSlotChange(action, student, request) {
-  if (!request.advisor) return null;
+  // Reassignment can happen after submission. Historical request ownership must not
+  // decide who receives a notification about the student's current work.
+  let advisor;
+  try {
+    const current = await User.findById(student._id).select('assignedAdvisor').lean();
+    if (!current?.assignedAdvisor) return null;
+    advisor = await User.findOne({ _id: current.assignedAdvisor, role: 'advisor', isActive: true }).select('_id').lean();
+  } catch (error) {
+    console.error('Advisor notification lookup failed:', error.message);
+    return null;
+  }
+  if (!advisor) return null;
   const who = student.studentId ? `${student.fullName} (${student.studentId})` : student.fullName;
   const what = `the ${request.courseCode} ${COMPONENT_LABELS[request.componentType]}`;
   const submitted = action === 'SUBMITTED';
   return notifyUser({
-    recipient: request.advisor,
+    recipient: advisor._id,
     type: submitted ? 'SLOT_CHANGE_SUBMITTED' : 'SLOT_CHANGE_WITHDRAWN',
     title: submitted ? 'New slot-change request' : 'Slot-change request withdrawn',
     message: submitted ? `${who} requested a change to ${what}.` : `${who} withdrew the request to change ${what}.`,

@@ -17,7 +17,7 @@ import { plural } from '../utils/formatters.js'
 //                         SCHEDULE_ASSIGNED, ...) plus any conditions (CHANGE_REQUEST_PENDING,
 //                         AWAITING_PAYMENT_CHOICE, SWAP_REQUEST_OPEN, ...), stage first
 //       blockingSteps: [STATUS_META key]      CHANGE_REQUEST_PENDING, PENDING_APPROVAL,
-//                                             AWAITING_PAYMENT_CHOICE; [] when nothing blocks
+//                                             AWAITING_PAYMENT_CHOICE, SCHEDULE_INVALID; [] when nothing blocks
 //       currentTermAssignment: { groupNumber, tutorialNumber } | null   normal students
 //       updatedAt }
 //   item (one request awaiting action, oldest first):

@@ -30,6 +30,14 @@ export default function ExtraHoursRequestSummary({ request }) {
     </li>)}</ul>
     <p className="font-medium">{request.totalHours} extra hours · {formatMoney(request.totalCost)}</p>
     <p className="text-small text-ink-muted">{usableHoursNote(request)}</p>
+    {request.status === EXTRA_HOURS_DECISION.APPROVED ? <dl className="grid gap-2 text-small sm:grid-cols-2">
+      <div><dt className="text-ink-muted">Settlement option</dt><dd>{request.settlementOption === 'NEXT_INSTALLMENT' ? 'Next installment' : request.settlementOption === 'PAY_NOW' ? 'Pay now' : 'Not chosen'}</dd></div>
+      <div><dt className="text-ink-muted">Payment method</dt><dd>{request.paymentMethod ?? 'Not applicable'}</dd></div>
+      <div><dt className="text-ink-muted">Reference</dt><dd className="font-mono">{request.deferredChargeReference ?? request.transactionReference ?? 'Not available yet'}</dd></div>
+      {request.installment ? <div><dt className="text-ink-muted">Installment</dt><dd>{request.installment}</dd></div> : null}
+      {request.receiptId ? <div><dt className="text-ink-muted">Receipt / confirmation</dt><dd className="font-mono">{request.receiptId}</dd></div> : null}
+      {request.settledAt ? <div><dt className="text-ink-muted">Confirmed</dt><dd>{formatDateTime(request.settledAt)}</dd></div> : null}
+    </dl> : null}
     {request.note ? <p className="whitespace-pre-wrap text-small">Advisor note: {request.note}</p> : null}
     {request.decision ? <div className="border-l-2 border-line pl-3"><p className="whitespace-pre-wrap text-small">{request.decision.note}</p><p className="mt-1 text-caption text-ink-muted">{request.decision.decidedBy?.fullName ?? 'Coordinator'} · {formatDateTime(request.decision.decidedAt)}</p></div> : null}
   </div>

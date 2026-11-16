@@ -73,7 +73,7 @@ function toSchedule({ term, view, advising, courses, rooms = [], assignment }) {
 // GET /schedule/my-courses
 // The signed-in student's weekly schedule and registered courses for the
 // active term (reqs 31, 32, 33). A normal student sees their assigned schedule.
-// Advising workflow labels remain Not Started until advising scheduling is implemented.
+// Advising schedules are visible once shared for review or processed.
 // Server:   view:       { student, timetable, status? }
 //           my-courses: { totalCreditHours, courses: [{ courseId, code, name, creditHours, details }] }
 // Returns:  schedule
@@ -87,6 +87,23 @@ export async function getMySchedule() {
   const courses = registered?.courses.map((course) => ({ id: String(course.courseId), code: course.code, name: course.name, creditHours: course.creditHours, type: course.type?.toUpperCase() ?? null, instructors: null }))
   const rooms = view ? await getRooms() : []
   return toSchedule({ term, view, advising: user.role === ROLES.ADVISING_STUDENT, courses, rooms })
+}
+
+// My Courses depends only on the authorized course reader. A room-directory or
+// timetable error must not hide an otherwise successful registration response.
+export async function getMyRegisteredCourses() {
+  const registered = await orNothing(apiClient.get('/schedule/my-courses'))
+  const advising = readSession()?.user?.role === ROLES.ADVISING_STUDENT
+  if (!registered) return toSchedule({ term: null, view: null, advising })
+  const courses = registered.courses.map((course) => ({ id: String(course.courseId), code: course.code, name: course.name,
+    creditHours: course.creditHours, type: course.type?.toUpperCase() ?? null, instructors: null }))
+  const timetable = registered.courses.map((course) => ({ ...course,
+    slots: Object.entries(course.details ?? {}).flatMap(([type, groups]) => groups.map((group) => ({
+      meetings: (group.meetings ?? []).map((meeting) => ({ ...meeting, type })),
+    }))),
+  }))
+  return toSchedule({ term: registered.academicTerm ?? { id: null, name: registered.term }, advising, courses,
+    view: { timetable, status: registered.status, processed: registered.processed, updatedAt: registered.updatedAt } })
 }
 
 // GET /schedule/swap-eligible-groups   (normal students only)
