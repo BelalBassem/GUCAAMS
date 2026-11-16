@@ -4,8 +4,6 @@ GUCAAMS (German University in Cairo Academic Advising and Management System) is 
 
 The project was developed for the **Advanced Computer Lab CSEN704** course using the **MERN stack: MongoDB, Express, React, and Node.js**.
 
-> **Submission draft:** This README describes the code currently in this repository. Before submitting it, add the five screenshots below, complete the contributor credits, confirm the project license, and update the build status after your final checks.
-
 ## Motivation
 
 Academic advising involves more than choosing courses. Students and staff need to account for academic standing, prerequisites, mandatory courses, credit limits, timetable clashes, available seats, and registration deadlines. Handling these decisions through separate spreadsheets and messages makes progress difficult to track and can lead to inconsistent schedules.
