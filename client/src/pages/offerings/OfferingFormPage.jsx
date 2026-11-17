@@ -23,11 +23,6 @@ import InstructorsField from './InstructorsField.jsx'
 
 const FORM_ID = 'offering-form'
 
-const NEXT_STEPS = [
-  'The offering is created unpublished, so it is left out when schedules are generated.',
-  'Its instructors can be changed on the offering page while it is unpublished.',
-  'Publish it before the coordinator generates the schedules of its major and semester. Days, rooms and groups are set there, not here.',
-]
 
 const groupsText = (groups) => groups.map((group) => `${group.major} semester ${group.semester}`).join(', ')
 
@@ -97,7 +92,7 @@ export default function OfferingFormPage() {
     creation.mutate(values)
   }
 
-  const header = (actions) => <PageHeader back={{ label: 'Course Offerings', to: listPath }} title="Add offering" meta={[term?.name, 'A catalogue course offered in one term']} actions={actions} />
+  const header = (actions) => <PageHeader back={{ label: 'Course Offerings', to: listPath }} title="Add offering" meta={[term?.name, 'Created unpublished; publish it before schedules are generated']} actions={actions} />
   const loadError = terms.error ?? catalogue.error
 
   if (terms.isPending || catalogue.isPending) {
@@ -191,14 +186,9 @@ export default function OfferingFormPage() {
                 touch('instructors')
               }}
             />
-          </Card.Body>
-        </Card>
-
-        <Card className="xl:col-start-1">
-          <Card.Header title="Who the schedule needs" description={course ? `Generating a schedule for ${course.code} needs an instructor in each of these categories.` : 'Choose a course first; its weekly hours decide which categories it needs.'} />
-          <Card.Body>
+            {/* Which instructor categories the chosen course needs, checked against the roster above. */}
             {course ? (
-              <ul className="divide-y divide-line rounded-md border border-line">
+              <ul aria-label={`Instructors ${course.code} needs`} className="divide-y divide-line rounded-md border border-line">
                 {taughtTypes(course).map((type) => {
                   const category = INSTRUCTOR_TYPE_FOR[type]
                   const names = instructorsOfType(form.instructors, category).map((instructor) => instructor.name)
@@ -220,13 +210,11 @@ export default function OfferingFormPage() {
                   )
                 })}
               </ul>
-            ) : (
-              <p className="text-small text-ink-muted">A lecture needs a Lecturer, a tutorial a TA Tutorial and a lab a TA Lab.</p>
-            )}
+            ) : null}
           </Card.Body>
         </Card>
 
-        <aside className="flex min-w-0 flex-col gap-5 xl:col-start-2 xl:row-span-2 xl:row-start-1">
+        <aside className="flex min-w-0 flex-col gap-5 xl:col-start-2 xl:row-start-1">
           <Card aria-live="polite">
             <Card.Header title="Selected course" actions={course ? <StatusBadge status={PUBLICATION_STATUS.UNPUBLISHED} /> : null} />
             <Card.Body>
@@ -248,19 +236,6 @@ export default function OfferingFormPage() {
               ) : (
                 <p className="text-small text-ink-muted">Choose a course to see its weekly hours, type and the semesters the catalogue recommends it for.</p>
               )}
-            </Card.Body>
-          </Card>
-          <Card>
-            <Card.Header title="What happens next" />
-            <Card.Body>
-              <ol className="flex flex-col gap-3">
-                {NEXT_STEPS.map((step, index) => (
-                  <li key={step} className="flex gap-3 text-small text-ink">
-                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-muted font-mono text-overline font-semibold text-ink-strong">{index + 1}</span>
-                    {step}
-                  </li>
-                ))}
-              </ol>
             </Card.Body>
           </Card>
         </aside>

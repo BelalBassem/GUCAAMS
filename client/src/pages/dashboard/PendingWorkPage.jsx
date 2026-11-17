@@ -7,8 +7,6 @@ import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
-import Icon from '../../components/ui/Icon.jsx'
-import Skeleton from '../../components/ui/Skeleton.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { appLinkFor } from '../../routes/routeConfig.js'
@@ -68,18 +66,21 @@ function groupStudents(students, grouping) {
   return groupRows(students, (student) => student.blockingSteps[0], (student) => student.blockingSteps.length ? `Blocked by: ${statusLabel(student.blockingSteps[0])}` : 'No blocking step')
 }
 
-function Stat({ icon, label, value, help }) {
+// Statuses as comma-separated words, each in its own element so it can be found on its own.
+function LabelList({ statuses }) {
+  return statuses.map((status, index) => <span key={status}>{index ? ', ' : ''}<span>{statusLabel(status)}</span></span>)
+}
+
+// One status as a badge; any further statuses as quiet text, so a cell never
+// stacks several pills.
+function Statuses({ statuses }) {
+  const [first, ...rest] = statuses.filter(Boolean)
+  if (!first) return <span className="text-ink-muted">None</span>
   return (
-    <Card>
-      <Card.Body className="flex flex-col gap-1.5">
-        <span className="flex items-center gap-2 text-small text-ink-muted">
-          <Icon name={icon} size={14} />
-          {label}
-        </span>
-        <span className="font-mono text-title font-semibold text-ink-strong">{value}</span>
-        <span className="text-caption text-ink-muted">{help}</span>
-      </Card.Body>
-    </Card>
+    <span className="flex flex-col items-start gap-1 py-2">
+      <StatusBadge status={first} />
+      {rest.length ? <span className="whitespace-normal text-caption text-ink-muted"><LabelList statuses={rest} /></span> : null}
+    </span>
   )
 }
 
@@ -92,17 +93,23 @@ function OpenLink({ to, label }) {
   )
 }
 
-function itemColumns(role) {
+// Grouped by request type, the group's title already names the type, so the
+// Request column shows only the request's own summary.
+function itemColumns(role, grouping) {
+  const byType = grouping === BY_REQUEST_TYPE
   return [
     {
       key: 'request',
       header: 'Request',
-      render: (item) => (
-        <span className="flex flex-col py-2">
-          <span className="text-ink-strong">{pendingRequestTypeLabel(item.type)}</span>
-          {item.summary ? <span className="text-caption text-ink-muted">{item.summary}</span> : null}
-        </span>
-      ),
+      render: (item) =>
+        byType ? (
+          <span className="text-ink-strong">{item.summary ?? pendingRequestTypeLabel(item.type)}</span>
+        ) : (
+          <span className="flex flex-col py-2">
+            <span className="text-ink-strong">{pendingRequestTypeLabel(item.type)}</span>
+            {item.summary ? <span className="text-caption text-ink-muted">{item.summary}</span> : null}
+          </span>
+        ),
     },
     {
       key: 'student',
@@ -122,12 +129,7 @@ function itemColumns(role) {
       key: 'status',
       header: 'Status',
       width: '200px',
-      render: (item) => (
-        <span className="flex flex-col items-start gap-1 py-2">
-          {item.status ? <StatusBadge status={item.status} /> : null}
-          {item.settlementStatus ? <StatusBadge status={item.settlementStatus} /> : null}
-        </span>
-      ),
+      render: (item) => <Statuses statuses={[item.status, item.settlementStatus]} />,
     },
     { key: 'submittedAt', header: 'Submitted', width: '180px', render: (item) => formatDateTime(item.submittedAt, 'Not recorded') },
     {
@@ -157,23 +159,9 @@ function studentColumns(role) {
     {
       key: 'workflow',
       header: 'Workflow status',
-      render: (student) => (
-        <span className="flex flex-wrap gap-1 py-2">
-          {student.workflowStatuses.length ? student.workflowStatuses.map((status) => <StatusBadge key={status} status={status} />) : <span className="text-ink-muted">None</span>}
-        </span>
-      ),
+      render: (student) => <Statuses statuses={student.workflowStatuses} />,
     },
-    {
-      key: 'blocking',
-      header: 'Blocking step',
-      render: (student) => (
-        <span className="flex flex-wrap gap-1 py-2">
-          {student.blockingSteps.map((step) => (
-            <StatusBadge key={step} status={step} />
-          ))}
-        </span>
-      ),
-    },
+    { key: 'blocking', header: 'Blocking step', render: (student) => <span className="whitespace-normal"><LabelList statuses={student.blockingSteps} /></span> },
     { key: 'updatedAt', header: 'Last update', width: '170px', render: (student) => formatDateTime(student.updatedAt, 'Not recorded') },
     {
       key: 'open',
@@ -195,17 +183,7 @@ const UNLINKED_COLUMNS = [
 function LoadingView() {
   return (
     <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading pending work">
-      <div className="grid gap-5 md:grid-cols-3">
-        {[0, 1, 2].map((key) => (
-          <Card key={key}>
-            <Card.Body className="flex flex-col gap-2.5">
-              <Skeleton className="h-2.5 w-28" />
-              <Skeleton className="h-6 w-16" />
-            </Card.Body>
-          </Card>
-        ))}
-      </div>
-      <DataTable loading columns={itemColumns(null)} rows={[]} skeletonRows={4} />
+      <DataTable loading columns={itemColumns(null, BY_REQUEST_TYPE)} rows={[]} skeletonRows={4} />
     </div>
   )
 }
@@ -235,16 +213,10 @@ export default function PendingWorkPage() {
       </Card>
     )
   } else {
-    const itemCols = itemColumns(role)
+    const itemCols = itemColumns(role, grouping)
     const studentCols = studentColumns(role)
     body = (
       <div className="flex flex-col gap-6">
-        <div className="grid gap-5 md:grid-cols-3">
-          <Stat icon="inbox" label="Requests awaiting action" value={items.length.toLocaleString('en-US')} help="Every open request, oldest first." />
-          <Stat icon="user-check" label="Awaiting a Coordinator" value={forCoordinator.toLocaleString('en-US')} help="Requests you or an Advisor can decide." />
-          <Stat icon="lock" label="Students with a blocking step" value={blocked.length.toLocaleString('en-US')} help="Their schedule can't move on until this is resolved." />
-        </div>
-
         <Tabs
           label="Group pending work"
           tabs={GROUPINGS}
@@ -329,8 +301,11 @@ export default function PendingWorkPage() {
         title="Pending work"
         meta={[
           data?.academicTerm?.name,
+          query.isSuccess ? `${plural(items.length, 'request')} awaiting action` : null,
+          query.isSuccess ? `${forCoordinator} for a Coordinator` : null,
+          query.isSuccess ? `${plural(blocked.length, 'student')} blocked` : null,
           data?.generatedAt ? `Updated ${formatRelative(data.generatedAt)}` : null,
-          'Statuses are calculated by the system and are read-only',
+          'Statuses are set by the system',
         ]}
         actions={
           query.isSuccess ? (

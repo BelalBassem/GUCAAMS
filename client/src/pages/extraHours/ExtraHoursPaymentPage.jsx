@@ -185,10 +185,7 @@ function OpenCharge({ charge, onPay, onDefer }) {
           </>
         }
       />
-      <p className="text-small text-ink-muted">
-        These hours stay inactive, and the request stays Awaiting Payment Choice, until you confirm Pay now or Add to next installment.
-        {charge.approval?.note ? ` Coordinator note: ${charge.approval.note}` : ''}
-      </p>
+      {charge.approval?.note ? <p className="text-small text-ink-muted">Coordinator note: {charge.approval.note}</p> : null}
     </section>
   )
 }
@@ -241,11 +238,6 @@ function PayNowDialog({ charge, balance, onClose }) {
       busy={busy}
       title={`Pay ${formatMoney(charge.totalAmount)} now?`}
       description={`${chargeTitle(charge)}. The hours activate as soon as the payment is confirmed.`}
-      icon={
-        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-ember-50 text-ember-600">
-          <Icon name="card" size={20} />
-        </span>
-      }
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
@@ -562,10 +554,10 @@ export default function ExtraHoursPaymentPage() {
   } else if (all.length === 0) {
     body = (
       <Card>
-        <EmptyState
+        <EmptyState compact
           icon="clock"
           title="No approved extra hours"
-          description="When your Advisor requests extra hours for you and the Coordinator approves them, the amount to settle appears here."
+          description="Extra hours your Coordinator approves appear here to pay or defer."
           action={
             <Button icon="arrow-left" to="/schedule">
               Back to my schedule
@@ -608,7 +600,7 @@ export default function ExtraHoursPaymentPage() {
           errorTitle="Couldn't load your payment history"
           onRetry={() => history.refetch()}
           skeletonRows={3}
-          empty={{ icon: 'history', title: 'No payments or deferrals yet', description: 'Once you pay, try a card payment or defer an approved request, it is listed here with its receipt.' }}
+          empty={{ icon: 'history', title: 'No payments or deferrals yet', description: 'Payments and deferrals appear here with their receipts.' }}
         />
       </div>
     )

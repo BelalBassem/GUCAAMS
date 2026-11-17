@@ -328,7 +328,6 @@ export default function ScheduleSwapPage() {
         title="Schedule Swap"
         badge={openRequest ? <StatusBadge status={SWAP_REQUEST_STATUS.OPEN} /> : null}
         meta={[ownGroup ? <>You are in {pairLabel(ownGroup)}</> : null, termName]}
-        actions={BACK}
       />
       {terms.isPending ? null : <WindowNotice swapWindow={swapWindow} termName={activeTerm?.name} />}
       <Tabs label="Schedule Swap" tabs={tabs} value={tab} onChange={setTab} />

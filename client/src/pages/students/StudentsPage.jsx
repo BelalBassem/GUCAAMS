@@ -159,7 +159,7 @@ export default function StudentsPage() {
       <PageHeader
         title="All Students"
         breadcrumbs={BREADCRUMBS}
-        meta={[connected && !loading && !error ? plural(records.length, 'student') : 'Normal and advising students']}
+        meta={['Normal and advising students']}
         actions={<Button icon="download" onClick={exportCsv} disabledReason={loading ? 'Wait for student records to load' : error ? 'Reload student records before exporting' : !connected ? 'Student records are not available yet' : !matching.length ? 'No matching students to export' : undefined}>Export CSV</Button>}
       />
       {!connected && !loading && !error ? <Alert title="Student records are not available yet.">The directory will appear here once it is connected.</Alert> : null}
