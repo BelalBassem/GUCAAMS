@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  addBachelorProject,
   createAdvisingSchedule,
   getAdvisingSchedule,
   getAdvisingScheduleById,
@@ -171,5 +172,7 @@ export default function useAdvisingBuilder(studentId, draftId, enabled = true) {
     // Read the revision when called, so a retry after a refresh sends the new one.
     process: () => changeStatus(() => processSchedule(schedule.id, schedule.revision)),
     reopen: (reason) => changeStatus(() => reopenSchedule(schedule.id, schedule.revision, reason)),
+    // Req 60: like process and reopen, a refusal (ineligible, wrong season) goes back to its dialog.
+    addBachelorProject: () => changeStatus(() => addBachelorProject(schedule.id, schedule.academicTermId, schedule.revision)),
   }
 }

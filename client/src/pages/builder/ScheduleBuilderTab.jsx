@@ -6,6 +6,7 @@ import ErrorState from '../../components/ErrorState.jsx'
 import BuilderPreferences from '../../components/BuilderPreferences.jsx'
 import MandatoryRemovalDialog from '../../components/MandatoryRemovalDialog.jsx'
 import ExtraHoursRequestDialog from '../../components/ExtraHoursRequestDialog.jsx'
+import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
@@ -20,6 +21,7 @@ import { ADVISING_STATUS, REQUEST_STATUS } from '../../utils/statuses.js'
 import { componentLabel, componentProgress } from '../../utils/advisingSchedule.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { dayLabel } from '../../utils/timetable.js'
+import BachelorProjectDialog from './BachelorProjectDialog.jsx'
 import SlotPicker from './SlotPicker.jsx'
 import BuilderValidationPanel from './BuilderValidationPanel.jsx'
 
@@ -189,6 +191,7 @@ export default function ScheduleBuilderTab({ student }) {
   const [removalCourse, setRemovalCourse] = useState(null)
   const [extraHoursOpen, setExtraHoursOpen] = useState(false)
   const [statusDialog, setStatusDialog] = useState(null)
+  const [bachelorOpen, setBachelorOpen] = useState(false)
   const { schedule, options, requests } = builder
   if (!canManage)
     return (
@@ -234,6 +237,8 @@ export default function ScheduleBuilderTab({ student }) {
   const disabled = builder.busy || builder.needsRefresh || Boolean(readOnlyReason)
   const canRequest = user.role === ROLES.ADVISOR && !disabled
   const credit = schedule?.creditHours
+  // Req 60: a bachelor-project term has no required regular courses; accompanying courses go through extra hours.
+  const bachelor = schedule?.bachelorProject === true
   const chosen = selectedCourse && { ...selectedCourse }
   const openIssue = (issue) => {
     const course = allCourses.find((item) => item.offeringId === issue.offeringId || (issue.courseId && item.courseId === issue.courseId))
@@ -318,6 +323,7 @@ export default function ScheduleBuilderTab({ student }) {
         <div>
           <h2 className="flex flex-wrap items-center gap-2 text-section font-semibold text-ink-strong">
             Schedule Builder {schedule ? <StatusBadge status={schedule.status} /> : null}
+            {bachelor ? <Badge tone="review">Bachelor project</Badge> : null}
           </h2>
           <p className="mt-1 text-small text-ink-muted">
             {schedule
@@ -336,6 +342,11 @@ export default function ScheduleBuilderTab({ student }) {
             </Button>
           ) : null}
           {schedule && user.role === ROLES.ADVISOR ? <Button size="sm" disabledReason={readOnlyReason || (disabled ? 'Finish or refresh the current change first.' : null)} onClick={() => setExtraHoursOpen(true)}>Request extra hours</Button> : null}
+          {schedule && !bachelor && !processed ? (
+            <Button size="sm" icon="cap" disabledReason={readOnlyReason || (disabled ? 'Finish or refresh the current change first.' : null)} onClick={() => setBachelorOpen(true)}>
+              Add bachelor project
+            </Button>
+          ) : null}
           {!schedule ? (
             <Button variant="primary" loading={builder.busy} onClick={builder.create}>
               Create draft
@@ -413,6 +424,20 @@ export default function ScheduleBuilderTab({ student }) {
               : 'Draft · hidden from the student. Incomplete selections are saved automatically.'}
         </p>
       ) : null}
+      {bachelor ? (
+        <Alert
+          tone="info"
+          icon="cap"
+          title={`Bachelor-project term${builder.term.data?.name ? ` · ${builder.term.data.name}` : ''}.`}
+          action={
+            <Button size="sm" variant="ghost" to={`/students/${student.id}/extra-hours?${new URLSearchParams({ draftId: schedule.id })}`}>
+              View extra hours
+            </Button>
+          }
+        >
+          The student takes the bachelor project this term, so no regular course is required. Up to four accompanying courses (at most two core and two humanities, 24 hours) can be added, and each needs extra hours for its full credit value, approved and paid or deferred, before it counts.
+        </Alert>
+      ) : null}
       <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[16rem_minmax(0,1fr)]">
         <aside className="flex flex-col gap-5" aria-label="Schedule summary">
           <section>
@@ -475,8 +500,20 @@ export default function ScheduleBuilderTab({ student }) {
           {options.error ? <ErrorState title="Couldn't load course options" error={options.error} onRetry={options.refetch} /> : null}
           {schedule && options.data ? (
             <>
-              {courseSection('Mandatory courses', mandatory, 'Earlier curriculum semesters first. Approved removal requests exclude courses from scheduling for this term only; they remain mandatory to complete.')}
-              {courseSection('Other eligible courses', other, 'Current-semester courses. Mandatory coverage is checked before sharing.')}
+              {courseSection(
+                'Mandatory courses',
+                mandatory,
+                bachelor
+                  ? 'Not required in a bachelor-project term. Only core courses and the listed humanities can accompany the project, funded by extra hours.'
+                  : 'Earlier semesters first. A course with an approved removal is left out for this term only and is still required later.',
+              )}
+              {courseSection(
+                'Other eligible courses',
+                other,
+                bachelor
+                  ? 'Accompanying courses: at most two core and two humanities, each funded in full by extra hours.'
+                  : 'Current-semester courses. Mandatory coverage is checked before sharing.',
+              )}
               {electives.length || options.data.electiveRequirement
                 ? courseSection(
                     'Elective choices',
@@ -527,6 +564,7 @@ export default function ScheduleBuilderTab({ student }) {
         </section>
       </div>
       {extraHoursOpen ? <ExtraHoursRequestDialog draftId={schedule.id} onClose={() => setExtraHoursOpen(false)} /> : null}
+      {bachelorOpen && schedule ? <BachelorProjectDialog student={student} builder={builder} termName={builder.term.data?.name} onClose={() => setBachelorOpen(false)} /> : null}
       {statusDialog === 'process' && schedule ? (
         <ProcessDialog student={student} builder={builder} coordinator={user.role === ROLES.COORDINATOR} onClose={() => setStatusDialog(null)} />
       ) : null}
