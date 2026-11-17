@@ -21,7 +21,7 @@ function SortHeader({ column, sort, onSortChange }) {
       <Icon
         name={direction === 'asc' ? 'arrow-up' : direction === 'desc' ? 'arrow-down' : 'sort'}
         size={12}
-        className={active ? 'text-ember-600' : 'text-line-control'}
+        className={active ? 'text-ink-strong' : 'text-line-control'}
       />
     </button>
   )
@@ -145,15 +145,16 @@ export default function DataTable({
   const showPager = !loading && !error && rows.length > 0 && onPageChange && total != null
 
   return (
-    <div className={cn('min-w-0 overflow-hidden rounded-lg border border-line bg-surface shadow-xs', className)}>
+    <div className={cn('min-w-0 overflow-hidden rounded-lg border border-line bg-surface', className)}>
       {toolbar ? <div className="flex min-h-13 flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3 text-small text-ink-muted">{toolbar}</div> : null}
 
       {error ? (
         <ErrorState title={errorTitle} error={error} onRetry={onRetry} />
       ) : showEmpty ? (
-        <EmptyState icon={empty?.icon ?? 'search'} title={empty?.title ?? 'Nothing to show'} description={empty?.description} action={empty?.action} />
+        <EmptyState compact icon={empty?.icon ?? 'search'} title={empty?.title ?? 'Nothing to show'} description={empty?.description} action={empty?.action} />
       ) : (
-        <div className="overflow-x-auto">
+        // relative: the sr-only header text is absolutely positioned and must stay inside the scroll box.
+        <div className="relative overflow-x-auto">
           <table className="w-full border-separate border-spacing-0 text-body" aria-busy={loading || undefined}>
             {caption ? <caption className="sr-only">{caption}</caption> : null}
             <thead>
@@ -202,7 +203,7 @@ export default function DataTable({
                         className={cn(
                           'group',
                           clickable && 'cursor-pointer focus-visible:outline-offset-[-2px]',
-                          key === selectedKey && 'bg-ember-50',
+                          key === selectedKey && 'bg-surface-muted',
                           tone === 'danger' && 'bg-crimson-50',
                           tone === 'warning' && 'bg-ochre-50',
                         )}

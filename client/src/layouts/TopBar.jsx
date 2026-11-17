@@ -30,13 +30,12 @@ function FallbackUserMenu() {
 const NotificationBell = lazy(() => import('../pages/account/NotificationBell.jsx').then((m) => ({ default: m.default ?? (() => null) })))
 const UserMenu = lazy(() => import('../pages/account/UserMenu.jsx').then((m) => ({ default: m.default ?? FallbackUserMenu })))
 
-export default function TopBar() {
-  const { user } = useAuth()
+// The role is shown once, under the name in the user menu.
+// onMenu opens the navigation drawer below the lg breakpoint (AppShell).
+export default function TopBar({ onMenu }) {
   return (
-    <header className="no-print relative z-40 flex h-topbar shrink-0 items-center justify-end gap-4 border-b border-line bg-surface px-7 sm:justify-between">
-      <span className="hidden h-control-sm items-center rounded-full sm:inline-flex border border-line bg-surface-sunken px-3 text-small font-medium text-ink">
-        {ROLE_LABELS[user.role]}
-      </span>
+    <header className="no-print relative z-40 flex h-topbar shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-4 sm:px-7 lg:justify-end">
+      <Button variant="ghost" iconOnly icon="menu" aria-label="Open menu" className="lg:hidden" onClick={onMenu} />
       <div className="relative flex items-center gap-1.5">
         <Suspense fallback={null}>
           <NotificationBell />

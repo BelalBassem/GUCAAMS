@@ -37,11 +37,7 @@ export default function ConfirmDialog({
       busy={loading}
       title={title}
       description={description}
-      icon={
-        <span className={`grid size-10 shrink-0 place-items-center rounded-lg ${danger ? 'bg-crimson-50 text-crimson-600' : 'bg-ember-50 text-ember-600'}`}>
-          <Icon name={icon} size={20} />
-        </span>
-      }
+      icon={danger ? <Icon name={icon} size={20} className="mt-0.5 shrink-0 text-crimson-600" /> : null}
       footer={
         <>
           <Button variant="ghost" onClick={onCancel} disabled={loading}>

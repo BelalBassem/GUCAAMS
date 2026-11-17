@@ -59,6 +59,7 @@ const PATHS = {
   send: <><path d="m22 2-7 20-4-9-9-4z" /><path d="M22 2 11 13" /></>,
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4" /></>,
   flag: <path d="M4 22V4s1.5-1 5-1 5 2 8.5 2S21 4 21 4v11s-1.5 1-4.5 1-5-2-8.5-2-4 1-4 1" />,
+  menu: <path d="M4 6h16M4 12h16M4 18h16" />,
 }
 
 export default function Icon({ name, size = 16, className, ...rest }) {

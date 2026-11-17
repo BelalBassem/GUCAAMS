@@ -8,14 +8,14 @@ function FilterSelect({ filter, value, onChange }) {
   return (
     <label
       className={cn(
-        'relative inline-flex h-control-sm items-center gap-1.5 whitespace-nowrap rounded-full border pl-2.5 pr-7 text-small font-medium transition-colors duration-150',
+        'relative inline-flex h-control-sm items-center gap-1.5 whitespace-nowrap rounded-md border pl-2.5 pr-7 text-small font-medium transition-colors duration-150',
         'focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ember-600',
-        active ? 'border-graphite-900 bg-graphite-900 text-white' : 'border-dashed border-line-control bg-surface text-ink hover:border-solid hover:bg-surface-sunken',
+        active ? 'border-graphite-900 bg-graphite-900 text-white' : 'border-line-strong bg-surface text-ink hover:border-line-control hover:bg-surface-sunken',
       )}
     >
       <Icon name={active ? 'filter' : 'plus'} size={14} className={active ? 'text-side-muted' : 'text-ink-muted'} />
       <span>{filter.label}</span>
-      {active ? <span className="text-ember-300">{filter.options.find((o) => String(o.value) === String(value))?.label}</span> : null}
+      {active ? <span className="text-side-ink">{filter.options.find((o) => String(o.value) === String(value))?.label}</span> : null}
       <Icon name="chevron-down" size={12} className={cn('pointer-events-none absolute right-2.5', active ? 'text-side-muted' : 'text-ink-muted')} />
       {/* The real control sits invisibly on top, so the pill behaves like a native select. */}
       <select
@@ -53,11 +53,15 @@ function FilterSelect({ filter, value, onChange }) {
  */
 export default function FilterBar({ search, filters = [], values = {}, onChange, onClear, active = false, children, className }) {
   const anySet = active || Boolean(search?.value) || filters.some((f) => values[f.key] != null && values[f.key] !== '')
+  // The box is at least 300px and grows with its placeholder so the hint is never cut
+  // off ("Search student ID, staff name or GUC email"). A Geist letter averages about
+  // 0.82ch; 2.75rem covers the icon and padding; max-w-full still lets it shrink on a phone.
+  const placeholderLength = (search?.placeholder ?? 'Search').length
 
   return (
-    <div role="search" className={cn('flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface p-3 shadow-xs', className)}>
+    <div role="search" className={cn('flex flex-wrap items-center gap-2', className)}>
       {search ? (
-        <div className="w-75 max-w-full">
+        <div className="max-w-full" style={{ width: `max(18.75rem, calc(${placeholderLength} * 0.82ch + 2.75rem))` }}>
           <Input
             size="sm"
             icon="search"
