@@ -40,7 +40,7 @@ function LoadingProfile() {
 function AccountCard({ profile }) {
   return (
     <Card>
-      <Card.Header title="Account" description="Your sign-in identity at the GUC." />
+      <Card.Header title="Account" />
       <Card.Body>
         <dl className="grid gap-4 sm:grid-cols-2">
           <Detail label="Full name">
@@ -66,7 +66,7 @@ function AccountCard({ profile }) {
 function StudiesCard({ profile }) {
   return (
     <Card>
-      <Card.Header title="Studies" description="Your programme and where your schedule stands." />
+      <Card.Header title="Studies" />
       <Card.Body>
         <dl className="grid gap-4 sm:grid-cols-2">
           <Detail label="Student type">
@@ -90,7 +90,7 @@ function StudiesCard({ profile }) {
 function AdvisorCard({ advisor }) {
   return (
     <Card>
-      <Card.Header title="My advisor" description="Contact your advisor about your schedule and courses." />
+      <Card.Header title="My advisor" />
       <Card.Body>
         {advisor ? (
           <div className="flex items-center gap-3.5">
@@ -110,7 +110,7 @@ function AdvisorCard({ advisor }) {
             compact
             icon="user"
             title="No advisor assigned yet"
-            description="A coordinator assigns your advisor. Their name and GUC email will appear here once that happens."
+            description="A coordinator assigns one; their name and GUC email will show here."
           />
         )}
       </Card.Body>
@@ -156,13 +156,14 @@ export default function ProfilePage() {
   const student = isStudent(profile.role)
   const advising = profile.role === ROLES.ADVISING_STUDENT
 
+  // The header shows the role only: email and student ID are in the Account card, not repeated.
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         breadcrumbs={breadcrumbs}
         leading={<Avatar name={profile.fullName} size="xl" dark />}
         title={profile.fullName}
-        meta={[ROLE_LABELS[profile.role], profile.email, student && profile.studentId ? <span key="id" className="font-mono">{profile.studentId}</span> : null]}
+        meta={[ROLE_LABELS[profile.role]]}
       />
 
       <div className={student ? 'grid items-start gap-5 lg:grid-cols-2' : 'grid gap-5'}>

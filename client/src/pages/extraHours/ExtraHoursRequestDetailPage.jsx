@@ -10,6 +10,7 @@ import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { getExtraHoursRequest, approveExtraHoursRequest, rejectExtraHoursRequest } from '../../services/extraHoursService.js'
 import { DECISIONS } from '../../utils/statuses.js'
+import { plural } from '../../utils/formatters.js'
 
 export default function ExtraHoursRequestDetailPage() {
   const { requestId } = useParams()
@@ -39,7 +40,7 @@ export default function ExtraHoursRequestDetailPage() {
     {query.isPending ? <p role="status">Loading request…</p> : query.error ? <ErrorState error={query.error} onRetry={query.refetch} /> : <section className="flex flex-col gap-5">
       {notice ? <Alert tone="info">{notice}</Alert> : null}
       <p className="text-small text-ink-muted">Requested by {request.advisor?.fullName ?? 'Unavailable Advisor'} · {request.advisor?.email}. {request.graduatingWithinOneYear ? 'Graduating-within-one-year flag was recorded at submission.' : 'Standard three-hour increase limit applies.'}</p>
-      <ExtraHoursRequestSummary request={request} />
+      <ExtraHoursRequestSummary request={request} showStatus={false} />
       {request.status === 'PENDING' && request.approvalIssue ? <Alert tone="warning" title="Approval unavailable">{request.approvalIssue}</Alert> : null}
       {request.status === 'PENDING' ? <div className="flex justify-end gap-2 border-t border-line pt-4">
         <Button onClick={() => { mutation.reset(); setDecision(DECISIONS.REJECT) }}>Reject</Button>
@@ -47,7 +48,7 @@ export default function ExtraHoursRequestDetailPage() {
       </div> : null}
     </section>}
     <DecisionDialog open={Boolean(decision)} fixed decision={decision ?? DECISIONS.APPROVE} title={decision === DECISIONS.APPROVE ? 'Approve extra hours' : 'Reject extra hours'}
-      description={request ? `${request.student?.fullName} · ${request.totalHours} extra hours` : ''} noteRequired noteMinLength={1} noteMaxLength={1000} noteHelp="Required for either decision. Maximum 1,000 characters."
+      description={request ? `${request.student?.fullName} · ${plural(request.totalHours, 'extra hour')}` : ''} noteRequired noteMinLength={1} noteMaxLength={1000} noteHelp="Required for either decision. Maximum 1,000 characters."
       onCancel={() => setDecision(null)} onSubmit={mutation.mutate} loading={mutation.isPending} error={mutation.error?.message} />
   </>
 }

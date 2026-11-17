@@ -284,7 +284,7 @@ export default function ScheduleTemplatesPage() {
             description={
               !term && !terms.isPending
                 ? 'Schedules are generated for the active term only. An administrator must activate a term before schedules can be generated, changed or assigned.'
-                : `Schedules are generated for one major and semester at a time${term ? ` in ${term.name}, the active term` : ''}, from the published course offerings recommended for that semester.`
+                : 'Choose a major and semester to generate its schedules from the published offerings.'
             }
           />
         </Card>

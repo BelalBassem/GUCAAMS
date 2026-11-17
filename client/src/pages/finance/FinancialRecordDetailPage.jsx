@@ -158,7 +158,7 @@ function RecordBody({ record }) {
             </Detail>
           </dl>
           {record.approval?.note ? (
-            <p className="mt-5 border-l-2 border-line pl-3 text-small text-ink">
+            <p className="mt-5 rounded-md bg-surface-sunken px-3.5 py-3 text-small text-ink">
               Coordinator approval note: {record.approval.note}
               {record.approval.decidedAt ? <span className="block text-caption text-ink-muted">{formatDateTime(record.approval.decidedAt)}</span> : null}
             </p>

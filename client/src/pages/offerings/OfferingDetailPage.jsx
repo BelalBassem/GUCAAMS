@@ -79,9 +79,9 @@ export default function OfferingDetailPage() {
     return (
       <>
         <PageHeader back={back} title="Offering" />
-        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]" aria-busy="true" aria-label="Loading the offering">
-          <Skeleton className="h-72 w-full rounded-lg" />
+        <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading the offering">
           <Skeleton className="h-48 w-full rounded-lg" />
+          <Skeleton className="h-72 w-full rounded-lg" />
         </div>
       </>
     )
@@ -121,7 +121,12 @@ export default function OfferingDetailPage() {
           </>
         }
         badge={<StatusBadge status={offering.status} />}
-        meta={[offering.termName, hoursSummary(offering.course), plural(offering.instructors.length, 'instructor')]}
+        meta={[
+          offering.termName,
+          hoursSummary(offering.course),
+          offering.course.type === 'ELECTIVE' ? `Elective block ${offering.electiveBlock ?? 'not chosen'}` : null,
+          plural(offering.instructors.length, 'instructor'),
+        ]}
         actions={
           <>
             <Button variant="danger-quiet" icon="trash" disabledReason={locked} onClick={() => openDialog('delete')}>
@@ -160,87 +165,63 @@ export default function OfferingDetailPage() {
         </Alert>
       ) : null}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <Card>
-          <Card.Header
-            title="Instructors"
-            description="One row per account and category. The same person can hold more than one category."
-            actions={
-              <Button size="sm" icon="edit" disabledReason={locked} onClick={() => openDialog('edit')}>
-                Edit offering
-              </Button>
-            }
-          />
-          <Card.Body dense>
-            <ul className="divide-y divide-line">
+      {/* One card: what each part of the course needs, then who is on the roster.
+          The term, publication and weekly hours are in the header, so no separate summary card. */}
+      <Card>
+        <Card.Header
+          title="Instructors"
+          actions={
+            <Button size="sm" icon="edit" disabledReason={locked} onClick={() => openDialog('edit')}>
+              Edit offering
+            </Button>
+          }
+        />
+        <Card.Body dense className="flex flex-col gap-4">
+          <ul aria-label={`Instructors ${code} needs`} className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">
+            {taughtTypes(offering.course).map((type) => {
+              const category = INSTRUCTOR_TYPE_FOR[type]
+              const count = instructorsOfType(offering.instructors, category).length
+              return (
+                <li key={type} className="flex items-start gap-2.5">
+                  <i aria-hidden="true" className={cn('mt-1 size-3 shrink-0 rounded-[3px] border', SESSION_TYPE_CLASSES[type])} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="text-small font-medium text-ink-strong">
+                      {SESSION_TYPE_LABELS[type]} · {weeklyHours(offering.course, type)} h
+                    </span>
+                    <span className="text-caption text-ink-muted">{sessionsText(weeklyHours(offering.course, type))} for each group</span>
+                  </span>
+                  {count ? <Badge tone="success">{plural(count, category)}</Badge> : <Badge tone="warning">No {category}</Badge>}
+                </li>
+              )
+            })}
+          </ul>
+          {offering.instructors.length ? (
+            <ul className="divide-y divide-line border-t border-line">
               {offering.instructors.map((instructor) => (
-                <li key={`${instructor.userId}-${instructor.type}`} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
+                <li key={`${instructor.userId}-${instructor.type}`} className="flex items-center gap-3 py-2.5 last:pb-0">
                   <Avatar name={instructor.name} />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-body font-medium text-ink-strong">{instructor.name}</span>
                     {instructor.email ? <span className="truncate text-caption text-ink-muted">{instructor.email}</span> : null}
                   </span>
-                  <Badge tone="outline" dot={false}>
-                    {instructor.type}
-                  </Badge>
+                  <Badge tone="outline">{instructor.type}</Badge>
                 </li>
               ))}
             </ul>
-          </Card.Body>
-        </Card>
-
-        <aside className="flex min-w-0 flex-col gap-5">
-          <Card>
-            <Card.Header title="Offering" />
-            <Card.Body dense>
-              <dl className="divide-y divide-line">
-                {[
-                  ['Academic term', offering.termName],
-                  ['Publication', published ? 'Published' : 'Unpublished'],
-                  ...(offering.course.type === 'ELECTIVE' ? [['Elective block', offering.electiveBlock ?? 'Not chosen']] : []),
-                  ['Weekly hours', hoursSummary(offering.course) || 'None'],
-                ].map(([label, value]) => (
-                  <div key={label} className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                    <dt className="text-small text-ink-muted">{label}</dt>
-                    <dd className="text-right text-small font-medium text-ink-strong">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Card.Body>
-          </Card>
-          <Card>
-            <Card.Header title="Who the schedule needs" />
-            <Card.Body dense className="flex flex-col gap-3">
-              {taughtTypes(offering.course).map((type) => {
-                const category = INSTRUCTOR_TYPE_FOR[type]
-                const count = instructorsOfType(offering.instructors, category).length
-                return (
-                  <div key={type} className="flex items-start gap-2.5">
-                    <i aria-hidden="true" className={cn('mt-1 size-3 shrink-0 rounded-[3px] border', SESSION_TYPE_CLASSES[type])} />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="text-small font-medium text-ink-strong">
-                        {SESSION_TYPE_LABELS[type]} · {weeklyHours(offering.course, type)} h
-                      </span>
-                      <span className="text-caption text-ink-muted">{sessionsText(weeklyHours(offering.course, type))} for each group</span>
-                    </span>
-                    {count ? <Badge tone="success">{plural(count, category)}</Badge> : <Badge tone="warning">No {category}</Badge>}
-                  </div>
-                )
-              })}
-              <p className="text-caption text-ink-muted">Days, rooms and groups are set when the coordinator generates the schedules of the course's major and semester.</p>
-            </Card.Body>
-          </Card>
-        </aside>
-      </div>
+          ) : (
+            <p className="border-t border-line pt-3 text-small text-ink-muted">No instructors on the roster yet.</p>
+          )}
+        </Card.Body>
+      </Card>
 
       <Card>
-        <Card.Header title="Available slots" description="Lecture, tutorial and lab options. Counts reflect assigned students; remaining seats use the full group capacity." actions={<Button size="sm" onClick={() => scheduleQuery.refetch()} loading={scheduleQuery.isFetching}>Refresh slots</Button>} />
+        <Card.Header title="Available slots" description="Seat counts use assigned students and the full group capacity." actions={<Button size="sm" onClick={() => scheduleQuery.refetch()} loading={scheduleQuery.isFetching}>Refresh slots</Button>} />
         <Card.Body>
           {scheduleQuery.isPending ? <Skeleton className="h-80 w-full rounded-lg" /> : scheduleQuery.error ? (
             <ErrorState title="Couldn't load offering slots" error={scheduleQuery.error} onRetry={scheduleQuery.refetch} />
           ) : scheduleQuery.data.sessions.length ? (
             <WeeklyTimetable mode="options" sessions={scheduleQuery.data.sessions} slots={scheduleQuery.data.slots} label={`${code} available slots for ${offering.termName}`} />
-          ) : <EmptyState icon="calendar" title="No generated slots yet" description="Slots appear after the coordinator generates schedules containing this offering." />}
+          ) : <EmptyState compact icon="calendar" title="No generated slots yet" description="Slots appear after the coordinator generates schedules containing this offering." />}
         </Card.Body>
       </Card>
 

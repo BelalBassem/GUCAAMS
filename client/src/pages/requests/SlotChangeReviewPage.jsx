@@ -188,7 +188,7 @@ function Comparison({ request, comparison, selected, onSelect, actions }) {
     return (
       <>
         <Card>
-          <EmptyState icon="calendar" title="The student's advising schedule no longer exists" description="There is nothing to compare this request with. The request and its history stay as they are." />
+          <EmptyState icon="calendar" title="The student's advising schedule no longer exists" description="The request and its history are kept." />
         </Card>
         {actions}
       </>
@@ -240,7 +240,7 @@ function Comparison({ request, comparison, selected, onSelect, actions }) {
         </div>
       ) : (
         <Card>
-          <EmptyState icon="calendar" title={`No alternative ${type} to offer`} description={`Every published ${request.course.code} ${type} meeting is already the student's own.`} />
+          <EmptyState compact icon="calendar" title={`No alternative ${type} to offer`} description={`Every published ${request.course.code} ${type} meeting is already the student's own.`} />
         </Card>
       )}
 

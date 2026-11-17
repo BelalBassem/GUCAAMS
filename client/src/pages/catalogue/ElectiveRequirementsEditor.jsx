@@ -33,6 +33,7 @@ function RequirementForm({ major }) {
     <div className="grid gap-3 sm:grid-cols-2">{[9, 10].map((semester) => <Field key={semester} label={`Semester ${semester} electives`} required>{(props) => <Input {...props} type="number" min="0" max="10" step="1" required value={counts[semester]} onChange={(event) => setCounts((current) => ({ ...current, [semester]: event.target.value }))} />}</Field>)}</div>
     <p className="text-small">Total required passes: {Number(counts[9]) + Number(counts[10])}</p>
     {save.error ? <Alert tone="danger" title="Couldn't save requirements">{save.error.message}</Alert> : null}
-    <Button type="submit" variant="primary" loading={save.isPending}>Save requirements</Button>
+    {/* Secondary: "Add course" is the page's one primary action. */}
+    <Button type="submit" variant="secondary" className="self-end" loading={save.isPending}>Save requirements</Button>
   </form>
 }

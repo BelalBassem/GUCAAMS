@@ -57,6 +57,19 @@ function AdvisingSummaryDetails({ query, workflowStatus }) {
   )
 }
 
+// One titled part of the Advising card, divided from the part above it by a rule.
+function Section({ title, actions, children }) {
+  return (
+    <section className="flex flex-col gap-3 border-t border-line pt-5 first:border-t-0 first:pt-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-small font-semibold text-ink-strong">{title}</h3>
+        {actions}
+      </div>
+      {children}
+    </section>
+  )
+}
+
 // Overview for requirements 9, 53 and 14. The student comes from the hub; a
 // coordinator can assign, reassign, or remove an advising student's advisor, chosen
 // from the advisors in the advising system (advisorService.js).
@@ -176,12 +189,11 @@ export default function StudentOverviewTab({ student }) {
           </Card.Body>
           {user?.role === ROLES.ADMINISTRATOR ? <Card.Footer><Suspense fallback={<Skeleton className="h-8 w-40" />}><AccountStatusAction student={student} /></Suspense></Card.Footer> : null}
         </Card>
-        <div className="flex flex-col gap-5">
-          {advising ? <Card>
-            <Card.Header title={canViewSummary ? 'Advising summary' : 'Advising reasons'} />
-            <Card.Body className="flex flex-col gap-3">
-              {canViewSummary && student.id ? <AdvisingSummaryDetails query={summaryQuery} workflowStatus={student.workflowStatus} /> : null}
-              {canViewSummary ? <h3 className="text-small font-medium text-ink-muted">Advising reasons</h3> : null}
+        <Card>
+          <Card.Header title={advising ? 'Advising' : 'Scheduling'} />
+          <Card.Body className="flex flex-col gap-5">
+            {canViewSummary && student.id ? <Section title="Advising summary"><AdvisingSummaryDetails query={summaryQuery} workflowStatus={student.workflowStatus} /></Section> : null}
+            {advising ? <Section title="Advising reasons">
               {advisingReasons?.length ? <ul className="list-disc space-y-1 pl-5">{advisingReasons.map((reason) => <li key={reason}>{advisingReasonLabel(reason)}{reason === 'PROBATION' && student.gpa != null ? ` - GPA ${Number(student.gpa).toFixed(3)} is at or above 3.7` : reason === 'SPRING_INTAKE' ? ` - student ID ${student.studentId}` : ''}</li>)}</ul> : <p>No current reason. The previous advising classification is retained.</p>}
               {advisingReasons?.includes('PROBATION') ? <p className="text-small text-ink-muted">Probation is based on GPA from completed, graded courses. Current registrations without final grades do not count toward GPA.</p> : null}
               {advisingEvidence.length ? <ul aria-label="Courses supporting current advising reasons" className="space-y-2 text-small text-ink-muted">{advisingEvidence.map((item, index) => <li key={`${item.courseId}-${item.source}-${index}`}>
@@ -190,29 +202,23 @@ export default function StudentOverviewTab({ student }) {
                 {item.originTerm ? ` · Origin: ${item.originTerm}` : ''}{item.grades?.length ? ` · Grades: ${item.grades.join(', ')}` : ''}{item.deadline ? ` · Makeup deadline: ${formatDateTime(item.deadline)}${item.overdue ? ' (overdue)' : ''}` : ''}
               </li>)}</ul> : null}
               {student.standingConfigurationIssues?.length ? <Alert tone="warning" title="Standing needs calendar or curriculum configuration">{student.standingConfigurationIssues.join('; ')}</Alert> : null}
-            </Card.Body>
-          </Card> : null}
-          <Card>
-            <Card.Header title="Scheduling workflow" />
-            <Card.Body className="flex flex-col gap-4">
+            </Section> : null}
+            <Section title="Scheduling workflow">
               <dl className="grid gap-5 sm:grid-cols-2">
                 <Detail label="Workflow status">{student.workflowStatus ? <StatusBadge status={student.workflowStatus} /> : advising ? 'Not available' : 'No schedule yet'}</Detail>
                 <Detail label="Blocking step">{student.blockingStep || 'None'}</Detail>
                 <Detail label="Last update">{formatDateTime(student.updatedAt, 'Not available')}</Detail>
               </dl>
               <p className="text-small text-ink-muted">Workflow status is calculated from completed actions.</p>
-            </Card.Body>
-          </Card>
-          <Card>
-            <Card.Header title="Assigned advisor" actions={canAssign ? <div className="flex flex-wrap items-center justify-end gap-2">
+            </Section>
+            <Section title="Assigned advisor" actions={canAssign ? <div className="flex flex-wrap items-center justify-end gap-2">
               <Button size="sm" onClick={startAssignment} disabled={saving || removingBusy}>{reassigning ? 'Reassign advisor' : 'Assign advisor'}</Button>
               {currentAdvisor ? <Button size="sm" variant="danger-quiet" onClick={startRemoval} disabled={saving || removingBusy}>Remove assigned advisor</Button> : null}
-            </div> : undefined} />
-            <Card.Body>
+            </div> : undefined}>
               {advising ? currentAdvisor ? <dl className="grid gap-5 sm:grid-cols-2"><Detail label="Name">{currentAdvisor.fullName}</Detail><Detail label="GUC email"><span className="break-all">{currentAdvisor.email ?? 'Not available'}</span></Detail></dl> : <p className="text-small text-ink-muted">No advisor has been assigned to this student.</p> : <p className="text-small text-ink-muted">Advisor assignment applies to advising students.</p>}
-            </Card.Body>
-          </Card>
-        </div>
+            </Section>
+          </Card.Body>
+        </Card>
       </div>
       <ConfirmDialog
         open={Boolean(canAssign && removing?.studentId === student.id)}
