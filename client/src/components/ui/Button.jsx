@@ -6,16 +6,22 @@ import Spinner from './Spinner.jsx'
 const BASE =
   'relative inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-md border font-medium no-underline ' +
   'transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.97] ' +
-  'disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-50'
+  'disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:cursor-not-allowed'
+
+// Filled buttons turn neutral grey when disabled, so they never read as a soft,
+// pressable version of themselves. Outline and ghost buttons fade instead.
+const FILLED_DISABLED =
+  'disabled:border-line disabled:bg-surface-muted disabled:text-ink-muted aria-disabled:border-line aria-disabled:bg-surface-muted aria-disabled:text-ink-muted'
+const FADED_DISABLED = 'disabled:opacity-50 aria-disabled:opacity-50'
 
 const VARIANTS = {
   // The one ember button per page or dialog.
-  primary: 'border-transparent bg-ember-600 text-white hover:bg-ember-700',
-  dark: 'border-transparent bg-graphite-900 text-white hover:bg-graphite-700',
-  secondary: 'border-line-strong bg-surface text-ink-strong shadow-xs hover:border-line-control hover:bg-surface-sunken',
-  ghost: 'border-transparent bg-transparent text-ink hover:bg-surface-muted hover:text-ink-strong',
-  danger: 'border-transparent bg-crimson-600 text-white hover:bg-crimson-ink',
-  'danger-quiet': 'border-line-strong bg-surface text-crimson-ink hover:border-crimson-300 hover:bg-crimson-50',
+  primary: `border-transparent bg-ember-600 text-white hover:bg-ember-700 ${FILLED_DISABLED}`,
+  dark: `border-transparent bg-graphite-900 text-white hover:bg-graphite-700 ${FILLED_DISABLED}`,
+  secondary: `border-line-strong bg-surface text-ink-strong hover:border-line-control hover:bg-surface-sunken ${FADED_DISABLED}`,
+  ghost: `border-transparent bg-transparent text-ink hover:bg-surface-muted hover:text-ink-strong ${FADED_DISABLED}`,
+  danger: `border-transparent bg-crimson-600 text-white hover:bg-crimson-ink ${FILLED_DISABLED}`,
+  'danger-quiet': `border-line-strong bg-surface text-crimson-ink hover:border-crimson-300 hover:bg-crimson-50 ${FADED_DISABLED}`,
 }
 
 const SIZES = {

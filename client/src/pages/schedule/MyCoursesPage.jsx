@@ -10,7 +10,7 @@ import Detail from '../../components/ui/Detail.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
-import { useMySchedule } from '../../hooks/useMySchedule.js'
+import { useMyCourses } from '../../hooks/useMySchedule.js'
 import { formatTimeRange, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { COURSE_TYPES } from '../../utils/statuses.js'
@@ -84,7 +84,7 @@ function CourseCard({ course }) {
 // course shows its assigned lecture, tutorial and lab (req 33).
 export default function MyCoursesPage() {
   const { user } = useAuth()
-  const { data: schedule, isPending, error, refetch } = useMySchedule()
+  const { data: schedule, isPending, error, refetch } = useMyCourses()
   const [selectedId, setSelectedId] = useState(null)
 
   const term = schedule?.term?.name ?? ''

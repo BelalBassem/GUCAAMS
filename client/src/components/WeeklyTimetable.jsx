@@ -136,7 +136,7 @@ export default function WeeklyTimetable({
           return (
             <div key={slot.slot} role="row" className={cn('grid border-t print:break-inside-avoid', grid, rule)}>
               <div role="rowheader" className={cn('flex flex-col gap-px font-mono text-caption font-medium text-ink-muted', compact ? 'p-2' : 'px-3 py-2.5', print ? 'bg-white' : 'bg-surface-sunken')}>
-                <span className="mb-0.5 font-sans text-[10px] leading-3.5 font-semibold tracking-wider uppercase">Slot {slot.slot}</span>
+                <span className="mb-0.5 font-sans text-overline font-medium">Slot {slot.slot}</span>
                 <span className="text-ink-strong">{slot.start}</span>
                 <span>{slot.end}</span>
               </div>
@@ -160,7 +160,7 @@ export default function WeeklyTimetable({
                     )}
                   >
                     {clash ? (
-                      <span className="inline-flex h-5 items-center gap-1 self-start rounded-sm bg-crimson-600 px-1.5 text-[10.5px] font-semibold tracking-wide text-white uppercase">
+                      <span className="inline-flex h-5 items-center gap-1 self-start rounded-sm bg-crimson-600 px-1.5 text-overline font-semibold text-white">
                         <Icon name="alert" size={12} />
                         Clash
                       </span>
@@ -183,7 +183,7 @@ export default function WeeklyTimetable({
                         disabled={selectable && (selectionBusy || Boolean(session.disabledReason))}
                         disabledReason={session.disabledReason}
                       >
-                        {session.preview ? <span className="text-overline font-semibold tracking-wider text-ink-muted uppercase">Preview</span> : null}
+                        {session.preview ? <span className="text-overline font-semibold text-ink-muted">Preview</span> : null}
                         {editable && session.remaining != null ? <CapacityPill remaining={session.remaining} /> : null}
                         {selectable ? (
                           <span className="flex flex-col gap-1 border-t border-line pt-1">

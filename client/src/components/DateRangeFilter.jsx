@@ -29,29 +29,32 @@ export default function DateRangeFilter({ label = 'Date', value = {}, onChange }
   return (
     <div role="group" aria-label={`${label} between`} className="flex flex-wrap items-center gap-2">
       <span className="text-small font-medium text-ink">{label}</span>
-      <Input
-        size="sm"
-        type="date"
-        className="w-38"
-        aria-label={`${label} from`}
-        aria-describedby={describedBy}
-        invalid={invalid}
-        value={from}
-        max={to || undefined}
-        onChange={(event) => onChange({ from: event.target.value, to })}
-      />
+      {/* The wrappers set the width: the control's own w-full would beat a width class passed to Input. */}
+      <span className="w-38">
+        <Input
+          size="sm"
+          type="date"
+          aria-label={`${label} from`}
+          aria-describedby={describedBy}
+          invalid={invalid}
+          value={from}
+          max={to || undefined}
+          onChange={(event) => onChange({ from: event.target.value, to })}
+        />
+      </span>
       <span className="text-small text-ink-muted">to</span>
-      <Input
-        size="sm"
-        type="date"
-        className="w-38"
-        aria-label={`${label} to`}
-        aria-describedby={describedBy}
-        invalid={invalid}
-        value={to}
-        min={from || undefined}
-        onChange={(event) => onChange({ from, to: event.target.value })}
-      />
+      <span className="w-38">
+        <Input
+          size="sm"
+          type="date"
+          aria-label={`${label} to`}
+          aria-describedby={describedBy}
+          invalid={invalid}
+          value={to}
+          min={from || undefined}
+          onChange={(event) => onChange({ from, to: event.target.value })}
+        />
+      </span>
       {invalid ? (
         <span id={errorId} className="flex items-center gap-1.5 text-caption text-crimson-ink">
           <Icon name="alert-circle" size={14} />

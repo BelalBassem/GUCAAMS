@@ -3,7 +3,7 @@ import { Navigate, useLocation, useParams, useSearchParams } from 'react-router-
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
-import StatusBadge from '../../components/StatusBadge.jsx'
+import WorkflowBadges from '../../components/WorkflowBadges.jsx'
 import StudentTabPanel from '../../components/StudentTabPanel.jsx'
 import Avatar from '../../components/ui/Avatar.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -63,7 +63,7 @@ export default function StudentDetailPage() {
         title={ready ? student.fullName : 'Student details'}
         back={back}
         leading={ready ? <Avatar name={student.fullName} size="lg" /> : undefined}
-        badge={ready && selectedTab !== 'builder' && student.workflowStatus ? <StatusBadge status={student.workflowStatus} /> : undefined}
+        badge={ready && selectedTab !== 'builder' ? <WorkflowBadges values={student.workflowStatuses} /> : undefined}
         meta={ready ? [
           <span key="id" className="font-mono">{student.studentId}</span>,
           student.email,

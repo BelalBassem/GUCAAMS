@@ -4,6 +4,7 @@ import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
+import WorkflowBadges from '../../components/WorkflowBadges.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Avatar from '../../components/ui/Avatar.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -108,7 +109,7 @@ export default function AdvisingStudentsPage() {
     if (values.majorId && String(row.majorId ?? '') !== values.majorId) return false
     if (values.academicStanding && row.academicStanding !== values.academicStanding) return false
     // Match the same advising state shown in the Workflow status column.
-    if (values.scheduleStatus && row.scheduleStatus !== values.scheduleStatus) return false
+    if (values.scheduleStatus && !row.workflowStatuses.includes(values.scheduleStatus)) return false
     if (values.advisingReason && (values.advisingReason === NO_ADVISING_REASON ? Boolean(row.advisingReasons?.length) : !(row.advisingReasons ?? []).includes(values.advisingReason))) return false
     if (values.pendingRequestType && !(row.pendingRequestTypes ?? []).includes(values.pendingRequestType)) return false
     return true
@@ -130,8 +131,8 @@ export default function AdvisingStudentsPage() {
     { key: 'academicStanding', header: 'Academic standing', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
     { key: 'advisor', header: 'Assigned advisor', render: (row) => row.assignedAdvisor?.fullName ?? 'Not assigned' },
     { key: 'advisingReasons', header: 'Advising reason', render: (row) => <span className="whitespace-normal">{(row.advisingReasons ?? []).map((value) => reasonLabels[value] ?? value).join(', ') || 'No current reason — advising classification retained'}</span> },
-    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <StatusBadge status={row.workflowStatus} /> },
-    { key: 'blockingStep', header: 'Blocking step', render: (row) => row.blockingStep || 'None' },
+    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <WorkflowBadges values={row.workflowStatuses} /> },
+    { key: 'blockingStep', header: 'Blocking step', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" /> },
     { key: 'updatedAt', header: 'Last update', sortable: true, render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
   ]
 

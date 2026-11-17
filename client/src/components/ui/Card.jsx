@@ -13,7 +13,7 @@ import { cn } from '../../utils/cn.js'
  */
 export default function Card({ as: Tag = 'section', flush = false, className, children, ...rest }) {
   return (
-    <Tag className={cn('min-w-0 rounded-lg border border-line bg-surface shadow-xs', flush && 'overflow-hidden', className)} {...rest}>
+    <Tag className={cn('min-w-0 rounded-lg border border-line bg-surface', flush && 'overflow-hidden', className)} {...rest}>
       {children}
     </Tag>
   )

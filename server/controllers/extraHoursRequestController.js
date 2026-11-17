@@ -1,6 +1,9 @@
 import Joi from 'joi';
 import mongoose from 'mongoose';
 import Extra, { EXTRA_HOURS_REQUEST_STATUSES } from '../models/extraHoursRequestModel.js';
+import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
+import { settlementOf } from '../config/extraHoursSettlement.js';
+export { settlementOf } from '../config/extraHoursSettlement.js';
 import User from '../models/userModel.js';
 import { readBuilderContext, readBuilderState, advisingError } from './advisingScheduleService.js';
 import { creditSummary } from '../config/advisingEligibility.js';
@@ -121,18 +124,11 @@ export async function quoteExtraHours(draftId, actor, body, session = null, { de
   return { ...result, courses, totalHours, totalCost: courses.reduce((sum, row) => sum + row.subtotal, 0) };
 }
 
-// #86: settlement as far as this model records it. Only the future trusted payment backend writes
-// isPaid; installment deferral, failed, cancelled and refunded settlements (Mariam, #88-#102) have no
-// fields yet, so those filter values are accepted but match no request until that work adds them.
-export function settlementOf(row) {
-  if (row.status !== 'APPROVED') return { settlementOption: null, settlementStatus: null };
-  return row.isPaid === true
-    ? { settlementOption: 'PAY_NOW', settlementStatus: 'PAID' }
-    : { settlementOption: null, settlementStatus: 'AWAITING_PAYMENT_CHOICE' };
+async function chargesFor(rows) {
+  const ids = rows.filter((row) => row.status === 'APPROVED').map((row) => row._id);
+  const charges = ids.length ? await ExtraHoursCharge.find({ request: { $in: ids } }).lean() : [];
+  return new Map(charges.map((charge) => [idOf(charge.request), charge]));
 }
-const NO_MATCH = { _id: { $exists: false } };
-const PAID = { status: 'APPROVED', isPaid: true };
-const UNPAID = { status: 'APPROVED', isPaid: { $ne: true } };
 
 export async function listFilter({ status, search, advisorId, settlementOption, settlementStatus }) {
   const and = [];
@@ -143,18 +139,34 @@ export async function listFilter({ status, search, advisorId, settlementOption, 
     const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     and.push({ student: { $in: await User.distinct('_id', { studentId: pattern }) } });
   }
-  if (settlementOption) and.push(settlementOption === 'PAY_NOW' ? PAID : NO_MATCH);
-  if (settlementStatus) and.push({ PAID, AWAITING_PAYMENT_CHOICE: UNPAID }[settlementStatus] ?? NO_MATCH);
+  if (settlementOption || settlementStatus) {
+    // Resolve only candidate identities and their charges, before pagination and
+    // count. This also handles approved requests whose charge does not exist yet.
+    const candidates = await Extra.find(and.length ? { $and: and } : {})
+      .select('_id status isPaid').lean();
+    const charges = await chargesFor(candidates);
+    const ids = candidates.filter((row) => {
+      const settlement = settlementOf(row, charges.get(idOf(row)));
+      return (!settlementOption || settlement.settlementOption === settlementOption)
+        && (!settlementStatus || settlement.settlementStatus === settlementStatus);
+    }).map((row) => row._id);
+    and.push({ _id: { $in: ids } });
+  }
   // A single condition stays a plain filter; several are combined with $and.
   return and.length > 1 ? { $and: and } : (and[0] ?? {});
 }
-function serialize(row) {
+function serialize(row, charge = null) {
   const person = (value) => value && { id: value._id, fullName: value.fullName, email: value.email, studentId: value.studentId };
   return { id: row._id, draftId: row.draft, student: person(row.student), advisor: person(row.requestedBy),
     academicTerm: row.academicTerm && { id: row.academicTerm._id, name: row.academicTerm.name },
     semesterNumber: row.semesterNumber, courses: row.courses, totalHours: row.totalHours, totalCost: row.totalCost,
     status: row.status, note: row.note, isPaid: row.isPaid === true, paidAt: row.paidAt ?? null, paymentReference: row.paymentReference ?? null,
-    ...settlementOf(row),
+    ...settlementOf(row, charge),
+    paymentMethod: charge?.paymentMethod ?? null,
+    transactionReference: charge?.transactionReference ?? row.paymentReference ?? null,
+    deferredChargeReference: charge?.deferredChargeReference ?? null,
+    installment: charge?.installment?.label ?? null, receiptId: charge?.receipt?.number ?? null,
+    settledAt: charge?.settledAt ?? null, hoursActivated: row.hoursActivated === true || row.isPaid === true,
     graduatingWithinOneYear: row.graduatingWithinOneYear === true, submittedAt: row.createdAt,
     decision: row.decidedAt ? { note: row.responseNote, decidedAt: row.decidedAt, decidedBy: person(row.decidedBy) } : null,
     withdrawnBy: person(row.withdrawnBy) ?? null, withdrawnAt: row.withdrawnAt ?? null };
@@ -164,12 +176,17 @@ async function readDetail(id, actor) {
   if (!raw) throw advisingError(404, 'EXTRA_HOURS_NOT_FOUND', 'Extra-hours request not found');
   if (actor.role !== 'coordinator') await readBuilderContext(raw.draft, actor);
   const populated = await Extra.findById(id).populate(references).lean();
-  const dto = serialize(populated);
+  const charges = await chargesFor([populated]);
+  const dto = serialize(populated, charges.get(idOf(populated)));
   if (raw.status === 'PENDING') {
     try {
       const quote = await quoteExtraHours(raw.draft, actor, { courses: raw.courses.map((row) => ({ courseId: idOf(row.courseId), hours: row.hours })) }, null, { deciding: true });
       dto.canApprove = quoteKey(quote.courses) === quoteKey(raw.courses);
       dto.approvalIssue = dto.canApprove ? null : 'The course hours or price changed. Reject this request and ask the Advisor to submit a new quote.';
+      dto.eligibility = { eligible: dto.canApprove, probation: quote.public.probation,
+        graduatingWithinOneYear: quote.public.graduatingWithinOneYear, standardAllowance: quote.public.standardAllowance,
+        maximumIncrease: quote.public.maximumIncrease, approvedHours: quote.public.approvedHours,
+        remainingRequestableHours: quote.public.remainingRequestableHours, quoteMatches: dto.canApprove };
     } catch (error) { if (!error.status) throw error; dto.canApprove = false; dto.approvalIssue = error.message; }
   }
   return dto;
@@ -206,13 +223,15 @@ export const listDraftExtraHoursRequests = endpoint(async (req, res) => {
   validId(req.params.draftId);
   const { draft } = await readBuilderContext(req.params.draftId, req.user);
   const rows = await Extra.find({ draft: draft._id, student: draft.student, academicTerm: draft.academicTerm }).sort({ createdAt: -1, _id: -1 }).populate(references).lean();
-  res.json({ requests: rows.map(serialize) });
+  const charges = await chargesFor(rows);
+  res.json({ requests: rows.map((row) => serialize(row, charges.get(idOf(row)))) });
 });
 export const listExtraHoursRequests = endpoint(async (req, res) => {
   const { page, limit, ...filters } = validate(listSchema, req.query);
   const filter = await listFilter(filters);
   const [rows, total] = await Promise.all([Extra.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate(references).lean(), Extra.countDocuments(filter)]);
-  res.json({ requests: rows.map(serialize), total, page, limit });
+  const charges = await chargesFor(rows);
+  res.json({ requests: rows.map((row) => serialize(row, charges.get(idOf(row)))), total, page, limit });
 });
 export const getExtraHoursRequest = endpoint(async (req, res) => {
   validId(req.params.id); res.json({ request: await readDetail(req.params.id, req.user) });

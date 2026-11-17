@@ -11,13 +11,13 @@ const STUDENT_VISIBLE = [READY_FOR_STUDENT_REVIEW, PROCESSED];
 
 // Shared by student timetable access and #40–42. Components can mix groups.
 export const advisingScheduleReader = {
-  async read(studentId, academicTermId, session = null) {
+  async read(studentId, academicTermId, session = null, { includeDraft = false } = {}) {
     const saved = await DraftSchedule.findOne({ student: studentId, academicTerm: academicTermId }).session(session).lean();
     if (!saved) return null;
     const draft = normalizeDraft(saved);
     const result = { id: idOf(draft), status: draft.status, revision: draft.revision,
       semesterNumber: draft.semesterNumber, updatedAt: draft.updatedAt, courses: [] };
-    if (!STUDENT_VISIBLE.includes(draft.status)) return result;
+    if (!includeDraft && !STUDENT_VISIBLE.includes(draft.status)) return result;
     const state = await readSeatState(academicTermId, session);
     const ids = new Set([...(draft.mandatoryOfferingIds ?? []), ...(draft.nonMandatoryOfferingIds ?? []),
       ...draft.selectedMeetings.map((row) => row.offeringId)].map(idOf));

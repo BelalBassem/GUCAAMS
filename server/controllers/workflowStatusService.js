@@ -7,10 +7,14 @@ import MandatoryCourseRemovalRequest from '../models/mandatoryCourseRemovalReque
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import SwapRequest from '../models/swapRequestModel.js';
+import ExitExamRequest from '../models/exitExamRequestModel.js';
+import mongoose from 'mongoose';
+import { readSeatState } from '../config/advisingSeats.js';
+import { normalizeDraft, readBuilderState, validateBuilder } from './advisingScheduleService.js';
 import { idOf } from '../config/generatedTimetable.js';
 import { staleReason } from './swapRequestService.js';
 
-// Shared workflow-status derivation (#122; reusable by #6 later). Statuses are calculated
+// Shared workflow-status derivation for profiles, directories, summaries and #122. Statuses are calculated
 // from real records on every call and never stored, so no Advisor can overwrite them.
 // This module only reads: it writes nothing, not even EXPIRED for stale swap requests.
 //
@@ -19,12 +23,12 @@ import { staleReason } from './swapRequestService.js';
 // below is only the order in which statuses are listed.
 
 export const ADVISING_STAGES = Object.freeze(['NOT_STARTED', 'DRAFT', 'REOPENED', 'READY_FOR_STUDENT_REVIEW', 'PROCESSED']);
-export const ADVISING_CONDITIONS = Object.freeze(['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE', 'DEFERRED_TO_NEXT_INSTALLMENT']);
+export const ADVISING_CONDITIONS = Object.freeze(['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE', 'DEFERRED_TO_NEXT_INSTALLMENT', 'READY_TO_PROCESS']);
 export const NORMAL_STAGES = Object.freeze(['SCHEDULE_ASSIGNED', 'NO_SCHEDULE_YET']);
 export const NORMAL_CONDITIONS = Object.freeze(['SWAP_REQUEST_OPEN', 'SWAP_COMPLETED', 'SWAP_WITHDRAWN', 'SWAP_EXPIRED']);
 export const WORKFLOW_STATUSES = Object.freeze([...ADVISING_STAGES, ...ADVISING_CONDITIONS, ...NORMAL_STAGES, ...NORMAL_CONDITIONS]);
-// The only statuses that block an advising schedule's progress (#81). Stages are never blocking steps.
-export const BLOCKING_STEPS = Object.freeze(['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE']);
+// Processing blockers (#81), including a failed validation of a review-ready schedule.
+export const BLOCKING_STEPS = Object.freeze(['CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'AWAITING_PAYMENT_CHOICE', 'SCHEDULE_INVALID']);
 
 const isAdvising = (student) => student.role === 'advising_student';
 const sameId = (first, second) => first != null && second != null && idOf(first) === idOf(second);
@@ -33,18 +37,18 @@ const time = (value) => (value ? new Date(value).getTime() : Number.NaN);
 // The same active-term query the swap expiry check uses (swapRequestService.findStaleOpenRequests).
 export async function readActiveTerm() {
   return AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } })
-    .select('_id name scheduleSwapEnd').lean();
+    .select('_id name scheduleSwapEnd termStart termEnd isArchived').lean();
 }
 
 const emptyBundle = () => ({
   assignments: [], draft: null, latestActivity: null, slotChanges: [], removals: [],
-  extraHours: [], ownSwaps: [], completedSwaps: [],
+  extraHours: [], ownSwaps: [], completedSwaps: [], exitExams: [], validation: null,
 });
 
 // Reads every record the statuses depend on for these students, in batches. Term-scoped
 // records come from the active term only; assignments come from every term so the latest
 // one can be reported separately. Returns Map<studentId, bundle>.
-export async function loadWorkflowRecords(students, activeTerm) {
+export async function loadWorkflowRecords(students, activeTerm, { exitExams: existingExams } = {}) {
   const bundles = new Map(students.map((student) => [idOf(student), emptyBundle()]));
   const bundleOf = (studentId) => bundles.get(idOf(studentId));
   const allIds = students.map((student) => student._id);
@@ -53,7 +57,7 @@ export async function loadWorkflowRecords(students, activeTerm) {
   const termId = activeTerm?._id ?? null;
   const inTerm = (ids) => Boolean(termId) && ids.length > 0;
 
-  const [assignments, drafts, slotChanges, removals, extraHours, swaps] = await Promise.all([
+  const [assignments, drafts, slotChanges, removals, extraHours, swaps, exitExams] = await Promise.all([
     allIds.length
       ? StudentSchedule.find({ student: { $in: allIds } })
         .select('_id student academicTerm major semesterNumber groupNumber tutorialNumber updatedAt')
@@ -61,7 +65,7 @@ export async function loadWorkflowRecords(students, activeTerm) {
       : [],
     inTerm(advisingIds)
       ? DraftSchedule.find({ student: { $in: advisingIds }, academicTerm: termId })
-        .select('_id student status revision updatedAt').lean()
+        .select('_id student academicTerm advisor semesterNumber status revision selectedMeetings mandatoryOfferingIds nonMandatoryOfferingIds bachelorProject updatedAt').lean()
       : [],
     inTerm(advisingIds)
       ? SlotChangeRequest.find({ student: { $in: advisingIds }, academicTerm: termId, status: 'PENDING' })
@@ -82,6 +86,9 @@ export async function loadWorkflowRecords(students, activeTerm) {
         .select('_id student academicTerm major semesterNumber originalAssignment preferences status submittedAt closedAt completion createdAt updatedAt')
         .lean()
       : [],
+    existingExams ?? (advisingIds.length
+      ? ExitExamRequest.find({ student: { $in: advisingIds }, status: 'PENDING' }).select('_id student createdAt updatedAt').lean()
+      : []),
   ]);
 
   const approvedIds = extraHours.filter((request) => request.status === 'APPROVED').map((request) => request._id);
@@ -111,6 +118,7 @@ export async function loadWorkflowRecords(students, activeTerm) {
   }
   for (const request of slotChanges) bundleOf(request.student)?.slotChanges.push(request);
   for (const request of removals) bundleOf(request.student)?.removals.push(request);
+  for (const request of exitExams) bundleOf(request.student)?.exitExams.push(request);
   const chargeByRequest = new Map(charges.map((charge) => [idOf(charge.request), charge]));
   for (const request of extraHours) {
     bundleOf(request.student)?.extraHours.push({ request, charge: chargeByRequest.get(idOf(request)) ?? null });
@@ -185,7 +193,7 @@ const assignmentView = (assignment) => ({
 // stays distinguishable from NO_SCHEDULE_YET / NOT_STARTED, which need a known term.
 export function deriveWorkflowState(student, bundle = emptyBundle(), { activeTerm = null, asOf = new Date() } = {}) {
   const statuses = new Set();
-  const used = [];
+  const used = [student];
   let currentTermAssignment = null;
   let latestAssignment = null;
 
@@ -203,7 +211,7 @@ export function deriveWorkflowState(student, bundle = emptyBundle(), { activeTer
         const deferred = deferredToNextInstallment(entry);
         if (awaiting) statuses.add('AWAITING_PAYMENT_CHOICE');
         if (deferred) statuses.add('DEFERRED_TO_NEXT_INSTALLMENT');
-        if (awaiting || deferred) used.push(entry.request, entry.charge);
+        used.push(entry.request, entry.charge);
       }
     }
   } else {
@@ -230,10 +238,27 @@ export function deriveWorkflowState(student, bundle = emptyBundle(), { activeTer
   }
 
   const workflowStatuses = WORKFLOW_STATUSES.filter((status) => statuses.has(status));
+  const blockingSteps = workflowStatuses.filter((status) => BLOCKING_STEPS.includes(status));
+  // Match #81 even for an inconsistent/cancelled charge whose funding is still unresolved.
+  if (isAdvising(student) && activeTerm && bundle.extraHours.some(({ request }) =>
+    request.status === 'APPROVED' && request.isPaid !== true && request.hoursActivated !== true)
+    && !blockingSteps.includes('AWAITING_PAYMENT_CHOICE')) blockingSteps.push('AWAITING_PAYMENT_CHOICE');
+  if (isAdvising(student) && activeTerm && bundle.draft?.status === 'READY_FOR_STUDENT_REVIEW') {
+    if (bundle.validation?.valid === false) blockingSteps.push('SCHEDULE_INVALID');
+    if (bundle.validation?.valid === true && !blockingSteps.length) workflowStatuses.push('READY_TO_PROCESS');
+  }
+  const pendingRequestTypes = [];
+  if (bundle.slotChanges.length) pendingRequestTypes.push('SLOT_CHANGE');
+  if (bundle.removals.length) pendingRequestTypes.push('MANDATORY_COURSE_REMOVAL');
+  if (bundle.extraHours.some(({ request }) => request.status === 'PENDING')) pendingRequestTypes.push('EXTRA_HOURS');
+  if (bundle.exitExams?.length) pendingRequestTypes.push('EXIT_EXAM');
   const times = used.filter(Boolean).map((record) => time(record.updatedAt ?? record.createdAt)).filter(Number.isFinite);
   return {
     workflowStatuses,
-    blockingSteps: workflowStatuses.filter((status) => BLOCKING_STEPS.includes(status)),
+    blockingSteps,
+    pendingRequestTypes: pendingRequestTypes.length ? pendingRequestTypes : ['NONE'],
+    academicTerm: activeTerm ? { id: idOf(activeTerm), name: activeTerm.name } : null,
+    validationIssues: bundle.validation?.issues ?? [],
     currentTermAssignment,
     latestAssignment,
     updatedAt: times.length ? new Date(Math.max(...times)) : (student.updatedAt ?? null),
@@ -243,11 +268,43 @@ export function deriveWorkflowState(student, bundle = emptyBundle(), { activeTer
 // Convenience for callers: reads the active term and every record once, then derives each
 // student's state. The records are returned too, so callers (e.g. pending-work items) never
 // read them a second time.
-export async function readWorkflowStates(students, { asOf = new Date() } = {}) {
+export async function readWorkflowStates(students, { asOf = new Date(), exitExams } = {}) {
+  students = students.map((student) => student.toObject ? student.toObject() : student);
   const activeTerm = await readActiveTerm();
-  const records = await loadWorkflowRecords(students, activeTerm);
+  const records = await loadWorkflowRecords(students, activeTerm, { exitExams });
+  let sharedSeats;
+  for (const student of students) {
+    const bundle = records.get(idOf(student));
+    if (bundle.draft?.status !== 'READY_FOR_STUDENT_REVIEW') continue;
+    try {
+      const major = student.major?._id ?? student.major;
+      if (!student.isActive || !mongoose.isObjectIdOrHexString(major) || !activeTerm?.termStart || activeTerm.isArchived) {
+        bundle.validation = { valid: false, issues: [{ code: 'SCHEDULE_CONTEXT_INVALID', message: 'An active student, major and valid academic term are required.' }] };
+        continue;
+      }
+      const context = { student: { ...student, major }, draft: normalizeDraft(bundle.draft), term: activeTerm };
+      sharedSeats ??= await readSeatState(activeTerm._id);
+      bundle.validation = validateBuilder(context, await readBuilderState(context, null, { seats: sharedSeats }));
+    } catch (error) {
+      if (!error.status || error.status >= 500) throw error;
+      bundle.validation = { valid: false, issues: [{ code: error.code ?? 'SCHEDULE_CONTEXT_INVALID', message: error.message }] };
+    }
+  }
   const states = new Map(students.map((student) => [
     idOf(student), deriveWorkflowState(student, records.get(idOf(student)), { activeTerm, asOf }),
   ]));
   return { activeTerm, records, states };
+}
+
+// Single-student consumers use exactly the same reads and derivation as directories.
+export async function readWorkflowState(student, options) {
+  const result = await readWorkflowStates([student], options);
+  return result.states.get(idOf(student));
+}
+
+// Preserve scalar fields for older API consumers; current screens use the complete arrays.
+export function workflowResponse(state) {
+  return { ...state, workflowStatus: state.workflowStatuses[0] ?? null,
+    workflowStatusLabel: state.workflowStatuses[0]?.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase()) ?? null,
+    blockingStep: state.blockingSteps[0] ?? null, workflowUpdatedAt: state.updatedAt };
 }

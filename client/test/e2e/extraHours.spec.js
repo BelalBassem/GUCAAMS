@@ -11,7 +11,9 @@ async function fixture(page, { coordinator = false, pending = false, probation =
     assignedAdvisor: { id: id(1), fullName: 'Belal Advisor' }, academicStanding: 'Good Standing', accountStatus: 'ACTIVE' }
   const state = { requests: [], creations: [], decisions: [], queueCalls: [], unknown: [] }
   const request = () => ({ id: requestId, draftId, student: { ...student }, advisor: { id: id(1), fullName: 'Belal Advisor' }, academicTerm: { id: termId, name: 'Winter 2026' },
-    courses: [{ ...course, hours: 2, subtotal: 1600 }], totalHours: 2, totalCost: 1600, status: 'PENDING', isPaid: false, note: '', decision: null, canApprove: true, submittedAt: '2026-11-12T09:00:00Z' })
+    courses: [{ ...course, hours: 2, subtotal: 1600 }], totalHours: 2, totalCost: 1600, status: 'PENDING', isPaid: false, note: '', decision: null, canApprove: true,
+    eligibility: { eligible: true, probation: false, standardAllowance: 30, maximumIncrease: 3, approvedHours: 0, remainingRequestableHours: 3 },
+    submittedAt: '2026-11-12T09:00:00Z' })
   if (pending) state.requests.push(request())
   const builder = () => ({ schedule: { _id: draftId, student: studentId, advisor: id(1), academicTerm: termId, semesterNumber: 6, courses: [], selectedMeetings: [], status: 'DRAFT', revision: 0 },
     preferences: null, creditHours: { selected: 28, standard: 30, allowed: 30, extra: 0, unpaidExtra: state.requests.filter((row) => row.status === 'APPROVED').reduce((sum, row) => sum + row.totalHours, 0), remaining: 2 }, validation: { valid: false, issues: [] } })
@@ -63,9 +65,9 @@ test('Advisor requests partial course hours from builder; persistent history sur
   await expect(dialog).not.toBeVisible()
   expect(state.creations).toEqual([{ courses: [{ courseId: course.courseId, hours: 2 }], note: '' }])
   await page.getByRole('link', { name: 'Extra Hours', exact: true }).click()
-  await expect(page.getByText('Awaiting Coordinator decision · zero usable extra hours.')).toBeVisible()
+  await expect(page.getByText('The hours can’t be used until the Coordinator approves and the student pays or defers.')).toBeVisible()
   await page.reload()
-  await expect(page.getByText('Awaiting Coordinator decision · zero usable extra hours.')).toBeVisible()
+  await expect(page.getByText('The hours can’t be used until the Coordinator approves and the student pays or defers.')).toBeVisible()
   await page.getByRole('button', { name: 'Request extra hours', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('already pending')
   await expect(page.getByRole('button', { name: 'Send request' })).toBeDisabled()
@@ -76,6 +78,7 @@ test('Coordinator queue uses server pagination; required note approves without p
   const state = await fixture(page, { coordinator: true, pending: true })
   await page.goto('/extra-hours-requests?status=PENDING&page=2')
   await page.getByRole('link', { name: "Open Salma Hassan's extra-hours request" }).click()
+  await expect(page.getByRole('region', { name: 'Eligibility checks' })).toContainText('30 hours')
   await expect(page.getByRole('link', { name: 'Open matching schedule' })).toHaveAttribute('href', new RegExp(`draftId=${draftId}`))
   await page.getByRole('button', { name: 'Approve', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -85,12 +88,29 @@ test('Coordinator queue uses server pagination; required note approves without p
   await dialog.getByRole('textbox', { name: 'Response note' }).fill('Approved two extra hours for Networks.')
   await dialog.getByRole('button', { name: 'Approve request' }).click()
   await expect(dialog).not.toBeVisible()
-  await expect(page.getByText('Approved · awaiting the student’s payment choice · zero usable extra hours.')).toBeVisible()
+  await expect(page.getByText('Approved. The hours can’t be used until the student pays or defers.')).toBeVisible()
   await page.reload()
   await expect(page.getByText('Approved two extra hours for Networks.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
   expect(state.queueCalls[0]).toMatchObject({ status: 'PENDING', page: '2', limit: '25' })
   expect(state.decisions).toEqual([{ note: 'Approved two extra hours for Networks.' }]); expect(state.requests[0].isPaid).toBe(false)
+  expect(state.unknown).toEqual([])
+})
+
+test('#84 approved deferral shows the actual settlement, installment and confirmation in detail and draft history', async ({ page }) => {
+  const state = await fixture(page, { coordinator: true, pending: true })
+  state.requests[0] = { ...state.requests[0], status: 'APPROVED', eligibility: null,
+    settlementOption: 'NEXT_INSTALLMENT', settlementStatus: 'DEFERRED_TO_NEXT_INSTALLMENT', hoursActivated: true,
+    deferredChargeReference: 'DEFER-TEST-123', installment: 'Spring 2027 installment', receiptId: 'CONF-123', settledAt: '2026-11-12T10:00:00Z',
+    decision: { note: 'Approved for graduation.', decidedAt: '2026-11-12T09:30:00Z', decidedBy: { fullName: 'Coordinator' } } }
+  for (const path of [`/extra-hours-requests/${requestId}`, `/students/${studentId}/extra-hours`]) {
+    await page.goto(path)
+    await expect(page.getByText('DEFER-TEST-123', { exact: true })).toBeVisible()
+    await expect(page.getByText('Spring 2027 installment', { exact: true })).toBeVisible()
+    await expect(page.getByText('CONF-123', { exact: true })).toBeVisible()
+    await expect(page.getByText('Added to the next installment · the hours are active for the named courses.', { exact: true })).toBeVisible()
+    await expect(page.getByText('Approved · awaiting the student’s payment choice · zero usable extra hours.', { exact: true })).toHaveCount(0)
+  }
   expect(state.unknown).toEqual([])
 })
 

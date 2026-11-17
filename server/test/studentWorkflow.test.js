@@ -6,6 +6,15 @@ import Major from '../models/majorModel.js';
 import Course from '../models/courseModel.js';
 import StudentSchedule from '../models/studentScheduleModel.js';
 import LegacySchedule from '../models/scheduleModel.js';
+import AcademicTerm from '../models/termModel.js';
+import DraftSchedule from '../models/draftScheduleModel.js';
+import ScheduleActivity from '../models/scheduleActivityModel.js';
+import SlotChangeRequest from '../models/slotChangeRequestModel.js';
+import MandatoryCourseRemovalRequest from '../models/mandatoryCourseRemovalRequestModel.js';
+import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
+import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
+import ExitExamRequest from '../models/exitExamRequestModel.js';
+import SwapRequest from '../models/swapRequestModel.js';
 import { getMyProfile, listStudents, getStudentDetails } from '../controllers/userController.js';
 import { listAdvisingStudents, getAdvisingStudent, getFilterOptions } from '../controllers/advisingStudentController.js';
 import { overviewAdvisingEvidence } from '../../client/src/utils/advisingEvidence.js';
@@ -41,6 +50,7 @@ function response() {
 const fail = (error) => { throw error; };
 const assigned = { workflowStatus: 'SCHEDULE_ASSIGNED', workflowStatusLabel: 'Schedule Assigned' };
 const unassigned = { workflowStatus: 'NO_SCHEDULE_YET', workflowStatusLabel: 'No Schedule Yet' };
+const notStarted = { workflowStatus: 'NOT_STARTED', workflowStatusLabel: 'Not Started' };
 function assertWorkflow(row, expected) {
   assert.equal(row.workflowStatus, expected.workflowStatus);
   assert.equal(row.workflowStatusLabel, expected.workflowStatusLabel);
@@ -48,7 +58,7 @@ function assertWorkflow(row, expected) {
 }
 function fixture(t) {
   const major = { _id: id(), name: 'Computer Science and Engineering' };
-  const term = { _id: id(), name: 'Winter 2027' };
+  const term = { _id: id(), name: 'Winter 2027', isActive: true, isArchived: false };
   const userUpdatedAt = new Date('2026-10-01T00:00:00Z');
   const student = { _id: id(), fullName: 'Assigned Normal', email: 'assigned@student.guc.edu.eg', studentId: '61-0001',
     role: 'normal_student', isActive: true, major, currentSemester: 7, gpa: 87 / 30, academicStanding: 'Good Standing', updatedAt: userUpdatedAt };
@@ -63,6 +73,10 @@ function fixture(t) {
   // Deliberately unsorted to exercise the latest-assignment lookup.
   const schedules = [{ ...latest, _id: id(), academicTerm: id(), groupNumber: 1, updatedAt: userUpdatedAt }, latest];
   const courses = [];
+  const workflowRows = new Map([DraftSchedule, ScheduleActivity, SlotChangeRequest, MandatoryCourseRemovalRequest,
+    ExtraHoursRequest, ExtraHoursCharge, ExitExamRequest, SwapRequest].map((model) => [model, []]));
+  t.mock.method(AcademicTerm, 'findOne', () => query([term], { one: true }));
+  for (const [model, rows] of workflowRows) t.mock.method(model, 'find', (filter) => query(rows.filter((row) => matches(row, filter))));
   t.mock.method(Course, 'find', (filter) => query(courses.filter((row) => matches(row, filter))));
   t.mock.method(User, 'find', (filter) => query(users.filter((row) => matches(row, filter))));
   t.mock.method(User, 'findOne', (filter) => query(users.filter((row) => matches(row, filter)), { one: true }));
@@ -75,7 +89,7 @@ function fixture(t) {
   for (const method of ['find', 'findOne']) t.mock.method(LegacySchedule, method, () => {
     throw new Error('Workflow APIs must not read legacy Schedule records');
   });
-  return { users, major, term, schedules, courses, latest, find, findOne };
+  return { users, major, term, schedules, courses, latest, find, findOne, workflowRows };
 }
 
 test('probation overview omits current-semester courses for both student detail APIs', async (t) => {
@@ -124,7 +138,7 @@ test('overview retains supporting older courses and excludes current courses acr
   assert.deepEqual(overviewAdvisingEvidence(undefined), []);
 });
 
-test('student directory derives binary workflow from generated assignments, ignoring stale user status', async (t) => {
+test('student directory derives active-term assignments and advising state, ignoring stale user status', async (t) => {
   const f = fixture(t);
   const res = response();
   await listStudents({ query: {} }, res);
@@ -132,8 +146,8 @@ test('student directory derives binary workflow from generated assignments, igno
   for (const user of f.users.slice(0, 3)) {
     const row = res.body.find((entry) => entry.id === user._id);
     assert.equal(row.gpa, user.gpa);
-    assertWorkflow(row, user === f.users[0] ? assigned : unassigned);
-    assert.equal(row.updatedAt, user === f.users[0] ? f.latest.updatedAt : user.updatedAt);
+    assertWorkflow(row, user === f.users[0] ? assigned : user.role === 'advising_student' ? notStarted : unassigned);
+    assert.equal(new Date(row.updatedAt).getTime(), new Date(user === f.users[0] ? f.latest.updatedAt : user.updatedAt).getTime());
   }
   const filter = f.find.mock.calls[0].arguments[0];
   assert.deepEqual(Object.keys(filter), ['student']);
@@ -153,7 +167,7 @@ test('directory filters accept workflow codes, display labels and the existing n
     const res = response();
     await listStudents({ query: { workflowStatus } }, res);
     assert.equal(res.statusCode, 200);
-    assert.equal(res.body.length, 2);
+    assert.equal(res.body.length, 1);
     res.body.forEach((row) => assertWorkflow(row, unassigned));
   }
   const invalid = response();
@@ -184,13 +198,13 @@ test('profiles agree with the student directory for both student roles and omit 
     await getMyProfile({ user: { ...user, major: user.major._id, populate } }, res);
     if (user.role === 'staff') assert.equal(Object.hasOwn(res.body, 'workflowStatus'), false);
     else {
-      assertWorkflow(res.body, index === 0 ? assigned : unassigned);
+      assertWorkflow(res.body, index === 0 ? assigned : user.role === 'advising_student' ? notStarted : unassigned);
       assert.equal(res.body.gpa, user.gpa);
       assert.equal(res.body.academicStanding, user.academicStanding);
     }
     assert.equal(populate.mock.callCount(), user.role === 'advising_student' ? 1 : 0);
   }
-  assert.equal(f.findOne.mock.callCount(), 3, 'Non-students do not query assignment status');
+  assert.equal(f.find.mock.callCount(), 3, 'Profiles use the shared batch assignment reader');
 });
 
 test('student details expose the latest generated group/tutorial assignment or an explicit empty state', async (t) => {
@@ -200,7 +214,7 @@ test('student details expose the latest generated group/tutorial assignment or a
     await getStudentDetails({ params: { id: user._id } }, res);
     assert.equal(res.body.gpa, user.gpa);
     assert.equal(res.body.academicStanding, user.academicStanding);
-    assertWorkflow(res.body, index === 0 ? assigned : unassigned);
+    assertWorkflow(res.body, index === 0 ? assigned : user.role === 'advising_student' ? notStarted : unassigned);
     if (index === 0) {
       assert.equal(res.body.schedule.id, f.latest._id);
       assert.deepEqual(res.body.schedule.term, { id: f.term._id, name: f.term.name });
@@ -216,7 +230,7 @@ test('student details expose the latest generated group/tutorial assignment or a
   assert.equal(missing.statusCode, 404);
 });
 
-test('advising views share assignment workflow while preserving their separate advising-stage field', async (t) => {
+test('advising views ignore legacy assignments and stored stage labels', async (t) => {
   const f = fixture(t);
   const advising = f.users[2];
   for (const hasAssignment of [false, true]) {
@@ -226,8 +240,8 @@ test('advising views share assignment workflow while preserving their separate a
     const details = response();
     await getAdvisingStudent({ params: { id: advising._id } }, details, fail);
     for (const row of [list.body.students[0], details.body.student]) {
-      assertWorkflow(row, hasAssignment ? assigned : unassigned);
-      assert.equal(row.scheduleStatus, 'Draft');
+      assertWorkflow(row, notStarted);
+      assert.equal(row.scheduleStatus, 'NOT_STARTED');
       assert.equal(row.gpa, advising.gpa);
       assert.equal(row.academicStanding, advising.academicStanding);
     }

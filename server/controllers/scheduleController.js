@@ -14,15 +14,15 @@ const handle = (error, res, next) => error.status ? res.status(error.status).jso
 
 export async function advisingStudentView(student, viewer, academicTermId) {
   const self = String(student._id) === String(viewer._id);
-  if (!self && viewer.role !== 'coordinator' && !(viewer.role === 'advisor'
+  if (!self && !['coordinator', 'administrator'].includes(viewer.role) && !(viewer.role === 'advisor'
     && String(student.assignedAdvisor) === String(viewer._id))) readError(403, 'Only the assigned Advisor or a Coordinator can view this advising schedule');
   if (academicTermId != null && !mongoose.isObjectIdOrHexString(academicTermId)) readError(400, 'Invalid academic term ID');
   const term = academicTermId ? await AcademicTerm.findById(academicTermId).lean()
     : await AcademicTerm.findOne({ isActive: true, isArchived: { $ne: true } }).lean();
   if (!term) readError(404, 'No active academic term found');
-  const schedule = await advisingScheduleReader.read(student._id, term._id);
+  const schedule = await advisingScheduleReader.read(student._id, term._id, null, { includeDraft: !self });
   // Ready (#80) or final (#81). A reopened schedule is a Draft again and stays hidden (#82).
-  if (!schedule || ![READY_FOR_STUDENT_REVIEW, PROCESSED].includes(schedule.status)) readError(404, 'No schedule is ready for student review');
+  if (!schedule || (self && ![READY_FOR_STUDENT_REVIEW, PROCESSED].includes(schedule.status))) readError(404, 'No schedule is ready for student review');
   const processed = schedule.status === PROCESSED;
   const courses = schedule.courses.map((course) => ({ ...course,
     details: Object.fromEntries(Object.entries(course.components).map(([type, component]) => [type,
@@ -40,7 +40,7 @@ export async function getMyRegisteredCourses(req, res, next) {
     if (req.user.role === 'advising_student') {
       const view = await advisingStudentView(req.user, req.user, req.query?.academicTermId);
       return res.json({ totalCreditHours: view.courses.reduce((total, course) => total + course.creditHours, 0),
-        courses: view.courses, term: view.term.name });
+        courses: view.courses, term: view.term.name, academicTerm: view.term, status: view.status, processed: view.processed, updatedAt: view.updatedAt });
     }
     const { term, courses } = await readAssignedSchedule(req.user._id);
     return res.json({ totalCreditHours: courses.reduce((total, course) => total + course.creditHours, 0), courses, term: term.name });

@@ -124,9 +124,11 @@ test('#41 - the advisor and the deciding staff member are filled in', async (t) 
 
 // ---- #42
 
-function setupWithdraw(t, { own = true, current = 'PENDING', stillPending = false, notifyFails = false, advisor = ADVISOR } = {}) {
+function setupWithdraw(t, { own = true, current = 'PENDING', stillPending = false, notifyFails = false, advisor = ADVISOR, currentAdvisor = advisor, advisorActive = true } = {}) {
   t.mock.method(mongoose, 'startSession', async () => ({ withTransaction: async (work) => work(), endSession: async () => {} }));
   t.mock.method(User, 'findOneAndUpdate', () => query(ME));
+  t.mock.method(User, 'findById', () => query({ ...ME, assignedAdvisor: currentAdvisor }));
+  t.mock.method(User, 'findOne', (filter) => query(advisorActive && currentAdvisor && String(filter._id) === String(currentAdvisor) ? { _id: currentAdvisor } : null));
   const updates = [];
   t.mock.method(SlotChangeRequest, 'exists', (filter) => query(filter._id ? (own ? { _id: REQUEST } : null) : (stillPending ? { _id: oid(60) } : null)));
   t.mock.method(SlotChangeRequest, 'findOneAndUpdate', (filter, update) => {
@@ -223,6 +225,21 @@ test('#119 - a request without an advisor notifies nobody on withdrawal', async 
   const res = await withdraw();
   assert.equal(res.statusCode, 200);
   assert.equal(notifications.length, 0);
+});
+
+test('#119 - withdrawal notifies the current Advisor after reassignment, preserving the request history', async (t) => {
+  const replacement = oid(88);
+  const { notifications } = setupWithdraw(t, { currentAdvisor: replacement });
+  await withdraw();
+  assert.equal(notifications.length, 1);
+  assert.equal(String(notifications[0].recipient), String(replacement));
+  assert.notEqual(String(notifications[0].recipient), String(ADVISOR));
+});
+
+test('#119 - an inactive or removed current Advisor receives no withdrawal notification', async (t) => {
+  const { notifications } = setupWithdraw(t, { advisorActive: false });
+  assert.equal((await withdraw()).statusCode, 200);
+  assert.deepEqual(notifications, []);
 });
 
 test('#42 - a failed notification does not undo the withdrawal', async (t) => {

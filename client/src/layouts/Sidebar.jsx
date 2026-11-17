@@ -3,7 +3,6 @@ import Icon from '../components/ui/Icon.jsx'
 import { useAuth } from '../hooks/useAuth.js'
 import { sidebarFor } from '../routes/routeConfig.js'
 import { cn } from '../utils/cn.js'
-import { ROLE_LABELS } from '../utils/roles.js'
 import BrandMark from './BrandMark.jsx'
 
 // Left navigation. Its items come from routes/routeConfig.js, filtered by the
@@ -22,19 +21,10 @@ export default function Sidebar() {
         </div>
       </div>
 
-      <div className="mx-1 flex items-center gap-2 rounded-lg border border-graphite-700 bg-graphite-800 px-2.5 py-2 text-caption text-side-muted">
-        <Icon name="user-check" />
-        <span>
-          Signed in as
-          <br />
-          <strong className="text-small font-medium text-white">{ROLE_LABELS[user.role]}</strong>
-        </span>
-      </div>
-
       <div className="flex flex-col gap-5.5 overflow-y-auto">
         {groups.map((group) => (
           <div key={group.label} className="flex flex-col gap-0.5">
-            <p className="px-2.5 pb-1.5 text-overline font-semibold tracking-widest text-side-muted uppercase">{group.label}</p>
+            <p className="px-2.5 pb-1 text-caption font-medium text-side-muted">{group.label}</p>
             {group.items.map((item) => (
               <NavLink
                 key={item.path}

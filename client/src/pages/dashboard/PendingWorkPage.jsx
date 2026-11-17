@@ -18,7 +18,7 @@ import { STUDENT_TYPE_LABELS } from '../../utils/roles.js'
 import { PENDING_ACTION_BY, pendingRequestTypeLabel, statusLabel } from '../../utils/statuses.js'
 
 // Pending-work dashboard (Loay; req 122). Coordinator only; meant as the Coordinator's
-// landing page. Requests awaiting action and students held by a blocking step, grouped by
+// landing page. Requests awaiting action and student workflow states, grouped by
 // request type, student type or Advisor (the grouping lives in the URL). Every status is
 // calculated by the server and only shown here. Each item links to the page where it is
 // resolved, when that page is open to the Coordinator.
@@ -65,7 +65,7 @@ function groupItems(items, grouping) {
 function groupStudents(students, grouping) {
   if (grouping === BY_STUDENT_TYPE) return groupRows(students, (student) => student.studentType, (student) => studentTypeGroup(student.studentType))
   if (grouping === BY_ADVISOR) return groupRows(students, (student) => student.advisor?.id, (student) => student.advisor?.fullName ?? 'No assigned Advisor')
-  return groupRows(students, (student) => student.blockingSteps[0], (student) => `Blocked by: ${statusLabel(student.blockingSteps[0])}`)
+  return groupRows(students, (student) => student.blockingSteps[0], (student) => student.blockingSteps.length ? `Blocked by: ${statusLabel(student.blockingSteps[0])}` : 'No blocking step')
 }
 
 function Stat({ icon, label, value, help }) {
@@ -221,6 +221,7 @@ export default function PendingWorkPage() {
   const data = query.data
   const items = data?.items ?? []
   const blocked = (data?.students ?? []).filter((student) => student.blockingSteps.length > 0)
+  const students = data?.students ?? []
   const unlinked = data?.unlinkedItems ?? []
   const forCoordinator = items.filter((item) => COORDINATOR_ACTION.includes(item.actionBy)).length
 
@@ -280,13 +281,13 @@ export default function PendingWorkPage() {
 
         <section className="flex flex-col gap-3" aria-labelledby="blocked-students">
           <h2 id="blocked-students" className="text-section font-semibold text-ink-strong">
-            Students with a blocking step
+            All students and workflow statuses
           </h2>
-          {blocked.length ? (
-            groupStudents(blocked, grouping).map((group) => (
+          {students.length ? (
+            groupStudents(students, grouping).map((group) => (
               <DataTable
                 key={group.key}
-                caption={`${group.label}: students with a blocking step`}
+                caption={`${group.label}: student workflows`}
                 toolbar={
                   <>
                     <span className="text-section font-semibold text-ink-strong">{group.label}</span>
@@ -299,8 +300,8 @@ export default function PendingWorkPage() {
               />
             ))
           ) : (
-            <Alert tone="success" title="No student is blocked.">
-              No schedule is held by a pending change request, approval or payment choice.
+            <Alert tone="info" title="No students to show.">
+              Student workflow statuses will appear here when student accounts are available.
             </Alert>
           )}
         </section>

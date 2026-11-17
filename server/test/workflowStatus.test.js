@@ -12,6 +12,7 @@ import MandatoryCourseRemovalRequest from '../models/mandatoryCourseRemovalReque
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import ExtraHoursCharge, { SETTLEMENT_STATUSES } from '../models/extraHoursChargeModel.js';
 import SwapRequest from '../models/swapRequestModel.js';
+import ExitExamRequest from '../models/exitExamRequestModel.js';
 // Mariam's real settlement rule. Safe here: the module only reads gateway keys inside its
 // functions, makes no network call at import, and req90.test.js already imports it.
 import { assertChoosable } from '../controllers/extraHoursPaymentService.js';
@@ -59,7 +60,7 @@ const swap = (id, extra = {}) => ({
 
 // ---------- mocked models ----------
 const MODELS = [AcademicTerm, StudentSchedule, DraftSchedule, ScheduleActivity, SlotChangeRequest,
-  MandatoryCourseRemovalRequest, ExtraHoursRequest, ExtraHoursCharge, SwapRequest];
+  MandatoryCourseRemovalRequest, ExtraHoursRequest, ExtraHoursCharge, SwapRequest, ExitExamRequest];
 const WRITE_METHODS = ['create', 'insertMany', 'updateOne', 'updateMany', 'findOneAndUpdate', 'findByIdAndUpdate',
   'bulkWrite', 'deleteOne', 'deleteMany', 'findOneAndDelete', 'findByIdAndDelete', 'replaceOne', 'findOneAndReplace'];
 
@@ -111,7 +112,7 @@ function installModels(t, data = {}) {
     AcademicTerm: data.terms ?? [], StudentSchedule: data.assignments ?? [], DraftSchedule: data.drafts ?? [],
     ScheduleActivity: data.activities ?? [], SlotChangeRequest: data.slotChanges ?? [],
     MandatoryCourseRemovalRequest: data.removals ?? [], ExtraHoursRequest: data.extraHours ?? [],
-    ExtraHoursCharge: data.charges ?? [], SwapRequest: data.swaps ?? [],
+    ExtraHoursCharge: data.charges ?? [], SwapRequest: data.swaps ?? [], ExitExamRequest: data.exitExams ?? [],
   };
   for (const model of MODELS) {
     const name = model.modelName;
@@ -200,14 +201,14 @@ test('13-16: the own request gives SWAP_REQUEST_OPEN, SWAP_COMPLETED, SWAP_WITHD
   }
 });
 
-test('17: exactly the 15 agreed statuses, no READY_TO_PROCESS, and exactly three blocking steps', () => {
+test('17: validated readiness and schedule-validation blockers extend the shared status vocabulary', () => {
   assert.deepEqual([...WORKFLOW_STATUSES].sort(), [
     'AWAITING_PAYMENT_CHOICE', 'CHANGE_REQUEST_PENDING', 'DEFERRED_TO_NEXT_INSTALLMENT', 'DRAFT', 'NOT_STARTED',
-    'NO_SCHEDULE_YET', 'PENDING_APPROVAL', 'PROCESSED', 'READY_FOR_STUDENT_REVIEW', 'REOPENED', 'SCHEDULE_ASSIGNED',
+    'NO_SCHEDULE_YET', 'PENDING_APPROVAL', 'PROCESSED', 'READY_FOR_STUDENT_REVIEW', 'READY_TO_PROCESS', 'REOPENED', 'SCHEDULE_ASSIGNED',
     'SWAP_COMPLETED', 'SWAP_EXPIRED', 'SWAP_REQUEST_OPEN', 'SWAP_WITHDRAWN',
   ]);
-  assert.equal(WORKFLOW_STATUSES.includes('READY_TO_PROCESS'), false);
-  assert.deepEqual([...BLOCKING_STEPS].sort(), ['AWAITING_PAYMENT_CHOICE', 'CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL']);
+  assert.equal(WORKFLOW_STATUSES.includes('READY_TO_PROCESS'), true);
+  assert.deepEqual([...BLOCKING_STEPS].sort(), ['AWAITING_PAYMENT_CHOICE', 'CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL', 'SCHEDULE_INVALID']);
 });
 
 // ---------- 2. Multiple simultaneous statuses and blockers ----------
@@ -312,10 +313,10 @@ test('24: without an active term no stage is claimed for either type; the latest
   assert.deepEqual(advisingState.blockingSteps, []);
 });
 
-test('25: without an active term the loader runs only the assignment query', async (t) => {
+test('25: without an active term only assignments and term-independent exit exams are read', async (t) => {
   const calls = installModels(t, { assignments: [assignment('ss-old', { _id: OLD_TERM._id, name: OLD_TERM.name })] });
   const records = await loadWorkflowRecords([normal(), advising()], null);
-  assert.deepEqual(calls.reads.map((read) => read.model), ['StudentSchedule']);
+  assert.deepEqual(calls.reads.map((read) => read.model), ['StudentSchedule', 'ExitExamRequest']);
   assert.equal(records.get('nor-1').assignments.length, 1);
   assert.deepEqual(calls.writes, []);
 });

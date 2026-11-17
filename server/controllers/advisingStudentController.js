@@ -2,8 +2,7 @@ import Joi from 'joi';
 import mongoose from 'mongoose';
 import User, { ADVISING_REASONS, PENDING_REQUEST_TYPES, closedAdvisorHistory } from '../models/userModel.js';
 import Major from '../models/majorModel.js';
-import StudentSchedule from '../models/studentScheduleModel.js';
-import { getWorkflowState } from './userController.js';
+import { readWorkflowStates, workflowResponse } from './workflowStatusService.js';
 import { readAdvisingCourseEvidence } from './studentStandingService.js';
 import { ACADEMIC_STANDINGS, normalizeAcademicStanding } from '../config/studentGpa.js';
 import { notifyUser } from '../config/notifications.js';
@@ -207,7 +206,7 @@ export async function unassignAdvisor(req, res, next) {
 // #51 - ?search= matches part of the student ID, full name or GUC email, ignoring case
 // #52 - ?advisorId= (id, "me" or "none"), majorId, advisingReason, academicStanding, scheduleStatus and pendingRequestType.
 // All given filters and the search must match. scheduleStatus matches the calculated status shown in the
-// list (#6's getWorkflowState), so the filter and the status column always agree.
+// list's shared workflow reader, so the filter and the status column always agree.
 export async function listAdvisingStudents(req, res, next) {
   const { error, value } = listQuerySchema.validate(req.query);
   if (error) return res.status(400).json({ error: error.details[0].message });
@@ -225,13 +224,13 @@ export async function listAdvisingStudents(req, res, next) {
   // Array fields match when they contain the value
   if (value.advisingReason === 'NO_CURRENT_REASON') conditions.push({ $or: [{ advisingReasons: { $size: 0 } }, { advisingReasons: { $exists: false } }] });
   else if (value.advisingReason) conditions.push({ advisingReasons: value.advisingReason });
-  if (value.pendingRequestType) conditions.push({ pendingRequestTypes: value.pendingRequestType });
 
   try {
     const students = await findAdvisingStudents({ $and: conditions });
     // The status is calculated, not stored, so it is filtered after it is worked out
     const status = value.scheduleStatus ? toStatusCode(value.scheduleStatus) : null;
-    return res.json({ students: status ? students.filter((student) => student.workflowStatus === status) : students });
+    return res.json({ students: students.filter((student) => (!status || student.workflowStatuses.includes(status))
+      && (!value.pendingRequestType || student.pendingRequestTypes.includes(value.pendingRequestType))) });
   } catch (listError) {
     return next(listError);
   }
@@ -264,20 +263,10 @@ async function findAdvisingStudents(filter) {
     .populate('assignedAdvisor', 'fullName email')
     .sort({ fullName: 1 });
 
-  // Same schedule lookup as #6, so the shared workflow state is calculated from the same input
-  const schedules = await StudentSchedule.find({
-    student: { $in: students.map((student) => student._id) },
-  })
-    .select('student updatedAt')
-    .sort({ updatedAt: -1 });
-  const scheduleByStudent = new Map();
-  for (const schedule of schedules) {
-    const key = String(schedule.student);
-    if (!scheduleByStudent.has(key)) scheduleByStudent.set(key, schedule);
-  }
+  const { states } = await readWorkflowStates(students);
 
   return students.map((student) => {
-    const { workflowStatus, workflowStatusLabel, blockingStep } = getWorkflowState(student, scheduleByStudent.get(String(student._id)));
+    const workflow = workflowResponse(states.get(String(student._id)));
     return {
       id: student._id,
       fullName: student.fullName,
@@ -293,14 +282,10 @@ async function findAdvisingStudents(filter) {
       standingConfigurationIssues: student.standingConfigurationIssues ?? [],
       accountStatus: student.isActive ? 'ACTIVE' : 'INACTIVE',
       // The separate advising-stage field, kept as it is; the status column and the #52 filter use workflowStatus
-      scheduleStatus: student.scheduleStatus ?? null,
+      scheduleStatus: workflow.workflowStatus,
       assignedAdvisor: serializePerson(student.assignedAdvisor),
       advisingReasons: student.advisingReasons ?? [],
-      pendingRequestTypes: student.pendingRequestTypes ?? [],
-      workflowStatus,
-      workflowStatusLabel,
-      blockingStep,
-      updatedAt: student.updatedAt,
+      ...workflow,
     };
   });
 }
@@ -319,7 +304,7 @@ export async function getFilterOptions(req, res, next) {
       advisingReasons: ADVISING_REASONS.map((value) => ({ value, label: ADVISING_REASON_LABELS[value] })),
       academicStandings: Object.entries(ACADEMIC_STANDINGS).map(([value, label]) => ({ value, label })),
       // The calculated statuses advising students currently have, as shown in the list
-      scheduleStatuses: [...new Set(students.map((student) => student.workflowStatusLabel).filter(Boolean))].sort(),
+      scheduleStatuses: [...new Set(students.flatMap((student) => student.workflowStatuses))].sort(),
       pendingRequestTypes: PENDING_REQUEST_TYPES.map((value) => ({ value, label: PENDING_REQUEST_TYPE_LABELS[value] })),
     });
   } catch (error) {

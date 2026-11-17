@@ -1,6 +1,7 @@
 import { majorCode } from '../utils/formatters.js'
 import { STUDENT_TYPES } from '../utils/roles.js'
-import { ACCOUNT_STATUS, ADVISING_STATUS, statusLabel } from '../utils/statuses.js'
+import { ACCOUNT_STATUS, statusLabel } from '../utils/statuses.js'
+import { workflowFields } from '../utils/workflow.js'
 import apiClient from './apiClient.js'
 import { toRole, toStatus } from './authService.js'
 
@@ -14,8 +15,8 @@ import { toRole, toStatus } from './authService.js'
 //       studentType ('NORMAL' | 'ADVISING'), major (code), majorId, currentSemester,
 //       academicStanding,   an ACADEMIC_STANDING value
 //       assignedAdvisor,    { id, fullName, email }, or null (always null for a normal student)
-//       workflowStatus,     normal students use the server's assignment state; advising students show NOT_STARTED
-//       blockingStep,       text, or null
+//       workflowStatuses,   every current stage and condition from the server
+//       blockingSteps,      every unresolved step
 //       accountStatus ('ACTIVE' | 'INACTIVE'), updatedAt (ISO) }
 
 const toStudent = (student) => ({
@@ -34,10 +35,9 @@ const toStudent = (student) => ({
   classificationHistory: student.classificationHistory ?? [],
   standingConfigurationIssues: student.standingConfigurationIssues ?? [],
   assignedAdvisor: student.assignedAdvisor ? { ...student.assignedAdvisor, id: String(student.assignedAdvisor.id) } : null,
-  workflowStatus: student.studentType === STUDENT_TYPES.ADVISING ? ADVISING_STATUS.NOT_STARTED : toStatus(student.workflowStatus),
-  blockingStep: student.blockingStep,
+  ...workflowFields(student),
   accountStatus: student.accountStatus,
-  updatedAt: student.updatedAt,
+  updatedAt: student.workflowUpdatedAt ?? student.updatedAt,
 })
 
 // GET /users/students
@@ -72,8 +72,6 @@ const toAdvisingStudent = (student) => ({
   ...toStudent({ ...student, studentType: STUDENT_TYPES.ADVISING, accountStatus: null }),
   advisingReasons: student.advisingReasons ?? [],
   pendingRequestTypes: student.pendingRequestTypes ?? [],
-  // Advising workflow is not implemented; its filter matches the displayed status.
-  scheduleStatus: statusLabel(ADVISING_STATUS.NOT_STARTED),
 })
 
 // GET /advising-students
@@ -121,7 +119,7 @@ export async function getAdvisingFilterOptions() {
     majors: data.majors.map((major) => ({ value: String(major.id), label: majorCode(major.name) })),
     advisingReasons: data.advisingReasons ?? [],
     academicStandings: data.academicStandings ?? [],
-    scheduleStatuses: [{ value: statusLabel(ADVISING_STATUS.NOT_STARTED), label: statusLabel(ADVISING_STATUS.NOT_STARTED) }],
+    scheduleStatuses: (data.scheduleStatuses ?? []).map((value) => ({ value: toStatus(value), label: statusLabel(toStatus(value)) })),
     pendingRequestTypes: data.pendingRequestTypes,
   }
 }
