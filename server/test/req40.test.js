@@ -54,6 +54,7 @@ function setup(t, { term = activeTerm(), schedule = reviewSchedule(), student = 
   t.mock.method(OfferingTermLock, 'init', async () => {});
   t.mock.method(OfferingTermLock, 'updateOne', async () => ({ matchedCount: 1 }));
   t.mock.method(User, 'findById', (id) => query(String(id) === String(STUDENT) ? studentDoc : String(id) === String(ADVISOR) ? advisorDoc : null));
+  t.mock.method(User, 'findOne', (filter) => query(String(filter._id) === String(ADVISOR) ? advisorDoc : null));
   t.mock.method(User, 'findOneAndUpdate', () => query(studentDoc));
   t.mock.method(AcademicTerm, 'findOne', () => query(term));
   t.mock.method(advisingScheduleReader, 'read', async () => schedule);

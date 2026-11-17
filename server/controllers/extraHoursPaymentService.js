@@ -6,6 +6,7 @@ import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import { createCheckout, findTransactionByReference, getTransaction } from '../config/paymentGateway.js';
 import { debitWallet } from './walletService.js';
+import { settlementOf } from '../config/extraHoursSettlement.js';
 
 // Extra-hours settlement (Mariam, #88, #90-#94, #97-#102). The charge for an approved
 // request is created the first time it is needed, so Mazen's approval code (#87)
@@ -64,8 +65,7 @@ export function toChargeView(request, charge = null) {
     totalHours: request.totalHours,
     totalAmount: request.totalCost,
     approval: { note: request.responseNote ?? null, decidedAt: request.decidedAt ?? null },
-    settlementOption: charge?.settlementOption ?? null,
-    settlementStatus: charge?.settlementStatus ?? 'AWAITING_PAYMENT_CHOICE',
+    ...settlementOf(request, charge),
     paymentMethod: charge?.paymentMethod ?? null,
     transactionReference: charge?.transactionReference ?? null,
     deferredChargeReference: charge?.deferredChargeReference ?? null,

@@ -4,6 +4,8 @@ import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
+import WorkflowBadges from '../../components/WorkflowBadges.jsx'
+import { workflowText } from '../../utils/workflow.js'
 import Alert from '../../components/ui/Alert.jsx'
 import Avatar from '../../components/ui/Avatar.jsx'
 import Badge from '../../components/ui/Badge.jsx'
@@ -11,7 +13,7 @@ import Button from '../../components/ui/Button.jsx'
 import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
 import { getStudents } from '../../services/studentService.js'
 import { STUDENT_TYPES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
-import { ACCOUNT_STATUS, ACADEMIC_STANDING, ADVISING_STATUS, NORMAL_STATUS, SEMESTERS, statusLabel, statusOptions } from '../../utils/statuses.js'
+import { ACCOUNT_STATUS, ACADEMIC_STANDING, SEMESTERS, statusLabel, statusOptions } from '../../utils/statuses.js'
 
 const BREADCRUMBS = [{ label: 'Students' }]
 const PAGE_SIZES = [10, 25, 50]
@@ -20,8 +22,6 @@ const SORT_KEYS = ['fullName', 'studentId', 'currentSemester', 'updatedAt']
 const EMPTY_ROWS = []
 const NONE = '__none__'
 const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', currentSemester: 'semester', updatedAt: 'last update' }
-const WORKFLOW_STATUS_OPTIONS = [NORMAL_STATUS.SCHEDULE_ASSIGNED, NORMAL_STATUS.NO_SCHEDULE_YET, ADVISING_STATUS.NOT_STARTED]
-  .map((value) => ({ value, label: statusLabel(value) }))
 
 // All students for coordinators and administrators (reqs 6-9). The whole list
 // is read once (studentService.getStudents) and searched, filtered, sorted and
@@ -61,8 +61,10 @@ export default function StudentsPage() {
   const advisors = [...new Map(records.filter((row) => row.assignedAdvisor).map((row) => [row.assignedAdvisor.id, {
     value: row.assignedAdvisor.id, label: row.assignedAdvisor.fullName,
   }])).values()].sort((a, b) => a.label.localeCompare(b.label))
-  const blockingSteps = [...new Set(records.map((row) => row.blockingStep).filter(Boolean))]
-    .sort().map((value) => ({ value, label: value }))
+  const blockingSteps = [...new Set(records.flatMap((row) => row.blockingSteps))]
+    .sort().map((value) => ({ value, label: statusLabel(value) }))
+  const workflowOptions = [...new Set(records.flatMap((row) => row.workflowStatuses))]
+    .sort().map((value) => ({ value, label: statusLabel(value) }))
   // Majors come from the records, as the server names them.
   const majors = [...new Set(records.map((row) => row.major).filter(Boolean))].sort().map((value) => ({ value, label: value }))
   const semesters = [...new Set([...SEMESTERS, ...records.map((row) => Number(row.currentSemester))
@@ -70,7 +72,7 @@ export default function StudentsPage() {
   const filters = [
     { key: 'studentType', label: 'Type', options: Object.values(STUDENT_TYPES).map((value) => ({ value, label: STUDENT_TYPE_LABELS[value] })) },
     { key: 'major', label: 'Major', options: majors },
-    { key: 'workflowStatus', label: 'Workflow status', options: WORKFLOW_STATUS_OPTIONS },
+    { key: 'workflowStatus', label: 'Workflow status', options: workflowOptions },
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned (advising students)' }, ...advisors] },
     { key: 'currentSemester', label: 'Semester', options: semesters.map((value) => ({ value, label: `Semester ${value}` })) },
     { key: 'academicStanding', label: 'Academic standing', options: statusOptions(ACADEMIC_STANDING) },
@@ -91,7 +93,8 @@ export default function StudentsPage() {
     return FILTER_KEYS.every((key) => {
       if (!values[key]) return true
       if (key === 'advisorId' && values[key] === NONE) return row.studentType === STUDENT_TYPES.ADVISING && !row.assignedAdvisor
-      if (key === 'blockingStep' && values[key] === NONE) return !row.blockingStep
+      if (key === 'blockingStep') return values[key] === NONE ? !row.blockingSteps.length : row.blockingSteps.includes(values[key])
+      if (key === 'workflowStatus') return row.workflowStatuses.includes(values[key])
       return String(key === 'advisorId' ? row.assignedAdvisor?.id ?? '' : row[key] ?? '') === values[key]
     })
   }).sort((a, b) => {
@@ -118,8 +121,8 @@ export default function StudentsPage() {
       row.fullName, row.email, row.studentId, STUDENT_TYPE_LABELS[row.studentType], row.major, row.currentSemester,
       row.academicStanding ? statusLabel(row.academicStanding) : 'Not available',
       row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned',
-      row.workflowStatus ? statusLabel(row.workflowStatus) : 'No schedule yet',
-      row.blockingStep || 'None', row.updatedAt ? formatDateTime(row.updatedAt) : '',
+      workflowText(row.workflowStatuses, 'No active academic term'),
+      workflowText(row.blockingSteps), row.updatedAt ? formatDateTime(row.updatedAt) : '',
     ])].map((row) => row.map(cell).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8;' }))
     const link = document.createElement('a')
@@ -146,8 +149,8 @@ export default function StudentsPage() {
     { key: 'currentSemester', header: 'Sem', mono: true, sortable: true },
     { key: 'academicStanding', header: 'Academic standing', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
     { key: 'advisor', header: 'Advisor', render: (row) => row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned' },
-    { key: 'workflowStatus', header: 'Workflow status', render: (row) => row.workflowStatus ? <StatusBadge status={row.workflowStatus} /> : <span className="text-ink-muted">No schedule yet</span> },
-    { key: 'blockingStep', header: 'Blocking step', render: (row) => row.blockingStep || 'None' },
+    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <WorkflowBadges values={row.workflowStatuses} /> },
+    { key: 'blockingStep', header: 'Blocking step', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" /> },
     { key: 'updatedAt', header: 'Last update', sortable: true, render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
   ]
 

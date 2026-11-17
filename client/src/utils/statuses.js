@@ -263,6 +263,7 @@ export const COMPONENT_TYPES = Object.values(SESSION_TYPES).map((value) => ({ va
 const S = (label, tone) => ({ label, tone })
 
 export const STATUS_META = {
+  SCHEDULE_INVALID: S('Schedule needs validation fixes', TONES.WARNING),
   [ADVISING_STATUS.NOT_STARTED]: S('Not Started', TONES.NEUTRAL),
   [ADVISING_STATUS.DRAFT]: S('Draft', TONES.WARNING),
   [ADVISING_STATUS.READY_FOR_STUDENT_REVIEW]: S('Ready for Student Review', TONES.REVIEW),

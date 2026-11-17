@@ -3,6 +3,7 @@ import { lazy, Suspense, useState } from 'react'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
+import WorkflowBadges from '../../components/WorkflowBadges.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
@@ -27,13 +28,13 @@ const AccountStatusAction = lazy(() => import('../account/AccountStatusAction.js
   default: module.default ?? (() => <p className="text-small text-ink-muted">Account controls are not available yet.</p>),
 })))
 
-function AdvisingSummaryDetails({ query, workflowStatus }) {
+function AdvisingSummaryDetails({ query }) {
   const { data, error, isPending, refetch } = query
   if (isPending) return <div aria-busy="true" aria-label="Loading advising summary"><Skeleton className="h-20 w-full" /></div>
   if (error) return <ErrorState compact title="Couldn't load advising summary" error={error} onRetry={refetch} />
 
+  if (!data) return <Alert tone="warning">Advising summary data is unavailable. Reload the student details.</Alert>
   const { allowance, bachelorEligibility } = data
-  const scheduleStatus = data.scheduleStatus || workflowStatus
 
   return (
     <dl className="grid gap-5 sm:grid-cols-2">
@@ -44,7 +45,10 @@ function AdvisingSummaryDetails({ query, workflowStatus }) {
           {allowance.probation ? ' Probation reduces this by 25%, rounded up, and the allowance cannot be increased.' : ''}
         </span> : null}
       </Detail>
-      <Detail label="Schedule status">{scheduleStatus ? <StatusBadge status={scheduleStatus} /> : 'Not available'}</Detail>
+      <Detail label="Base allowance after probation adjustment">{allowance?.probationAllowance == null ? 'Unconfigured' : `${allowance.probationAllowance} credit hours`}</Detail>
+      <Detail label="Activated extra hours">{allowance?.extra ?? 0} credit hours</Detail>
+      <Detail label="Schedule status"><WorkflowBadges values={data.workflowStatuses} /></Detail>
+      <Detail label="Blocking steps"><WorkflowBadges values={data.blockingSteps} empty="None" /></Detail>
       <Detail label="Bachelor-project eligibility" className="sm:col-span-2">
         {bachelorEligibility == null ? 'Not available' : bachelorEligibility.eligible ? 'Eligible' : 'Ineligible'}
         {bachelorEligibility?.eligible === false && bachelorEligibility.missing?.length ? (
@@ -192,7 +196,7 @@ export default function StudentOverviewTab({ student }) {
         <Card>
           <Card.Header title={advising ? 'Advising' : 'Scheduling'} />
           <Card.Body className="flex flex-col gap-5">
-            {canViewSummary && student.id ? <Section title="Advising summary"><AdvisingSummaryDetails query={summaryQuery} workflowStatus={student.workflowStatus} /></Section> : null}
+            {canViewSummary && student.id ? <Section title="Advising summary"><AdvisingSummaryDetails query={summaryQuery} /></Section> : null}
             {advising ? <Section title="Advising reasons">
               {advisingReasons?.length ? <ul className="list-disc space-y-1 pl-5">{advisingReasons.map((reason) => <li key={reason}>{advisingReasonLabel(reason)}{reason === 'PROBATION' && student.gpa != null ? ` - GPA ${Number(student.gpa).toFixed(3)} is at or above 3.7` : reason === 'SPRING_INTAKE' ? ` - student ID ${student.studentId}` : ''}</li>)}</ul> : <p>No current reason. The previous advising classification is retained.</p>}
               {advisingReasons?.includes('PROBATION') ? <p className="text-small text-ink-muted">Probation is based on GPA from completed, graded courses. Current registrations without final grades do not count toward GPA.</p> : null}
@@ -205,8 +209,8 @@ export default function StudentOverviewTab({ student }) {
             </Section> : null}
             <Section title="Scheduling workflow">
               <dl className="grid gap-5 sm:grid-cols-2">
-                <Detail label="Workflow status">{student.workflowStatus ? <StatusBadge status={student.workflowStatus} /> : advising ? 'Not available' : 'No schedule yet'}</Detail>
-                <Detail label="Blocking step">{student.blockingStep || 'None'}</Detail>
+                <Detail label="Workflow status"><WorkflowBadges values={student.workflowStatuses} /></Detail>
+                <Detail label="Blocking step"><WorkflowBadges values={student.blockingSteps} empty="None" /></Detail>
                 <Detail label="Last update">{formatDateTime(student.updatedAt, 'Not available')}</Detail>
               </dl>
               <p className="text-small text-ink-muted">Workflow status is calculated from completed actions.</p>

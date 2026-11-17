@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import ExtraHours from '../models/extraHoursRequestModel.js';
+import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
+import ExitExamRequest from '../models/exitExamRequestModel.js';
+import SwapRequest from '../models/swapRequestModel.js';
+import ScheduleActivity from '../models/scheduleActivityModel.js';
 import Draft from '../models/draftScheduleModel.js';
 import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
@@ -31,6 +35,7 @@ function valuesAt(row, path) {
 }
 export function matches(row, filter = {}) {
   return Object.entries(filter).every(([key, wanted]) => {
+    if (key === '$and') return wanted.every((entry) => matches(row, entry));
     if (key === '$or') return wanted.some((entry) => matches(row, entry));
     if (key === '$expr') {
       const evaluate = (expression) => {
@@ -67,7 +72,8 @@ export function builderFixture(t) {
     createdAt: '2027-01-01T00:00:00Z', updatedAt: '2027-01-01T00:00:00Z' };
   const store = new Map([[Draft, [draft]], [User, [advisor, coordinator, student]], [Major, [major]], [Term, [term, past]],
     [Course, []], [Offering, []], [Record, []], [Approval, []], [Removal, []], [Preference, []],
-    [Lecture, []], [Tutorial, []], [Elective, []], [Assignment, []], [Declaration, []], [SlotRequest, []], [Room, []], [ExtraHours, []]]);
+    [Lecture, []], [Tutorial, []], [Elective, []], [Assignment, []], [Declaration, []], [SlotRequest, []], [Room, []], [ExtraHours, []],
+    [ExtraHoursCharge, []], [ExitExamRequest, []], [SwapRequest, []], [ScheduleActivity, []]]);
   const state = { store, advisor, coordinator, student, major, term, past, draft, writes: [], failModel: null, transactions: 0, onTransaction: null };
   let tail = Promise.resolve();
   const session = { async withTransaction(work) {
@@ -90,7 +96,8 @@ export function builderFixture(t) {
         for (const population of populations) {
           if (Model === Offering && population === 'course') result.course = copy(store.get(Course).find((course) => idOf(course) === idOf(result.course)) ?? null);
           if (Model === Record) {
-            result.term = copy(store.get(Term).find((term) => idOf(term) === idOf(result.term)) ?? null);
+            if (population.includes('course')) result.course = copy(store.get(Course).find((course) => idOf(course) === idOf(result.course)) ?? null);
+            if (population.includes('term')) result.term = copy(store.get(Term).find((term) => idOf(term) === idOf(result.term)) ?? null);
             for (const attempt of result.assessmentHistory ?? []) attempt.term = copy(store.get(Term).find((term) => idOf(term) === idOf(attempt.term)) ?? null);
           }
           if (Model === Removal || Model === ExtraHours) {

@@ -3,6 +3,7 @@ import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
+import WorkflowBadges from '../../components/WorkflowBadges.jsx'
 import Avatar from '../../components/ui/Avatar.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Detail from '../../components/ui/Detail.jsx'
@@ -79,7 +80,8 @@ function StudiesCard({ profile }) {
             <Value>{profile.semester ? `Semester ${profile.semester}` : null}</Value>
           </Detail>
           <Detail label="Academic standing">{profile.academicStanding ? <StatusBadge status={profile.academicStanding} /> : NOT_SET}</Detail>
-          <Detail label="Schedule status">{profile.scheduleStatus ? <StatusBadge status={profile.scheduleStatus} /> : NOT_SET}</Detail>
+          <Detail label="Schedule status"><WorkflowBadges values={profile.workflowStatuses} /></Detail>
+          <Detail label="Blocking steps"><WorkflowBadges values={profile.blockingSteps} empty="None" /></Detail>
         </dl>
       </Card.Body>
     </Card>

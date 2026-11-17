@@ -6,6 +6,7 @@ import Joi from 'joi';
 import { withAcademicRecordTransaction, lockStudentForAcademicRecords } from './academicRecordWriteService.js';
 import { recalculateLockedStudentStanding, readAdvisingCourseEvidence } from './studentStandingService.js';
 import { normalizeAcademicStanding } from '../config/studentGpa.js';
+import { readWorkflowState, readWorkflowStates, workflowResponse, WORKFLOW_STATUSES, BLOCKING_STEPS } from './workflowStatusService.js';
 
 // #4 - View my own profile (the user comes from the token, so no one can view another user's profile)
 export async function getMyProfile(req, res) {
@@ -40,46 +41,12 @@ export async function getMyProfile(req, res) {
         : null;
     }
 
-    // Calculated the same way as the #6 student list, so both always show the same status
-    const schedule = await StudentSchedule.findOne({ student: user._id })
-      .select('updatedAt')
-      .sort({ updatedAt: -1 })
-      .lean();
-    const { workflowStatus, workflowStatusLabel, blockingStep } = getWorkflowState(user, schedule);
-    profile.workflowStatus = workflowStatus;
-    profile.workflowStatusLabel = workflowStatusLabel;
-    profile.blockingStep = blockingStep;
+    Object.assign(profile, workflowResponse(await readWorkflowState(user)));
   }
 
   res.json(profile);
 }
 
-// Workflow status is calculated from completed workflow actions, never stored (#6).
-// StudentSchedule is the assignment source of truth. Later workflows (swaps,
-// advising drafts) can add their states here without stale User.scheduleStatus values.
-export function getWorkflowState(student, schedule) {
-  if (schedule) {
-    return {
-      workflowStatus: 'SCHEDULE_ASSIGNED',
-      workflowStatusLabel: 'Schedule Assigned',
-      blockingStep: null,
-      updatedAt: schedule.updatedAt,
-    };
-  }
-  return {
-    workflowStatus: 'NO_SCHEDULE_YET',
-    workflowStatusLabel: 'No Schedule Yet',
-    blockingStep: null,
-    updatedAt: student.updatedAt,
-  };
-}
-
-// All workflow statuses listed in the requirement (normal-student and advising-student), used to validate #8 filters
-const WORKFLOW_STATUSES = [
-  'SCHEDULE_ASSIGNED', 'NO_SCHEDULE_YET', 'SWAP_REQUEST_OPEN', 'SWAP_COMPLETED', 'SWAP_WITHDRAWN', 'SWAP_EXPIRED',
-  'NOT_STARTED', 'DRAFT', 'READY_FOR_STUDENT_REVIEW', 'CHANGE_REQUEST_PENDING', 'PENDING_APPROVAL',
-  'AWAITING_PAYMENT_CHOICE', 'DEFERRED_TO_NEXT_INSTALLMENT', 'READY_TO_PROCESS', 'PROCESSED', 'REOPENED',
-];
 const STUDENT_TYPE_ROLES = { NORMAL: 'normal_student', ADVISING: 'advising_student' };
 // Filter value meaning "not assigned / no status / no blocking step"
 const NONE = 'none';
@@ -144,9 +111,12 @@ function parseStudentFilters(query) {
         else return { error: `workflowStatus must be "none" or one of: ${WORKFLOW_STATUSES.join(', ')}` };
         break;
       }
-      case 'blockingStep':
-        calculated.blockingStep = value.toLowerCase() === NONE ? null : value;
+      case 'blockingStep': {
+        const code = value.toUpperCase().replace(/\s+/g, '_');
+        if (value.toLowerCase() !== NONE && !BLOCKING_STEPS.includes(code)) return { error: 'Invalid blocking step' };
+        calculated.blockingStep = value.toLowerCase() === NONE ? null : code;
         break;
+      }
       case 'accountStatus': {
         const status = value.toUpperCase();
         if (status === 'ACTIVE') conditions.push({ isActive: true });
@@ -189,18 +159,7 @@ export async function listStudents(req, res) {
     .sort({ fullName: 1 })
     .lean();
 
-  // Latest retained assignment per student; unassignment removes the record.
-  const schedules = await StudentSchedule.find({
-    student: { $in: students.map((student) => student._id) },
-  })
-    .select('student updatedAt')
-    .sort({ updatedAt: -1 })
-    .lean();
-  const scheduleByStudent = new Map();
-  for (const schedule of schedules) {
-    const key = String(schedule.student);
-    if (!scheduleByStudent.has(key)) scheduleByStudent.set(key, schedule);
-  }
+  const { states } = await readWorkflowStates(students);
 
   const rows = students.map((student) => ({
     id: student._id,
@@ -222,11 +181,13 @@ export async function listStudents(req, res) {
         ? { id: student.assignedAdvisor._id, fullName: student.assignedAdvisor.fullName, email: student.assignedAdvisor.email }
         : null,
     accountStatus: student.isActive ? 'ACTIVE' : 'INACTIVE',
-    ...getWorkflowState(student, scheduleByStudent.get(String(student._id))),
+    ...workflowResponse(states.get(String(student._id))),
   }));
 
   const filtered = rows.filter((row) =>
-    Object.entries(calculated).every(([key, value]) => row[key] === value)
+    Object.entries(calculated).every(([key, value]) => key === 'workflowStatus'
+      ? row.workflowStatuses.includes(value)
+      : value === null ? row.blockingSteps.length === 0 : row.blockingSteps.includes(value))
   );
 
   res.json(filtered);
@@ -265,6 +226,7 @@ export async function getStudentDetails(req, res) {
 
   const isAdvising = student.role === 'advising_student';
   const advisingEvidence = await readAdvisingCourseEvidence(student);
+  const workflow = workflowResponse(await readWorkflowState(student));
 
   res.json({
     id: student._id,
@@ -293,7 +255,7 @@ export async function getStudentDetails(req, res) {
         }))
       : [],
     accountStatus: student.isActive ? 'ACTIVE' : 'INACTIVE',
-    ...getWorkflowState(student, schedule),
+    ...workflow,
     schedule: schedule
       ? {
           id: schedule._id,

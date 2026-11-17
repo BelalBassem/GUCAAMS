@@ -187,9 +187,11 @@ export function buildPendingWork(students, workflow, extras = {}, { asOf = new D
 // Reads everything the dashboard needs, then builds it. Every query is a lean find.
 export async function readPendingWork({ asOf = new Date() } = {}) {
   const students = await User.find({ role: { $in: STUDENT_ROLES } })
-    .select('fullName studentId role isActive assignedAdvisor updatedAt')
+    .select('fullName studentId role isActive major currentSemester gpa assignedAdvisor updatedAt')
     .populate('assignedAdvisor', 'fullName email').lean();
-  const workflow = await readWorkflowStates(students, { asOf });
+  const pendingExitExams = await ExitExamRequest.find({ status: 'PENDING' })
+    .select('_id student course status createdAt updatedAt').populate('course', 'code name').lean();
+  const workflow = await readWorkflowStates(students, { asOf, exitExams: pendingExitExams });
   const termId = workflow.activeTerm?._id ?? null;
   const advisingIds = students.filter((student) => student.role === 'advising_student').map((student) => student._id);
   const normalIds = students.filter((student) => student.role !== 'advising_student').map((student) => student._id);
@@ -206,8 +208,7 @@ export async function readPendingWork({ asOf = new Date() } = {}) {
   // outside the loaded set; the earlier-term queries never include the active term. Both are
   // disjoint from the loader's reads, so nothing is read twice.
   const [exitExams, slotChanges, removals, extraHours, swaps, earlierSlotChanges, earlierRemovals, earlierExtraHours] = await Promise.all([
-    ExitExamRequest.find({ status: 'PENDING' })
-      .select('_id student course status createdAt').populate('course', 'code name').lean(),
+    pendingExitExams,
     termId
       ? SlotChangeRequest.find({ academicTerm: termId, status: 'PENDING', student: { $nin: advisingIds } })
         .select('_id student academicTerm course componentType status submittedAt').populate('course', 'code name').lean()
