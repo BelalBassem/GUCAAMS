@@ -17,17 +17,17 @@
   --color-transparent: transparent;
   --color-current: currentColor;
 
-  /* Neutrals (warm stone) */
-  --color-canvas: #f4f3ef;
+  /* Neutrals (cool grey, matched to the graphite chrome) */
+  --color-canvas: #f3f4f6;
   --color-surface: #ffffff;
-  --color-surface-sunken: #f8f7f4;
-  --color-surface-muted: #eeece6;
-  --color-line: #e4e1d9;
-  --color-line-strong: #d3cfc5;
-  --color-line-control: #8f8a7f;
-  --color-ink-strong: #191917;
-  --color-ink: #3a3935;
-  --color-ink-muted: #67645c;
+  --color-surface-sunken: #f8f9fa;
+  --color-surface-muted: #eaecef;
+  --color-line: #e2e4e8;
+  --color-line-strong: #cfd2d8;
+  --color-line-control: #868a93;
+  --color-ink-strong: #18191b;
+  --color-ink: #383a3f;
+  --color-ink-muted: #5f636b;
 
   /* Graphite (chrome) */
   --color-graphite-900: #18191b;
@@ -35,8 +35,8 @@
   --color-graphite-700: #2e2f33;
   --color-graphite-600: #3a3b3f;
   --color-graphite-500: #55565b;
-  --color-side-ink: #eceae4;
-  --color-side-muted: #a29f97;
+  --color-side-ink: #e9eaed;
+  --color-side-muted: #9fa2a9;
 
   /* Ember (the one accent) */
   --color-ember-50: #fdf3ec;
@@ -60,8 +60,8 @@
   --color-crimson-300: #f59a8f;
   --color-crimson-600: #b42318;
   --color-crimson-ink: #8e1b12;
-  --color-stone-50: #efede8;
-  --color-stone-ink: #34322d;
+  --color-stone-50: #eceef1;
+  --color-stone-ink: #33353a;
 
   /* Timetable session types */
   --color-lec-bg: #fdf3ec;
@@ -126,6 +126,7 @@
   --animate-rise: rise 260ms var(--ease-out);
   --animate-fade: fade 180ms var(--ease-out);
   --animate-toast: toast-in 260ms var(--ease-out);
+  --animate-drawer: drawer-in 260ms var(--ease-drawer);
   --animate-shimmer: shimmer 1.4s linear infinite;
   --animate-spin: spin 0.7s linear infinite;
 
@@ -150,6 +151,11 @@
     from {
       opacity: 0;
       transform: translateY(12px);
+    }
+  }
+  @keyframes drawer-in {
+    from {
+      transform: translateX(-100%);
     }
   }
   @keyframes shimmer {
@@ -183,7 +189,10 @@
   }
 
   a {
-    color: var(--color-ember-700);
+    /* Links stay neutral: ember is kept for the primary action and active navigation. */
+    color: var(--color-ink-strong);
+    text-decoration-color: var(--color-line-control);
+    text-underline-offset: 2px;
   }
 
   button:not(:disabled),
