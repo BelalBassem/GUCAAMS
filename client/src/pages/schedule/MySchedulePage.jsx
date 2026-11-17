@@ -9,6 +9,7 @@ import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
+import CalendarSyncCard from './CalendarSyncCard.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useMySchedule } from '../../hooks/useMySchedule.js'
 import { useToast } from '../../hooks/useToast.js'
@@ -95,7 +96,8 @@ function Loading() {
 }
 
 // The student's weekly schedule. Normal assignments export immediately;
-// advising exports await authoritative processing (reqs 31, 49).
+// advising exports await authoritative processing (reqs 31, 49). The same
+// processed schedule can be synced to Google Calendar (116).
 export default function MySchedulePage() {
   const { user } = useAuth()
   const toast = useToast()
@@ -219,6 +221,7 @@ export default function MySchedulePage() {
             <aside className="flex flex-col gap-5">
               <NextClassCard sessions={schedule.sessions} />
               <WeekCard sessions={schedule.sessions} />
+              <CalendarSyncCard />
               {user.role === ROLES.NORMAL_STUDENT ? (
                 <Alert
                   icon="swap"

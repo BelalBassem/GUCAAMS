@@ -38,6 +38,19 @@ export async function getScheduleValidation(id) {
   const { data } = await apiClient.get(`/advising-schedules/${id}/validation`)
   return data
 }
+// PUT /:id/bachelor-project {academicTermId, expectedRevision}   (req 60; Mazen, 15 Nov 2026)
+// Marks the student's draft of that Winter or Spring term as a bachelor-project term. Drafts exist
+// only for the active term, so academicTermId is the draft's own term. In that term no regular
+// course is required and the base allowance is 0: every accompanying course (at most 4: 2 core and
+// 2 humanities: German, Seminar, Introduction to Management, Project Management; at most 24 hours)
+// must be funded in full by approved and paid or deferred extra hours. There is no way to undo it.
+// Server:   builder response + unchanged (true when it was already a bachelor term); schedule.bachelorProject
+// Errors:   409 BACHELOR_INELIGIBLE (details.issues: what is missing), BACHELOR_TERM_INVALID (not Winter
+//           or Spring), BACHELOR_COURSE_LIMIT, BACHELOR_COURSE_UNFUNDED, SCHEDULE_CHANGED; 404 BACHELOR_DRAFT_NOT_FOUND
+export async function addBachelorProject(id, academicTermId, expectedRevision) {
+  const { data } = await apiClient.put(`/advising-schedules/${id}/bachelor-project`, { academicTermId, expectedRevision })
+  return { ...toBuilderResponse(data), unchanged: Boolean(data.unchanged) }
+}
 // POST /:id/ready-for-review {expectedRevision}; staff editing remains enabled.
 export async function markScheduleReady(id, expectedRevision) {
   const { data } = await apiClient.post(`/advising-schedules/${id}/ready-for-review`, { expectedRevision })
