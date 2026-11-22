@@ -1,11 +1,51 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '../utils/cn.js'
 import EmptyState from './EmptyState.jsx'
 import ErrorState from './ErrorState.jsx'
 import Icon from './ui/Icon.jsx'
-import Select from './ui/Select.jsx'
 import Skeleton from './ui/Skeleton.jsx'
 
 const ALIGN = { left: 'text-left', right: 'text-right', center: 'text-center' }
+// column.hideBelow: drop a secondary column on narrower screens so the table fits.
+const HIDE = { md: 'hidden md:table-cell', lg: 'hidden lg:table-cell', xl: 'hidden xl:table-cell', '2xl': 'hidden 2xl:table-cell' }
+
+// Rows on one page of every list. Small enough that the table, its toolbar and
+// the pager fit on a laptop screen under the page header and filters, so the
+// pager is reachable without scrolling. Pages that page on the server send it
+// as `limit`.
+export const TABLE_PAGE_SIZE = 6
+
+// Keeps the table inside its box and its rows even. Cells stay on one line
+// while the table fits; if it would be wider than its box, it switches to
+// wrapping (data-wrap) instead of scrolling sideways. Then every body row gets
+// the height of the tallest one. Measured after each render and whenever the
+// box's width changes.
+function useFitTable() {
+  const tableRef = useRef(null)
+  useLayoutEffect(() => {
+    const table = tableRef.current
+    const box = table?.parentElement
+    if (!table || !box) return undefined
+    const fit = () => {
+      const rows = [...(table.tBodies[0]?.rows ?? [])]
+      for (const row of rows) row.style.height = ''
+      table.dataset.wrap = 'false'
+      if (table.scrollWidth > box.clientWidth + 1) table.dataset.wrap = 'true'
+      const tallest = Math.max(0, ...rows.map((row) => row.getBoundingClientRect().height))
+      if (tallest) for (const row of rows) row.style.height = `${Math.ceil(tallest)}px`
+    }
+    fit()
+    let width = box.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (box.clientWidth === width) return
+      width = box.clientWidth
+      fit()
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  })
+  return tableRef
+}
 
 function SortHeader({ column, sort, onSortChange }) {
   const active = sort?.key === column.key
@@ -27,7 +67,7 @@ function SortHeader({ column, sort, onSortChange }) {
   )
 }
 
-function Pager({ page, pageSize, total, onPageChange, onPageSizeChange, pageSizeOptions }) {
+function Pager({ page, pageSize, total, onPageChange }) {
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1
   const to = Math.min(total, page * pageSize)
@@ -71,14 +111,6 @@ function Pager({ page, pageSize, total, onPageChange, onPageSizeChange, pageSize
           <Icon name="chevron-right" size={14} />
         </button>
       </nav>
-      {onPageSizeChange ? (
-        <label className="flex items-center gap-2">
-          Rows per page
-          <Select size="sm" className="w-18" value={pageSize} onChange={(event) => onPageSizeChange(Number(event.target.value))} options={pageSizeOptions.map((n) => ({ value: n, label: String(n) }))} />
-        </label>
-      ) : (
-        <span />
-      )}
     </div>
   )
 }
@@ -96,6 +128,7 @@ function Pager({ page, pageSize, total, onPageChange, onPageSizeChange, pageSize
  *   mono?: boolean,           Geist Mono, for IDs, codes and amounts
  *   width?: string,           CSS width
  *   srOnly?: boolean,         hide the header visually (actions column)
+ *   hideBelow?: 'md' | 'lg' | 'xl' | '2xl'   hide a secondary column below that screen width
  * }]
  * rows: array of objects;  rowKey: (row) => unique id
  *
@@ -104,7 +137,9 @@ function Pager({ page, pageSize, total, onPageChange, onPageSizeChange, pageSize
  * empty: { title, description, action, icon } shown when rows is []
  *
  * sort: { key, direction: 'asc' | 'desc' };  onSortChange(sort)
- * page, pageSize, total, onPageChange, onPageSizeChange: pagination (page starts at 1)
+ * page, pageSize, total, onPageChange: pagination (page starts at 1). Use
+ *   TABLE_PAGE_SIZE as the page size. Without onPageChange, a table with more
+ *   than TABLE_PAGE_SIZE rows pages itself; pass paginate={false} to opt out.
  * onRowClick(row): makes rows clickable; they are also focusable and open with Enter
  * rowLabel(row): accessible name for a clickable row ("Open Youssef Adel")
  * selectedKey: highlights one row
@@ -112,6 +147,10 @@ function Pager({ page, pageSize, total, onPageChange, onPageSizeChange, pageSize
  * toolbar: node shown above the header row (result count, bulk actions)
  * footer: node shown under the rows (a total); label on the left, value on the right
  * caption: accessible description of the table
+ * ref: the root element; give it the ref from useTablePageSize
+ *
+ * The table never scrolls sideways: cells wrap instead, and every row takes the
+ * height of the tallest row on the page.
  */
 export default function DataTable({
   columns,
@@ -125,11 +164,10 @@ export default function DataTable({
   sort,
   onSortChange,
   page,
-  pageSize = 10,
+  pageSize = TABLE_PAGE_SIZE,
   total,
   onPageChange,
-  onPageSizeChange,
-  pageSizeOptions = [10, 25, 50],
+  paginate = true,
   onRowClick,
   rowLabel,
   selectedKey,
@@ -138,14 +176,23 @@ export default function DataTable({
   footer,
   caption,
   dense = false,
-  skeletonRows = 6,
+  skeletonRows = TABLE_PAGE_SIZE,
   className,
+  ref,
 }) {
+  const tableRef = useFitTable()
+  // A list the page does not page itself is paged here, so it never runs past the screen.
+  const [ownPage, setOwnPage] = useState(1)
+  const selfPaged = paginate && !onPageChange && rows.length > TABLE_PAGE_SIZE
+  const ownPageCount = Math.max(1, Math.ceil(rows.length / TABLE_PAGE_SIZE))
+  const shownOwnPage = Math.min(ownPage, ownPageCount)
+  const shownRows = selfPaged ? rows.slice((shownOwnPage - 1) * TABLE_PAGE_SIZE, shownOwnPage * TABLE_PAGE_SIZE) : rows
+
   const showEmpty = !loading && !error && rows.length === 0
-  const showPager = !loading && !error && rows.length > 0 && onPageChange && total != null
+  const showPager = !loading && !error && rows.length > 0 && (selfPaged || (onPageChange && total != null))
 
   return (
-    <div className={cn('min-w-0 overflow-hidden rounded-lg border border-line bg-surface', className)}>
+    <div ref={ref} className={cn('min-w-0 overflow-hidden rounded-lg border border-line bg-surface', className)}>
       {toolbar ? <div className="flex min-h-13 flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3 text-small text-ink-muted">{toolbar}</div> : null}
 
       {error ? (
@@ -153,9 +200,10 @@ export default function DataTable({
       ) : showEmpty ? (
         <EmptyState compact icon={empty?.icon ?? 'search'} title={empty?.title ?? 'Nothing to show'} description={empty?.description} action={empty?.action} />
       ) : (
-        // relative: the sr-only header text is absolutely positioned and must stay inside the scroll box.
-        <div className="relative overflow-x-auto">
-          <table className="w-full border-separate border-spacing-0 text-body" aria-busy={loading || undefined}>
+        // relative: the sr-only header text is absolutely positioned and must stay inside this box.
+        // Never scrolls sideways (see useFitTable); overflow-x-clip only guards against a cell that cannot shrink.
+        <div className="relative overflow-x-clip">
+          <table ref={tableRef} data-wrap="false" className="group/table w-full border-separate border-spacing-0 text-body" aria-busy={loading || undefined}>
             {caption ? <caption className="sr-only">{caption}</caption> : null}
             <thead>
               <tr>
@@ -168,8 +216,9 @@ export default function DataTable({
                       style={{ width: column.width }}
                       aria-sort={column.sortable ? (active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
                       className={cn(
-                        'h-9.5 whitespace-nowrap border-b border-line bg-surface-sunken px-3.5 text-caption font-medium text-ink-muted first:pl-5 last:pr-5',
+                        'h-9.5 whitespace-nowrap border-b border-line bg-surface-sunken py-1.5 group-data-[wrap=true]/table:whitespace-normal px-3.5 text-caption font-medium text-ink-muted first:pl-5 last:pr-5',
                         ALIGN[column.align ?? 'left'],
+                        HIDE[column.hideBelow],
                       )}
                     >
                       {column.srOnly ? <span className="sr-only">{column.header}</span> : column.sortable ? <SortHeader column={column} sort={sort} onSortChange={onSortChange} /> : column.header}
@@ -180,16 +229,16 @@ export default function DataTable({
             </thead>
             <tbody>
               {loading
-                ? Array.from({ length: skeletonRows }, (_, index) => (
+                ? Array.from({ length: Math.min(skeletonRows, pageSize) }, (_, index) => (
                     <tr key={index}>
                       {columns.map((column, columnIndex) => (
-                        <td key={column.key} className={cn('border-b border-line px-3.5 first:pl-5 last:pr-5', dense ? 'h-10' : 'h-row')}>
+                        <td key={column.key} className={cn('border-b border-line px-3.5 first:pl-5 last:pr-5', dense ? 'h-10' : 'h-row', HIDE[column.hideBelow])}>
                           <Skeleton className={cn('h-3', columnIndex === 0 ? 'w-40' : 'w-20')} />
                         </td>
                       ))}
                     </tr>
                   ))
-                : rows.map((row) => {
+                : shownRows.map((row) => {
                     const key = rowKey(row)
                     const tone = rowTone?.(row)
                     const clickable = Boolean(onRowClick)
@@ -220,10 +269,16 @@ export default function DataTable({
                           <td
                             key={column.key}
                             className={cn(
-                              'whitespace-nowrap border-b border-line px-3.5 text-ink transition-colors duration-150 first:pl-5 last:pr-5 group-last:border-b-0',
+                              'border-b border-line px-3.5 py-1.5 text-ink transition-colors duration-150 first:pl-5 last:pr-5 group-last:border-b-0',
                               dense ? 'h-10' : 'h-row',
                               ALIGN[column.align ?? 'left'],
-                              column.mono && 'font-mono text-small font-medium',
+                              // One line while the table fits. In wrap mode text wraps at spaces and a
+                              // secondary caption line (an email) may break anywhere; IDs and amounts never wrap.
+                              'whitespace-nowrap',
+                              column.mono
+                                ? 'font-mono text-small font-medium'
+                                : 'group-data-[wrap=true]/table:whitespace-normal group-data-[wrap=true]/table:break-words group-data-[wrap=true]/table:[&_.text-caption]:[overflow-wrap:anywhere]',
+                              HIDE[column.hideBelow],
                               clickable && key !== selectedKey && !tone && 'group-hover:bg-surface-sunken',
                             )}
                           >
@@ -243,7 +298,11 @@ export default function DataTable({
       ) : null}
 
       {showPager ? (
-        <Pager page={page} pageSize={pageSize} total={total} onPageChange={onPageChange} onPageSizeChange={onPageSizeChange} pageSizeOptions={pageSizeOptions} />
+        selfPaged ? (
+          <Pager page={shownOwnPage} pageSize={TABLE_PAGE_SIZE} total={rows.length} onPageChange={setOwnPage} />
+        ) : (
+          <Pager page={page} pageSize={pageSize} total={total} onPageChange={onPageChange} />
+        )
       ) : null}
     </div>
   )

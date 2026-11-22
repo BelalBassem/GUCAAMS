@@ -54,6 +54,7 @@ test('directory displays and filters all workflow statuses and blocking steps', 
   await page.getByRole('combobox', { name: 'Workflow status' }).selectOption('PENDING_APPROVAL')
   await expect(row).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open Unblocked Student, 64-4321', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: /^Filters/ }).click()
   await page.getByRole('combobox', { name: 'Blocking step' }).selectOption('AWAITING_PAYMENT_CHOICE')
   await expect(row).toBeVisible()
   expect(state.unknown).toEqual([])

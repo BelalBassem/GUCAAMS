@@ -348,7 +348,7 @@ test('a Coordinator searches and filters the queue, then compares alternatives f
 
   await page.getByRole('combobox', { name: 'Status' }).selectOption('PENDING')
   await expect(table.locator('tbody tr')).toHaveCount(1)
-  await expect.poll(() => state.listParams.at(-1)).toMatchObject({ status: 'PENDING', page: '1', limit: '25' })
+  await expect.poll(() => state.listParams.at(-1)).toMatchObject({ status: 'PENDING', page: '1', limit: expect.stringMatching(/^\d+$/) })
   await page.getByRole('combobox', { name: 'Status' }).selectOption('')
   await expect(page).not.toHaveURL(/status=/)
 
@@ -361,11 +361,12 @@ test('a Coordinator searches and filters the queue, then compares alternatives f
 
   await page.getByRole('combobox', { name: 'Course' }).selectOption({ label: 'CSEN 501' })
   await expect.poll(() => state.listParams.at(-1)).toMatchObject({ courseId: DB.courseId })
-  await page.getByText('More filters').click()
+  await page.getByRole('button', { name: /^Filters/ }).click()
   await page.getByLabel('Advisor').selectOption({ label: 'Hesham Soliman' })
   await expect.poll(() => state.listParams.at(-1)).toMatchObject({ advisorId: id(41), courseId: DB.courseId })
   await page.getByLabel('Advisor').selectOption('')
   await expect(page).not.toHaveURL(/advisorId=/)
+  await page.getByRole('button', { name: 'Done' }).click()
 
   await table.getByRole('link', { name: /Youssef Adel/ }).click()
   await expect(page).toHaveURL(new RegExp(`/slot-change-requests/${id(70)}`))
@@ -397,7 +398,7 @@ test('an Advisor sees only their students without an Advisor filter, and a forei
   await expect(table.locator('tbody tr')).toHaveCount(1)
   await expect(table).not.toContainText('Menna Osama')
   await expect(table.getByRole('columnheader', { name: 'Advisor' })).toHaveCount(0)
-  await page.getByText('More filters').click()
+  await page.getByRole('button', { name: /^Filters/ }).click()
   await expect(page.getByLabel('Advisor')).toHaveCount(0)
 
   await page.goto(`/slot-change-requests/${id(71)}`)

@@ -16,15 +16,16 @@ import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { SLOT_CHANGE_STATUS, STATUS_META } from '../../utils/statuses.js'
 import { SESSION_TYPE_LABELS } from '../../utils/timetable.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 const FILTER_KEYS = ['search', 'status', 'courseId', 'advisorId', 'fromDate', 'toDate']
-const PAGE_SIZE = 25
 
 // Advising students' slot-change requests for staff (43-46): an Advisor sees
 // their assigned students' requests, a Coordinator every request. Search,
 // filters and the page live in the URL, so a refresh or the Back link from a
 // request keeps them.
 export default function SlotChangeRequestsPage() {
+  const [pageSize, tableRef, sizeReady] = useTablePageSize()
   const { user } = useAuth()
   const coordinator = user?.role === ROLES.COORDINATOR
   const [params, setParams] = useSearchParams()
@@ -36,9 +37,9 @@ export default function SlotChangeRequestsPage() {
   const validRange = isValidDateRange(range)
 
   const query = useQuery({
-    queryKey: ['slot-change-requests', 'staff', { ...filters, page }],
-    queryFn: () => getSlotChangeRequests({ ...filters, page, limit: PAGE_SIZE }),
-    enabled: validRange,
+    queryKey: ['slot-change-requests', 'staff', { ...filters, page, limit: pageSize }],
+    queryFn: () => getSlotChangeRequests({ ...filters, page, limit: pageSize }),
+    enabled: sizeReady && validRange,
     placeholderData: (previous) => previous,
   })
   const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors, enabled: coordinator })
@@ -110,10 +111,9 @@ export default function SlotChangeRequestsPage() {
         onChange={(key, value) => setFilters({ [key]: value })}
         onClear={() => setParams({}, { replace: true })}
         active={moreActive}
-      >
-        <details className="w-full border-t border-line pt-2">
-          <summary className="w-fit cursor-pointer text-small font-medium">More filters{moreActive ? ' · active' : ''}</summary>
-          <div className="mt-3 flex flex-wrap items-end gap-4">
+        moreActive={Number(Boolean(filters.advisorId)) + Number(Boolean(range.from || range.to))}
+        more={
+          <>
             {coordinator ? (
               <Field label="Advisor" className="min-w-48">
                 {(props) => (
@@ -136,9 +136,9 @@ export default function SlotChangeRequestsPage() {
                 </Button>
               </span>
             ) : null}
-          </div>
-        </details>
-      </FilterBar>
+          </>
+        }
+      />
       <DataTable
         caption="Advising students' slot-change requests, newest first"
         columns={columns}
@@ -164,7 +164,8 @@ export default function SlotChangeRequestsPage() {
           ) : null,
         }}
         page={query.data?.page ?? page}
-        pageSize={query.data?.limit ?? PAGE_SIZE}
+        ref={tableRef}
+        pageSize={query.data?.limit ?? pageSize}
         total={query.data?.total ?? 0}
         onPageChange={(next) => setFilters({ page: String(next) })}
         onRowClick={(row) => navigate(`/slot-change-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}

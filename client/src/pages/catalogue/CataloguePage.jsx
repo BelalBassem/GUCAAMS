@@ -15,11 +15,11 @@ import { useToast } from '../../hooks/useToast.js'
 import { deleteCourse, getCatalogueCourses, getMajors } from '../../services/courseService.js'
 import { plural } from '../../utils/formatters.js'
 import { COURSE_TYPES, TERM_SEASONS } from '../../utils/statuses.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 // Shared with the course form and the offering form.
 const QUERY_KEY = ['courses']
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Course Catalogue' }]
-const PAGE_SIZE = 10
 const TYPE_LABELS = Object.fromEntries(COURSE_TYPES.map((type) => [type.value, type.label]))
 const SEMESTER_OPTIONS = Array.from({ length: 10 }, (_, index) => ({ value: String(index + 1), label: `Semester ${index + 1}` }))
 
@@ -101,6 +101,7 @@ function CourseDetails({ course, seasons, onClose, onDelete }) {
 // Course Catalogue (reqs 18-21): every course with search and filters, its
 // details, links to add, edit and import, and delete with confirmation.
 export default function CataloguePage() {
+  const [pageSize, tableRef] = useTablePageSize()
   const toast = useToast()
   const queryClient = useQueryClient()
   // Search, filters and page live in the URL, so Back from the form returns here unchanged.
@@ -150,9 +151,9 @@ export default function CataloguePage() {
     .filter((course) => !values.semester || course.recommendedSemesters.some((entry) => String(entry.semester) === values.semester && (!values.major || entry.majorId === values.major)))
     .filter((course) => !values.season || seasonsOf(course.id).some((season) => season.value === values.season))
     .sort((a, b) => SORTERS[sort.key](a, b) * (sort.direction === 'asc' ? 1 : -1))
-  const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(matching.length / pageSize))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
-  const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const rows = matching.slice((page - 1) * pageSize, page * pageSize)
   const filtered = Boolean(needle || values.type || values.major || values.semester || values.season)
 
   const filters = [
@@ -267,7 +268,8 @@ export default function CataloguePage() {
         sort={sort}
         onSortChange={setSort}
         page={page}
-        pageSize={PAGE_SIZE}
+        ref={tableRef}
+        pageSize={pageSize}
         total={matching.length}
         onPageChange={(next) => setParam('page', next > 1 ? String(next) : '')}
         onRowClick={setViewing}

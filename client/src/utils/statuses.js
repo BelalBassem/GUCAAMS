@@ -342,15 +342,22 @@ export function statusOptions(dictionary) {
   return Object.values(dictionary).map((value) => ({ value, label: statusLabel(value) }))
 }
 
+// Grouped so the filter and the list read as three kinds of reason, not eight
+// long sentences. shortLabel is used where space is tight (table cells, pills).
+export const ADVISING_REASON_GROUPS = {
+  PERFORMANCE: 'Academic performance',
+  PLAN: 'Study plan',
+  ADMISSION: 'Major and admission',
+}
 export const ADVISING_REASONS = [
-  { value: 'PROBATION', label: 'Probation' },
-  { value: 'FAILED_COURSES', label: 'Three or more overdue unpassed courses' },
-  { value: 'SPRING_INTAKE', label: 'Spring intake' },
-  { value: 'PREREQUISITE_BLOCKED', label: 'Overdue prerequisite blocks progression' },
-  { value: 'ADVANCED_COURSES', label: 'Courses taken ahead of the curriculum' },
-  { value: 'UNATTENDED_COURSES', label: 'Unattended courses' },
-  { value: 'UNDECLARED_MAJOR', label: 'Undeclared CS or DMET major' },
-  { value: 'TRANSFER', label: 'Transfer from another major or university' },
+  { value: 'PROBATION', label: 'Probation', shortLabel: 'Probation', group: ADVISING_REASON_GROUPS.PERFORMANCE },
+  { value: 'FAILED_COURSES', label: 'Three or more overdue unpassed courses', shortLabel: 'Overdue courses', group: ADVISING_REASON_GROUPS.PERFORMANCE },
+  { value: 'PREREQUISITE_BLOCKED', label: 'Overdue prerequisite blocks progression', shortLabel: 'Blocked prerequisite', group: ADVISING_REASON_GROUPS.PERFORMANCE },
+  { value: 'UNATTENDED_COURSES', label: 'Unattended courses', shortLabel: 'Unattended courses', group: ADVISING_REASON_GROUPS.PERFORMANCE },
+  { value: 'ADVANCED_COURSES', label: 'Courses taken ahead of the curriculum', shortLabel: 'Ahead of curriculum', group: ADVISING_REASON_GROUPS.PLAN },
+  { value: 'SPRING_INTAKE', label: 'Spring intake', shortLabel: 'Spring intake', group: ADVISING_REASON_GROUPS.PLAN },
+  { value: 'UNDECLARED_MAJOR', label: 'Undeclared CS or DMET major', shortLabel: 'Undeclared major', group: ADVISING_REASON_GROUPS.ADMISSION },
+  { value: 'TRANSFER', label: 'Transfer from another major or university', shortLabel: 'Transfer', group: ADVISING_REASON_GROUPS.ADMISSION },
 ]
 
 export const NO_ADVISING_REASON = 'NO_CURRENT_REASON'

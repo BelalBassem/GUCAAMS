@@ -3,7 +3,7 @@ import Input from '../../components/ui/Input.jsx'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import DataTable from '../../components/DataTable.jsx'
+import DataTable, { TABLE_PAGE_SIZE } from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
@@ -24,7 +24,7 @@ import { TEMPLATE_KINDS, finalSessions, sessionCounts, templateName, templatePat
 import { weekSummary } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Setup' }, { label: 'Schedule Templates' }]
-const PAGE_SIZE = 10
+const PAGE_SIZE = TABLE_PAGE_SIZE
 const ALL = 'ALL'
 const { LECTURE, TUTORIAL } = TEMPLATE_KINDS
 

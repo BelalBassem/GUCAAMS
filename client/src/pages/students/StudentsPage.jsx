@@ -14,9 +14,9 @@ import { formatDateTime, formatRelative, plural } from '../../utils/formatters.j
 import { getStudents } from '../../services/studentService.js'
 import { STUDENT_TYPES, STUDENT_TYPE_LABELS } from '../../utils/roles.js'
 import { ACCOUNT_STATUS, ACADEMIC_STANDING, SEMESTERS, statusLabel, statusOptions } from '../../utils/statuses.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 const BREADCRUMBS = [{ label: 'Students' }]
-const PAGE_SIZES = [10, 25, 50]
 const FILTER_KEYS = ['studentType', 'advisorId', 'major', 'currentSemester', 'academicStanding', 'workflowStatus', 'blockingStep', 'accountStatus']
 const SORT_KEYS = ['fullName', 'studentId', 'currentSemester', 'updatedAt']
 const EMPTY_ROWS = []
@@ -43,8 +43,7 @@ export default function StudentsPage() {
     key: SORT_KEYS.includes(params.get('sort')) ? params.get('sort') : 'updatedAt',
     direction: ['asc', 'desc'].includes(params.get('direction')) ? params.get('direction') : 'desc',
   }
-  const requestedSize = Number(params.get('pageSize'))
-  const pageSize = PAGE_SIZES.includes(requestedSize) ? requestedSize : 10
+  const [pageSize, tableRef] = useTablePageSize()
   const filtered = Boolean(search || Object.values(values).some(Boolean))
 
   const updateParams = (patch) => setParams((current) => {
@@ -137,21 +136,21 @@ export default function StudentsPage() {
     { key: 'fullName', header: 'Student', sortable: true, render: (row) => (
       <span className="flex items-center gap-3 py-2">
         <Avatar name={row.fullName} />
-        <span className="flex flex-col">
-          <span className="font-medium text-ink-strong">{row.fullName}</span>
-          <span className="text-caption text-ink-muted">{row.email}</span>
+        <span className="flex min-w-0 max-w-44 flex-col">
+          <span className="truncate font-medium text-ink-strong" title={row.fullName}>{row.fullName}</span>
+          <span className="truncate text-caption text-ink-muted" title={row.email}>{row.email}</span>
         </span>
       </span>
     ) },
-    { key: 'studentId', header: 'ID', mono: true, sortable: true },
-    { key: 'studentType', header: 'Type', render: (row) => <Badge dot={false} tone={row.studentType === STUDENT_TYPES.ADVISING ? 'review' : 'outline'}>{STUDENT_TYPE_LABELS[row.studentType] ?? 'Not set'}</Badge> },
-    { key: 'major', header: 'Major' },
-    { key: 'currentSemester', header: 'Sem', mono: true, sortable: true },
-    { key: 'academicStanding', header: 'Academic standing', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
-    { key: 'advisor', header: 'Advisor', render: (row) => row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned' },
+    { key: 'studentId', header: 'ID', mono: true, sortable: true, hideBelow: 'md' },
+    { key: 'studentType', header: 'Type', hideBelow: '2xl', render: (row) => <Badge dot={false} tone={row.studentType === STUDENT_TYPES.ADVISING ? 'review' : 'outline'}>{STUDENT_TYPE_LABELS[row.studentType] ?? 'Not set'}</Badge> },
+    { key: 'major', header: 'Major', hideBelow: '2xl' },
+    { key: 'currentSemester', header: 'Sem', mono: true, sortable: true, hideBelow: '2xl' },
+    { key: 'academicStanding', header: 'Academic standing', hideBelow: 'xl', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
+    { key: 'advisor', header: 'Advisor', hideBelow: 'xl', render: (row) => row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned' },
     { key: 'workflowStatus', header: 'Workflow status', render: (row) => <WorkflowBadges values={row.workflowStatuses} /> },
-    { key: 'blockingStep', header: 'Blocking step', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" /> },
-    { key: 'updatedAt', header: 'Last update', sortable: true, render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
+    { key: 'blockingStep', header: 'Blocking step', hideBelow: 'md', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" /> },
+    { key: 'updatedAt', header: 'Last update', sortable: true, hideBelow: '2xl', render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
   ]
 
   return (
@@ -175,11 +174,10 @@ export default function StudentsPage() {
         sort={sort}
         onSortChange={(next) => updateParams({ sort: next.key, direction: next.direction })}
         page={page}
+        ref={tableRef}
         pageSize={pageSize}
-        pageSizeOptions={PAGE_SIZES}
         total={matching.length}
         onPageChange={(value) => updateParams({ page: value })}
-        onPageSizeChange={(value) => updateParams({ pageSize: value })}
         onRowClick={(row) => navigate(`/students/${encodeURIComponent(row.id)}/overview`, { state: { from: `${location.pathname}${location.search}` } })}
         rowLabel={(row) => `Open ${row.fullName}, ${row.studentId}`}
         toolbar={<><span aria-live="polite">{loading ? 'Loading students' : error ? 'Students could not be loaded' : connected ? `${plural(matching.length, 'student')}${filtered ? ' matching your filters' : ''}` : 'Student directory'}</span><span>Sorted by {SORT_LABELS[sort.key]}, {sort.direction === 'desc' ? (sort.key === 'updatedAt' ? 'newest first' : 'descending') : (sort.key === 'updatedAt' ? 'oldest first' : 'ascending')}</span></>}
