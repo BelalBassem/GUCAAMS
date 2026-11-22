@@ -108,8 +108,8 @@ test('#84 approved deferral shows the actual settlement, installment and confirm
     await expect(page.getByText('DEFER-TEST-123', { exact: true })).toBeVisible()
     await expect(page.getByText('Spring 2027 installment', { exact: true })).toBeVisible()
     await expect(page.getByText('CONF-123', { exact: true })).toBeVisible()
-    await expect(page.getByText('Added to the next installment · the hours are active for the named courses.', { exact: true })).toBeVisible()
-    await expect(page.getByText('Approved · awaiting the student’s payment choice · zero usable extra hours.', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('Added to the next installment. The hours are active for the named courses.', { exact: true })).toBeVisible()
+    await expect(page.getByText('Approved. The hours can’t be used until the student pays or defers.', { exact: true })).toHaveCount(0)
   }
   expect(state.unknown).toEqual([])
 })
