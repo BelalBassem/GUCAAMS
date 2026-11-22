@@ -92,7 +92,7 @@ test('Coordinator queue uses server pagination; required note approves without p
   await page.reload()
   await expect(page.getByText('Approved two extra hours for Networks.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0)
-  expect(state.queueCalls[0]).toMatchObject({ status: 'PENDING', page: '2', limit: '25' })
+  expect(state.queueCalls[0]).toMatchObject({ status: 'PENDING', page: '2', limit: expect.stringMatching(/^\d+$/) })
   expect(state.decisions).toEqual([{ note: 'Approved two extra hours for Networks.' }]); expect(state.requests[0].isPaid).toBe(false)
   expect(state.unknown).toEqual([])
 })
@@ -154,7 +154,7 @@ test('Coordinator searches the queue by student ID and filters by Advisor, decis
   await expect(table.getByRole('link', { name: "Open Salma Hassan's extra-hours request" })).toContainText('After approval')
 
   await page.getByPlaceholder('Search by student ID').fill('61-43')
-  await expect.poll(() => state.queueCalls.at(-1)).toMatchObject({ search: '61-43', page: '1', limit: '25' })
+  await expect.poll(() => state.queueCalls.at(-1)).toMatchObject({ search: '61-43', page: '1', limit: expect.stringMatching(/^\d+$/) })
   await page.getByPlaceholder('Search by student ID').fill('')
   await expect(page).not.toHaveURL(/search=/)
 
@@ -164,6 +164,7 @@ test('Coordinator searches the queue by student ID and filters by Advisor, decis
   await expect(page).toHaveURL(/settlementStatus=AWAITING_PAYMENT_CHOICE/)
   await page.getByRole('combobox', { name: 'Settlement option' }).selectOption('PAY_NOW')
   await expect(page).toHaveURL(/settlementOption=PAY_NOW/)
+  await page.getByRole('button', { name: /^Filters/ }).click()
   await page.getByLabel('Requesting Advisor').selectOption({ label: 'Lobna Osman' })
   await expect.poll(() => state.queueCalls.at(-1)).toMatchObject({ status: 'APPROVED', settlementStatus: 'AWAITING_PAYMENT_CHOICE', settlementOption: 'PAY_NOW', advisorId: id(6) })
 

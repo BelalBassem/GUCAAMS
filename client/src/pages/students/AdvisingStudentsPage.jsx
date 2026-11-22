@@ -13,14 +13,31 @@ import { useAuth } from '../../hooks/useAuth.js'
 import { getAdvisingFilterOptions, getAdvisingStudents } from '../../services/studentService.js'
 import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
 import { ACADEMIC_STANDING, ADVISING_REASONS, NO_ADVISING_REASON, statusOptions } from '../../utils/statuses.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
+
+const REASON_META = new Map(ADVISING_REASONS.map((reason) => [reason.value, reason]))
 
 const EMPTY_ROWS = []
 // The server's value for "no assigned advisor" (?advisorId=none).
 const NONE = 'none'
-const PAGE_SIZES = [10, 25, 50]
-const FILTER_KEYS = ['advisorId', 'majorId', 'academicStanding', 'advisingReason', 'scheduleStatus', 'pendingRequestType']
+const FILTER_KEYS = ['advisingReason', 'scheduleStatus', 'advisorId', 'majorId', 'academicStanding', 'pendingRequestType']
 const SORT_KEYS = ['fullName', 'studentId', 'updatedAt']
 const SORT_LABELS = { fullName: 'student name', studentId: 'student ID', updatedAt: 'last update' }
+
+// Short reason names in the list; the full wording is in the tooltip and the
+// overview tab. Two are named, the rest counted, so rows stay one line.
+function AdvisingReasons({ values, meta }) {
+  if (!values.length) return <span className="text-ink-muted">No current reason</span>
+  const full = values.map((value) => meta(value).label).join('; ')
+  const named = values.slice(0, 2).map((value) => meta(value).shortLabel ?? meta(value).label)
+  return (
+    <span title={full}>
+      {named.join(', ')}
+      {values.length > 2 ? <span className="text-ink-muted"> +{values.length - 2} more</span> : null}
+      <span className="sr-only">. Full reasons: {full}</span>
+    </span>
+  )
+}
 
 // Requirements 50-53: all advising students, not only this advisor's students.
 // The whole list is read once (studentService.getAdvisingStudents) and
@@ -51,8 +68,7 @@ export default function AdvisingStudentsPage() {
     key: SORT_KEYS.includes(params.get('sort')) ? params.get('sort') : 'updatedAt',
     direction: ['asc', 'desc'].includes(params.get('direction')) ? params.get('direction') : 'desc',
   }
-  const requestedSize = Number(params.get('pageSize'))
-  const pageSize = PAGE_SIZES.includes(requestedSize) ? requestedSize : 10
+  const [pageSize, tableRef] = useTablePageSize()
   const filtered = Boolean(search || Object.values(values).some(Boolean))
   const myStudents = Boolean(user?.id && values.advisorId === String(user.id))
   const updateParams = (patch) => setParams((current) => {
@@ -72,13 +88,17 @@ export default function AdvisingStudentsPage() {
   if (user?.id) advisorMap.set(String(user.id), { value: user.id, label: `${user.fullName} (me)` })
   const advisors = [...advisorMap.values()].sort((a, b) => a.label.localeCompare(b.label))
   const requests = new Map(pendingRequestOptions.map((option) => [String(option.value), option]))
-  const reasons = new Map((options.data?.advisingReasons?.length ? options.data.advisingReasons : ADVISING_REASONS).map((option) => [option.value, option]))
+  // Reasons are grouped (academic performance, study plan, major and admission);
+  // a reason the frontend does not know yet falls under "Other".
+  const reasons = new Map((options.data?.advisingReasons?.length ? options.data.advisingReasons : ADVISING_REASONS).map((option) => [option.value, { ...REASON_META.get(option.value), ...option }]))
   for (const row of records) for (const reason of row.advisingReasons ?? []) {
     if (!reasons.has(reason)) reasons.set(reason, { value: reason, label: reason })
   }
-  const reasonLabels = Object.fromEntries([...reasons.values()].map(({ value, label }) => [value, label]))
-  const reasonOptions = [...reasons.values(), { value: NO_ADVISING_REASON, label: 'No current reason — advising classification retained' }].map((option) => ({
-    ...option,
+  const reasonMeta = (value) => reasons.get(value) ?? { value, label: value }
+  const reasonOptions = [...reasons.values(), { value: NO_ADVISING_REASON, label: 'No current reason', shortLabel: 'No current reason' }].map((option) => ({
+    value: option.value,
+    shortLabel: option.shortLabel ?? option.label,
+    group: option.value === NO_ADVISING_REASON ? 'None' : option.group ?? 'Other',
     label: `${option.label} (${records.filter((row) => option.value === NO_ADVISING_REASON ? !row.advisingReasons?.length : row.advisingReasons?.includes(option.value)).length})`,
   }))
   const coveredCount = records.filter((row) => !row.advisingReasons?.length || row.advisingReasons.some((reason) => reasons.has(reason))).length
@@ -89,12 +109,13 @@ export default function AdvisingStudentsPage() {
       if (!requests.has(String(value))) requests.set(String(value), { value, label: value })
     }
   }
+  // The first two sit in the bar beside "My assigned students"; the rest are under Filters.
   const filters = [
+    { key: 'advisingReason', label: 'Advising reason', options: reasonOptions },
+    { key: 'scheduleStatus', label: 'Schedule status', options: scheduleStatusOptions },
     { key: 'advisorId', label: 'Advisor', options: [{ value: NONE, label: 'Not assigned' }, ...advisors] },
     { key: 'majorId', label: 'Major', options: majorOptions },
     { key: 'academicStanding', label: 'Academic standing', options: standingOptions },
-    { key: 'advisingReason', label: 'Advising reason', options: reasonOptions },
-    { key: 'scheduleStatus', label: 'Schedule status', options: scheduleStatusOptions },
     { key: 'pendingRequestType', label: 'Pending request', options: [...requests.values()] },
   ].map((filter) => {
     const selected = values[filter.key]
@@ -124,16 +145,16 @@ export default function AdvisingStudentsPage() {
   const page = Math.min(pageCount, Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1)
   const rows = matching.slice((page - 1) * pageSize, page * pageSize)
   const columns = [
-    { key: 'fullName', header: 'Student', sortable: true, render: (row) => <span className="flex items-center gap-3 py-2"><Avatar name={row.fullName} /><span className="flex flex-col"><span className="font-medium text-ink-strong">{row.fullName}</span><span className="text-caption text-ink-muted">{row.email}</span></span></span> },
-    { key: 'studentId', header: 'ID', mono: true, sortable: true },
-    { key: 'major', header: 'Major' },
-    { key: 'currentSemester', header: 'Sem', mono: true },
-    { key: 'academicStanding', header: 'Academic standing', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
-    { key: 'advisor', header: 'Assigned advisor', render: (row) => row.assignedAdvisor?.fullName ?? 'Not assigned' },
-    { key: 'advisingReasons', header: 'Advising reason', render: (row) => <span className="whitespace-normal">{(row.advisingReasons ?? []).map((value) => reasonLabels[value] ?? value).join(', ') || 'No current reason — advising classification retained'}</span> },
+    { key: 'fullName', header: 'Student', sortable: true, render: (row) => <span className="flex items-center gap-3 py-2"><Avatar name={row.fullName} /><span className="flex min-w-0 max-w-44 flex-col"><span className="truncate font-medium text-ink-strong" title={row.fullName}>{row.fullName}</span><span className="truncate text-caption text-ink-muted" title={row.email}>{row.email}</span></span></span> },
+    { key: 'studentId', header: 'ID', mono: true, sortable: true, hideBelow: 'md' },
+    { key: 'major', header: 'Major', hideBelow: '2xl' },
+    { key: 'currentSemester', header: 'Sem', mono: true, hideBelow: '2xl' },
+    { key: 'academicStanding', header: 'Academic standing', hideBelow: '2xl', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
+    { key: 'advisor', header: 'Assigned advisor', hideBelow: '2xl', render: (row) => row.assignedAdvisor?.fullName ?? 'Not assigned' },
+    { key: 'advisingReasons', header: 'Advising reason', render: (row) => <AdvisingReasons values={row.advisingReasons ?? []} meta={reasonMeta} /> },
     { key: 'workflowStatus', header: 'Workflow status', render: (row) => <WorkflowBadges values={row.workflowStatuses} /> },
-    { key: 'blockingStep', header: 'Blocking step', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" /> },
-    { key: 'updatedAt', header: 'Last update', sortable: true, render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
+    { key: 'blockingStep', header: 'Blocking step', hideBelow: 'xl', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" /> },
+    { key: 'updatedAt', header: 'Last update', sortable: true, hideBelow: '2xl', render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
   ]
 
   return (
@@ -151,8 +172,8 @@ export default function AdvisingStudentsPage() {
         columns={columns} rows={rows} loading={loading} error={error} onRetry={onRetry} errorTitle="Couldn't load advising students"
         caption="Advising students, assigned advisors and scheduling workflow status"
         sort={sort} onSortChange={(next) => updateParams({ sort: next.key, direction: next.direction })}
-        page={page} pageSize={pageSize} pageSizeOptions={PAGE_SIZES} total={matching.length}
-        onPageChange={(value) => updateParams({ page: value })} onPageSizeChange={(value) => updateParams({ pageSize: value })}
+        page={page} ref={tableRef} pageSize={pageSize} total={matching.length}
+        onPageChange={(value) => updateParams({ page: value })}
         onRowClick={(row) => navigate(`/students/${encodeURIComponent(row.id)}/overview`, { state: { from: `${location.pathname}${location.search}` } })}
         rowLabel={(row) => `Open advising details for ${row.fullName}, ${row.studentId}`}
         toolbar={<><span aria-live="polite">{loading ? 'Loading advising students' : error ? 'Advising students could not be loaded' : connected ? `${plural(matching.length, 'student')}${filtered ? ' matching your filters' : ''}` : 'Advising student directory'}</span><span>Sorted by {SORT_LABELS[sort.key]}, {sort.key === 'updatedAt' ? (sort.direction === 'desc' ? 'newest first' : 'oldest first') : sort.direction === 'asc' ? 'ascending' : 'descending'}</span></>}

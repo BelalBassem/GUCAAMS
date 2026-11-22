@@ -14,9 +14,9 @@ import { useToast } from '../../hooks/useToast.js'
 import { getOfferings, getTerms, setOfferingPublication } from '../../services/offeringService.js'
 import { INSTRUCTOR_TYPE_OPTIONS, hoursSummary, rosterGaps } from '../../utils/offerings.js'
 import { PUBLICATION_STATUS, statusOptions } from '../../utils/statuses.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Course Offerings' }]
-const PAGE_SIZE = 10
 const { PUBLISHED, UNPUBLISHED } = PUBLICATION_STATUS
 
 const FILTERS = [
@@ -39,6 +39,7 @@ const joinNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', '
 
 // Course offerings of one term, with publish and unpublish (reqs 22, 27).
 export default function OfferingsPage() {
+  const [pageSize, tableRef] = useTablePageSize()
   const toast = useToast()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -88,9 +89,9 @@ export default function OfferingsPage() {
     .filter((offering) => !values.status || offering.status === values.status)
     .filter((offering) => !values.roster || (values.roster === 'complete') === !offering.gaps.length)
     .sort((a, b) => SORTERS[sort.key](a, b) * (sort.direction === 'asc' ? 1 : -1))
-  const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(matching.length / pageSize))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
-  const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const rows = matching.slice((page - 1) * pageSize, page * pageSize)
   const published = all.filter((offering) => offering.status === PUBLISHED).length
   const filtered = Boolean(needle || values.status || values.roster)
   const newOfferingPath = term ? `/offerings/new?term=${term.id}` : '/offerings/new'
@@ -217,7 +218,8 @@ export default function OfferingsPage() {
         sort={sort}
         onSortChange={setSort}
         page={page}
-        pageSize={PAGE_SIZE}
+        ref={tableRef}
+        pageSize={pageSize}
         total={matching.length}
         onPageChange={(next) => setParam('page', next > 1 ? String(next) : '')}
         onRowClick={(offering) => navigate(`/offerings/${offering.id}`)}

@@ -11,6 +11,7 @@ import { getFinancialRecords } from '../../services/financialService.js'
 import { isValidDateRange } from '../../utils/dateRange.js'
 import { formatDateTime, formatMoney, plural } from '../../utils/formatters.js'
 import { PAYMENT_METHODS, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS, statusLabel } from '../../utils/statuses.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 // Financial records (Loay; reqs 98, 99, 100, 127). Coordinator and Administrator.
 // Every extra-hours charge on which a student made a choice. Search and filters are
@@ -19,7 +20,6 @@ import { PAYMENT_METHODS, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS, statusLabel } f
 // exactly the rows shown. Contract: services/financialService.js (agreed with Mariam).
 
 const FILTER_KEYS = ['search', 'settlementOption', 'status', 'fromDate', 'toDate']
-const PAGE_SIZE = 25
 const BREADCRUMBS = [{ label: 'Students', to: '/students' }, { label: 'Financial records' }]
 
 // A record always has a confirmed choice or an attempt, never Awaiting Payment Choice.
@@ -98,6 +98,7 @@ const CSV_COLUMNS = [
 ]
 
 export default function FinancialRecordsPage() {
+  const [pageSize, tableRef] = useTablePageSize()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -134,9 +135,9 @@ export default function FinancialRecordsPage() {
 
   const records = query.data?.records ?? []
   const total = query.data?.total ?? records.length
-  const pageCount = Math.max(1, Math.ceil(records.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(records.length / pageSize))
   const shownPage = Math.min(page, pageCount)
-  const pageRows = records.slice((shownPage - 1) * PAGE_SIZE, shownPage * PAGE_SIZE)
+  const pageRows = records.slice((shownPage - 1) * pageSize, shownPage * pageSize)
 
   return (
     <>
@@ -183,7 +184,8 @@ export default function FinancialRecordsPage() {
         errorTitle="Couldn't load financial records"
         onRetry={() => query.refetch()}
         page={shownPage}
-        pageSize={PAGE_SIZE}
+        ref={tableRef}
+        pageSize={pageSize}
         total={records.length}
         onPageChange={(next) => setFilters({ page: next > 1 ? String(next) : '' })}
         onRowClick={(record) => navigate(`/financial-records/${record.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}

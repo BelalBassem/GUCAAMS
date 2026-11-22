@@ -17,11 +17,11 @@ import { getTerms } from '../../services/offeringService.js'
 import { createTerm, setTermActive, updateTerm } from '../../services/termService.js'
 import { formatDate, plural } from '../../utils/formatters.js'
 import { TERM_SEASONS, TERM_STATUS, statusOptions } from '../../utils/statuses.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 // Shared with the offering and template pages, so they refresh after a save.
 const QUERY_KEY = ['terms']
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Academic Terms' }]
-const PAGE_SIZE = 10
 
 // The term itself, then the three periods that must fall inside it.
 const WINDOWS = [
@@ -179,6 +179,7 @@ function TermDialog({ term, onClose }) {
 // and teaching dates and their advising and schedule-swap deadlines, and choose
 // the active term. Administrator only.
 export default function TermsPage() {
+  const [pageSize, tableRef] = useTablePageSize()
   // Search, filter and page live in the URL, so a refresh keeps them.
   const [params, setParams] = useSearchParams()
   const [sort, setSort] = useState({ key: 'term', direction: 'desc' })
@@ -222,9 +223,9 @@ export default function TermsPage() {
     .filter((term) => !needle || term.name.toLowerCase().includes(needle))
     .filter((term) => !values.status || term.status === values.status)
     .sort((a, b) => (sort.key === 'name' ? a.name.localeCompare(b.name) : new Date(a.termStart) - new Date(b.termStart)) * direction)
-  const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(matching.length / pageSize))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
-  const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const rows = matching.slice((page - 1) * pageSize, page * pageSize)
   const filtered = Boolean(needle || values.status)
   const active = all.find((term) => term.status === TERM_STATUS.ACTIVE_TERM)
 
@@ -303,7 +304,8 @@ export default function TermsPage() {
         sort={sort}
         onSortChange={setSort}
         page={page}
-        pageSize={PAGE_SIZE}
+        ref={tableRef}
+        pageSize={pageSize}
         total={matching.length}
         onPageChange={(next) => setParam('page', next > 1 ? String(next) : '')}
         empty={

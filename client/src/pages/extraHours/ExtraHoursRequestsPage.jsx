@@ -11,9 +11,9 @@ import { getAdvisors } from '../../services/advisorService.js'
 import { getExtraHoursRequests } from '../../services/extraHoursService.js'
 import { formatDateTime, formatMoney } from '../../utils/formatters.js'
 import { EXTRA_HOURS_DECISION, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS, STATUS_META } from '../../utils/statuses.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 const FILTER_KEYS = ['search', 'status', 'advisorId', 'settlementOption', 'settlementStatus']
-const PAGE_SIZE = 25
 const DECISIONS = [EXTRA_HOURS_DECISION.PENDING, EXTRA_HOURS_DECISION.APPROVED, EXTRA_HOURS_DECISION.REJECTED]
 const label = (value) => STATUS_META[value]?.label ?? value
 const optionLabel = (value) => SETTLEMENT_OPTIONS.find((option) => option.value === value)?.label ?? value
@@ -33,14 +33,16 @@ function Settlement({ row }) {
 // settlement status (86). Everything lives in the URL, so a refresh or the
 // Back link from a request keeps it.
 export default function ExtraHoursRequestsPage() {
+  const [pageSize, tableRef, sizeReady] = useTablePageSize()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
   const page = Math.max(1, Math.floor(Number(params.get('page')) || 1))
   const filters = Object.fromEntries(FILTER_KEYS.filter((key) => params.get(key)).map((key) => [key, params.get(key)]))
   const query = useQuery({
-    queryKey: ['extra-hours-requests', { ...filters, page }],
-    queryFn: () => getExtraHoursRequests({ ...filters, page, limit: PAGE_SIZE }),
+    queryKey: ['extra-hours-requests', { ...filters, page, limit: pageSize }],
+    queryFn: () => getExtraHoursRequests({ ...filters, page, limit: pageSize }),
+    enabled: sizeReady,
     placeholderData: (previous) => previous,
     retry: false,
   })
@@ -132,8 +134,9 @@ export default function ExtraHoursRequestsPage() {
         onChange={(key, value) => setFilters({ [key]: value })}
         onClear={clearAll}
         active={Boolean(filters.advisorId)}
-      >
-        <div className="flex w-full flex-wrap items-end gap-4 border-t border-line pt-3">
+        moreActive={Boolean(filters.advisorId)}
+        more={
+          <>
           <Field label="Requesting Advisor" className="min-w-56">
             {(props) => (
               <Select
@@ -153,8 +156,9 @@ export default function ExtraHoursRequestsPage() {
               </Button>
             </span>
           ) : null}
-        </div>
-      </FilterBar>
+          </>
+        }
+      />
       <DataTable
         caption="Extra-hours requests, newest first"
         columns={columns}
@@ -178,7 +182,8 @@ export default function ExtraHoursRequestsPage() {
           ) : null,
         }}
         page={query.data?.page ?? page}
-        pageSize={query.data?.limit ?? PAGE_SIZE}
+        ref={tableRef}
+        pageSize={query.data?.limit ?? pageSize}
         total={query.data?.total ?? 0}
         onPageChange={(next) => setFilters({ page: String(next) })}
         onRowClick={(row) => navigate(`/extra-hours-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}

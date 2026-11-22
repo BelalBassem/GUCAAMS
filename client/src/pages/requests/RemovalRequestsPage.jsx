@@ -13,8 +13,10 @@ import { getAdvisors } from '../../services/advisorService.js'
 import { REQUEST_STATUS } from '../../utils/statuses.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { isValidDateRange } from '../../utils/dateRange.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 export default function RemovalRequestsPage() {
+  const [pageSize, tableRef, sizeReady] = useTablePageSize()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -24,9 +26,9 @@ export default function RemovalRequestsPage() {
     ['search', 'status', 'advisorId', 'fromDate', 'toDate'].filter((key) => params.get(key)).map((key) => [key, params.get(key)]),
   )
   const query = useQuery({
-    queryKey: ['removal-requests', { ...filters, page }],
-    queryFn: () => getRemovalRequests({ ...filters, page, limit: 25 }),
-    enabled: isValidDateRange(range),
+    queryKey: ['removal-requests', { ...filters, page, limit: pageSize }],
+    queryFn: () => getRemovalRequests({ ...filters, page, limit: pageSize }),
+    enabled: sizeReady && isValidDateRange(range),
     retry: false,
   })
   const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors })
@@ -92,10 +94,9 @@ export default function RemovalRequestsPage() {
         onChange={(key, value) => setFilters({ [key]: value })}
         onClear={() => setParams({})}
         active={Boolean(filters.advisorId || range.from || range.to)}
-      >
-        <details className="w-full border-t border-line pt-2">
-          <summary className="w-fit cursor-pointer text-small font-medium">Filters{filters.advisorId || range.from || range.to ? ' · active' : ''}</summary>
-          <div className="mt-3 flex flex-wrap items-end gap-4">
+        moreActive={Number(Boolean(filters.advisorId)) + Number(Boolean(range.from || range.to))}
+        more={
+          <>
             <Field label="Advisor" className="min-w-48">
               {(props) => (
                 <Select
@@ -116,9 +117,9 @@ export default function RemovalRequestsPage() {
                 </Button>
               </span>
             ) : null}
-          </div>
-        </details>
-      </FilterBar>
+          </>
+        }
+      />
       <DataTable
         columns={columns}
         rows={isValidDateRange(range) ? (query.data?.requests ?? []) : []}
@@ -132,7 +133,8 @@ export default function RemovalRequestsPage() {
           action: page > 1 ? <Button onClick={() => setFilters({ page: '1' })}>First page</Button> : null,
         }}
         page={query.data?.page ?? page}
-        pageSize={query.data?.limit ?? 25}
+        ref={tableRef}
+        pageSize={query.data?.limit ?? pageSize}
         total={query.data?.total ?? 0}
         onPageChange={(next) => setFilters({ page: String(next) })}
         onRowClick={(row) => navigate(`/mandatory-removal-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}

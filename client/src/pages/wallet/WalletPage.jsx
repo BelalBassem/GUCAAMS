@@ -8,8 +8,8 @@ import Icon from '../../components/ui/Icon.jsx'
 import { createInitialWallet } from '../../mocks/wallet.js'
 import { cn } from '../../utils/cn.js'
 import { formatDate, formatMoney, formatTime } from '../../utils/formatters.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
-const PAGE_SIZE = 10
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Wallet' }]
 const CREDIT = 'CREDIT'
 
@@ -31,14 +31,15 @@ function Stat({ label, value, help, icon }) {
 // Wallet (req 89): fixed sample balance and transactions held in initial state.
 // Paging changes only the view; wallet data is never fetched or written.
 export default function WalletPage() {
+  const [pageSize, tableRef] = useTablePageSize()
   const [wallet] = useState(createInitialWallet)
   // The page of the history lives in the URL, so a refresh keeps it.
   const [params, setParams] = useSearchParams()
   const all = wallet.transactions
   const requestedPage = Number(params.get('page'))
-  const pageCount = Math.max(1, Math.ceil(all.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(all.length / pageSize))
   const page = Math.min(pageCount, Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1)
-  const transactions = all.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const transactions = all.slice((page - 1) * pageSize, page * pageSize)
   const lastTransaction = all[0] ?? null
 
   const columns = [
@@ -109,7 +110,8 @@ export default function WalletPage() {
         rows={transactions}
         rowKey={(t) => t.id}
         page={page}
-        pageSize={PAGE_SIZE}
+        ref={tableRef}
+        pageSize={pageSize}
         total={all.length}
         onPageChange={(next) => setParams(next > 1 ? { page: String(next) } : {}, { replace: true })}
         empty={{ icon: 'wallet', title: 'No transactions yet', description: 'Refunds credited to you and payments you make from your wallet will appear here.' }}

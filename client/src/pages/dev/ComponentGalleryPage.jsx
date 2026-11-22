@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import DataTable from '../../components/DataTable.jsx'
+import DataTable, { TABLE_PAGE_SIZE } from '../../components/DataTable.jsx'
 import DateRangeFilter from '../../components/DateRangeFilter.jsx'
 import DecisionDialog from '../../components/DecisionDialog.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -247,7 +247,7 @@ export default function ComponentGalleryPage() {
           sort={sort}
           onSortChange={setSort}
           page={page}
-          pageSize={10}
+          pageSize={TABLE_PAGE_SIZE}
           total={rows.length}
           onPageChange={setPage}
           onRowClick={(row) => toast.info(`Opened ${row.name}`)}

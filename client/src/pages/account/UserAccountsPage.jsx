@@ -15,12 +15,12 @@ import { getUsers, setAccountStatus } from '../../services/studentService.js'
 import { plural } from '../../utils/formatters.js'
 import { ROLES, ROLE_LABELS, isStudent } from '../../utils/roles.js'
 import { ACCOUNT_STATUS, statusOptions } from '../../utils/statuses.js'
+import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 const { ACTIVE, INACTIVE } = ACCOUNT_STATUS
 
 const QUERY_KEY = ['users']
 const BREADCRUMBS = [{ label: 'Students' }, { label: 'User Accounts' }]
-const PAGE_SIZE = 10
 const ROLE_OPTIONS = Object.values(ROLES).map((role) => ({ value: role, label: ROLE_LABELS[role] }))
 
 const SORTERS = {
@@ -31,6 +31,7 @@ const SORTERS = {
 // User Accounts (req 10): every account in the system, staff and students,
 // with activate and deactivate after confirming. Administrator only.
 export default function UserAccountsPage() {
+  const [pageSize, tableRef] = useTablePageSize()
   const { user: me } = useAuth()
   const toast = useToast()
   const queryClient = useQueryClient()
@@ -80,9 +81,9 @@ export default function UserAccountsPage() {
     .filter((u) => !values.role || u.role === values.role)
     .filter((u) => !values.status || u.accountStatus === values.status)
     .sort((a, b) => SORTERS[sort.key](a, b) * (sort.direction === 'asc' ? 1 : -1))
-  const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(matching.length / pageSize))
   const page = Math.min(pageCount, Math.max(1, Number(params.get('page')) || 1))
-  const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+  const rows = matching.slice((page - 1) * pageSize, page * pageSize)
   const filtered = Boolean(needle || values.role || values.status)
   const inactive = all.filter((u) => u.accountStatus === INACTIVE).length
 
@@ -175,7 +176,8 @@ export default function UserAccountsPage() {
         sort={sort}
         onSortChange={setSort}
         page={page}
-        pageSize={PAGE_SIZE}
+        ref={tableRef}
+        pageSize={pageSize}
         total={matching.length}
         onPageChange={(next) => setParam('page', next > 1 ? String(next) : '')}
         empty={
