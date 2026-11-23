@@ -281,10 +281,20 @@
     animation: var(--animate-shimmer);
   }
 
-  /* Off-campus signpost on the Not Found page (routes/NotFound.jsx). Each sign
-     is turned by --turn, sways slowly around it, and faces the user on hover or
-     focus. Reduced motion keeps the turn and drops the sway (rule at the end). */
+  /* The campus signpost (components/CampusSignpost.jsx): the hub after
+     sign-in and the Not Found page. Signs alternate around the post, --step
+     apart (tighter when there are many); on phones they all point right. Each
+     sign is turned by --turn, sways slowly around it, and faces the user on
+     hover or focus. Reduced motion and Simple view keep the turn and drop the
+     sway. .signpost-arrow is also the sidebar's sign shape (--point smaller). */
+  .signpost-post {
+    --step: 58px;
+  }
+  .signpost-post[data-dense] {
+    --step: 30px;
+  }
   .signpost-sign {
+    top: calc(18px + var(--i, 0) * var(--step));
     transform-origin: 0 50%;
     transform: rotateY(var(--turn));
     transition: transform 600ms cubic-bezier(0.3, 1.4, 0.5, 1);
@@ -300,10 +310,22 @@
     transform: rotateY(0deg);
   }
   .signpost-arrow {
-    clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%);
+    clip-path: polygon(0 0, calc(100% - var(--point, 18px)) 0, 100% 50%, calc(100% - var(--point, 18px)) 100%, 0 100%);
   }
   .signpost-sign[data-side="left"] .signpost-arrow {
     clip-path: polygon(18px 0, 100% 0, 100% 100%, 18px 100%, 0 50%);
+  }
+  @media (width < 40rem) {
+    .signpost-post,
+    .signpost-post[data-dense] {
+      --step: 58px;
+    }
+    .signpost-sign[data-side="left"] {
+      transform-origin: 0 50%;
+    }
+    .signpost-sign[data-side="left"] .signpost-arrow {
+      clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%);
+    }
   }
   @keyframes sign-sway {
     0%,

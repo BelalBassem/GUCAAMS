@@ -29,6 +29,10 @@ export function markTransition({ nav = '', dir = '' } = {}) {
 
 const MORPH_NAMES = { title: 'page-title', avatar: 'page-avatar' }
 
+// One page's sign, on the campus signpost and in the sidebar, has the same
+// name in both, so choosing a sign moves it into the sidebar.
+export const signTransitionName = (path) => `sign${path.replace(/[^a-z0-9]+/gi, '-')}`
+
 // Opening a table row: its avatar and name travel into the next page's header.
 // The current header gives up those names for this one transition (two
 // elements may not share one). If nothing navigates, the names are taken back.

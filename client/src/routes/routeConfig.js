@@ -15,6 +15,8 @@ import { ALL_ROLES, ROLES, STAFF_ROLES, STUDENT_ROLES } from '../utils/roles.js'
 //   group     sidebar group; omit to keep the page out of the sidebar
 //   icon      icon name for the sidebar
 //   enabled   false keeps a route out of the router and the sidebar (Sprint 2)
+//   signpost  true: the page is the campus signpost, drawn without the sidebar
+//             (its signs move into the sidebar when one is chosen)
 //   owner     who builds the page; reqs: requirement IDs it covers
 //
 // The order of entries is the order in the sidebar.
@@ -24,6 +26,11 @@ import { ALL_ROLES, ROLES, STAFF_ROLES, STUDENT_ROLES } from '../utils/roles.js'
 // earlier. Page owners may drop it locally to open their page, uncommitted.
 
 const { NORMAL_STUDENT, ADVISING_STUDENT, ADVISOR, COORDINATOR, ADMINISTRATOR } = ROLES
+
+// The campus signpost: every page of the user's sidebar as a sign. Signing in
+// through the campus gate lands here (not in Simple view), and the sidebar's
+// brand leads back to it.
+export const SIGNPOST_PATH = '/campus'
 
 export const ROUTES = [
   // ---- Coordinator overview (Sprint 2). The Coordinator landing page (utils/roles.js).
@@ -85,6 +92,7 @@ export const ROUTES = [
   { path: '/activity-history', load: () => import('../pages/activity/ActivityHistoryPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Activity History', group: 'Records', icon: 'history', owner: 'Alaa', reqs: '123, 124, 125, 126' },
 
   // ---- Everyone (reached from the top bar, not the sidebar)
+  { path: SIGNPOST_PATH, load: () => import('../pages/campus/CampusSignpostPage.jsx'), roles: ALL_ROLES, label: 'Campus', signpost: true, owner: 'Omar' },
   { path: '/profile', load: () => import('../pages/account/ProfilePage.jsx'), roles: ALL_ROLES, label: 'Profile', owner: 'Loay', reqs: '4, 15' },
   { path: '/notifications', load: () => import('../pages/account/NotificationsPage.jsx'), roles: ALL_ROLES, label: 'Notifications', owner: 'Loay', reqs: '5, 117, 119, 120, 121' },
 ]
