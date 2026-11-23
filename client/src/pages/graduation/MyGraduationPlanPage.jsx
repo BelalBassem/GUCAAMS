@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
@@ -7,11 +8,14 @@ import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Detail from '../../components/ui/Detail.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
+import { useSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
 import { getMyExitExamRequests, getMyGraduationPlan } from '../../services/graduationPlanService.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
+import GraduationStaircase from './GraduationStaircase.jsx'
+import PlanViewSwitch from './PlanViewSwitch.jsx'
 
 function GraduationTerm({ term }) {
   const hours = term.courses.reduce((total, course) => total + course.creditHours, 0)
@@ -69,6 +73,10 @@ export default function MyGraduationPlanPage() {
   const plan = query.isSuccess && query.data?.status === GRADUATION_PLAN_STATUS.ACCEPTED ? query.data : null
   const latestExam = examsQuery.data?.[0] ?? null
   const schedule = { label: 'My Schedule', to: '/schedule' }
+  // Idea 9: the accepted plan as a staircase, or the original list (Simple view: list only).
+  const simple = useSimpleView()
+  const [view, setView] = useState('stairs')
+  const stairs = !simple && view === 'stairs'
 
   return (
     <>
@@ -86,10 +94,31 @@ export default function MyGraduationPlanPage() {
         <div className="space-y-5">
           {plan ? (
             <>
-              {plan.decision?.note ? <p className="text-small text-ink-muted">Accepted {formatDateTime(plan.decision.decidedAt, '')}: {plan.decision.note}</p> : null}
-              <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                {plan.terms.map((term) => <GraduationTerm key={term.key} term={term} />)}
+              <div className="flex flex-wrap items-center gap-3">
+                {plan.decision?.note ? <p className="text-small text-ink-muted">Accepted {formatDateTime(plan.decision.decidedAt, '')}: {plan.decision.note}</p> : null}
+                {simple ? null : <span className="ml-auto"><PlanViewSwitch view={view} onChange={setView} /></span>}
               </div>
+              {stairs ? (
+                <Card>
+                  <Card.Body>
+                    <GraduationStaircase
+                      label="Your graduation staircase"
+                      done
+                      steps={plan.terms.map((term) => ({
+                        key: term.key,
+                        name: term.name,
+                        hours: term.plannedHours ?? term.courses.reduce((total, course) => total + course.creditHours, 0),
+                        limit: term.creditLimit,
+                        courses: term.courses,
+                      }))}
+                    />
+                  </Card.Body>
+                </Card>
+              ) : (
+                <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  {plan.terms.map((term) => <GraduationTerm key={term.key} term={term} />)}
+                </div>
+              )}
             </>
           ) : (
             <Card>
