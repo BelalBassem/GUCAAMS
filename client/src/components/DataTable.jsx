@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '../utils/cn.js'
 import CopyText from './CopyText.jsx'
 import { morphFrom } from '../utils/viewTransition.js'
@@ -196,19 +196,6 @@ export default function DataTable({
   const shownOwnPage = Math.min(ownPage, ownPageCount)
   const shownRows = selfPaged ? rows.slice((shownOwnPage - 1) * TABLE_PAGE_SIZE, shownOwnPage * TABLE_PAGE_SIZE) : rows
 
-  // After the first load, the rows settle in once, a little staggered. Paging,
-  // sorting and refetching never animate: the flag clears as soon as they have.
-  const [wasLoading, setWasLoading] = useState(loading)
-  const [settling, setSettling] = useState(false)
-  if (wasLoading !== loading) {
-    setWasLoading(loading)
-    if (wasLoading && !loading) setSettling(true)
-  }
-  useEffect(() => {
-    if (!settling) return undefined
-    const timer = setTimeout(() => setSettling(false), 600)
-    return () => clearTimeout(timer)
-  }, [settling])
 
   const showEmpty = !loading && !error && rows.length === 0
   const showPager = !loading && !error && rows.length > 0 && (selfPaged || (onPageChange && total != null))
@@ -260,7 +247,7 @@ export default function DataTable({
                       ))}
                     </tr>
                   ))
-                : shownRows.map((row, rowIndex) => {
+                : shownRows.map((row) => {
                     const key = rowKey(row)
                     const tone = rowTone?.(row)
                     const clickable = Boolean(onRowClick)
@@ -277,9 +264,7 @@ export default function DataTable({
                           key === selectedKey && 'bg-surface-muted',
                           tone === 'danger' && 'bg-crimson-50',
                           tone === 'warning' && 'bg-ochre-50',
-                          settling && 'animate-row-in',
                         )}
-                        style={settling ? { animationDelay: `${rowIndex * 40}ms` } : undefined}
                         onClick={
                           clickable
                             ? (event) => {

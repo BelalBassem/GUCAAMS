@@ -42,9 +42,9 @@ export default function AuthLayout() {
           away && 'pointer-events-none translate-x-6 opacity-0',
         )}
       >
-        <div aria-hidden="true" className="flex items-center justify-between bg-graphite-900 px-5 py-2.5 font-mono text-overline font-medium tracking-wide text-side-ink">
-          <span>GUC · VISITOR PASS</span>
-          <span className="size-3 rounded-full bg-canvas" />
+        {/* The pass's top strip, with the slot for its clip. Decoration. */}
+        <div aria-hidden="true" className="flex h-8 items-center justify-center bg-graphite-900">
+          <span className="h-2 w-10 rounded-full bg-canvas" />
         </div>
         <main className="flex flex-1 justify-center px-6 py-8 md:px-9 md:py-9">
           <Suspense fallback={<Spinner size={20} label="Loading page" />}>

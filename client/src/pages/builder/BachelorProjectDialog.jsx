@@ -77,7 +77,7 @@ export default function BachelorProjectDialog({ student, builder, termName, onCl
         ) : summary.error ? (
           <p className="text-ink-muted">Eligibility couldn't be loaded ({summary.error.message}). The server checks it again when you confirm.</p>
         ) : eligibility?.eligible ? (
-          <p>Eligible: every semester 1–6 course and all English courses including RPW are complete (one or two failed semester 1–6 courses are allowed).</p>
+          <p>Eligible: every semester 1–6 course and all English courses including RPW are complete (1 or 2 failed semester 1–6 courses are allowed).</p>
         ) : (
           <>
             <p>Not eligible yet:</p>
@@ -90,7 +90,7 @@ export default function BachelorProjectDialog({ student, builder, termName, onCl
       <ul className="list-disc space-y-1 pl-5 text-small text-ink">
         <li>Term: <span className="font-medium">{termName ?? 'loading…'}</span>{season ? '' : ' (only Winter or Spring is allowed)'}.</li>
         <li>No regular course is required this term, and the regular allowance no longer applies.</li>
-        <li>Up to four accompanying courses: at most two core courses and two humanities (German, Seminar, Introduction to Management, Project Management), 24 credit hours at most.</li>
+        <li>Up to 4 accompanying courses: at most 2 core courses and 2 humanities (German, Seminar, Introduction to Management, Project Management), 24 credit hours at most.</li>
         <li>Each accompanying course needs extra hours for its full credit value, approved by a Coordinator and paid or deferred by the student, before it counts.</li>
       </ul>
       </div>

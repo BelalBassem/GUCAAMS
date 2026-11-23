@@ -4,9 +4,9 @@ import Icon from './ui/Icon.jsx'
 import { cn } from '../utils/cn.js'
 
 const ICONS = {
-  success: { name: 'check-circle', className: 'text-moss-300', edge: 'var(--color-moss-300)' },
+  success: { name: 'check-circle', className: 'text-moss-300' },
   error: { name: 'alert-circle', className: 'text-crimson-300', edge: 'var(--color-crimson-300)' },
-  info: { name: 'info', className: 'text-side-muted', edge: 'var(--color-side-muted)' },
+  info: { name: 'info', className: 'text-side-muted' },
 }
 
 const DURATION = 5000
@@ -14,8 +14,8 @@ const DURATION = 5000
 const LEAVE_MS = 200
 
 // Shows the result of an action, bottom right. Use it through useToast().
-// Each toast slides in like a paper slip with a perforated edge in its tone's
-// colour, and fades down when it goes.
+// Each toast slides in (under 300 ms) and fades down when it goes. Only an
+// error carries a coloured, perforated edge: colour on an edge means status.
 export default function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
   const nextId = useRef(1)
@@ -59,9 +59,10 @@ export default function ToastProvider({ children }) {
             <div
               key={toast.id}
               role={toast.tone === 'error' ? 'alert' : 'status'}
-              style={{ '--slip': icon.edge }}
+              style={icon.edge ? { '--slip': icon.edge } : undefined}
               className={cn(
-                'toast-slip pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-lg bg-graphite-900 py-3 pl-4.5 pr-3.5 text-body text-white shadow-md',
+                icon.edge && 'toast-slip',
+                'pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-lg bg-graphite-900 py-3 pl-4.5 pr-3.5 text-body text-white shadow-md',
                 toast.leaving ? 'animate-slip-out' : 'animate-slip-in',
               )}
             >

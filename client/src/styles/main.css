@@ -132,12 +132,11 @@
   --animate-shimmer: shimmer 1.4s linear infinite;
   --animate-spin: spin 0.7s linear infinite;
   /* Micro-interactions: each confirms something that just happened. */
-  --animate-slip-in: slip-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-slip-in: slip-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-slip-out: slip-out 200ms ease-in both;
   --animate-bell: bell-ring 700ms ease-out;
   --animate-count-pop: count-pop 300ms cubic-bezier(0.3, 1.6, 0.5, 1);
   --animate-status-in: status-in 220ms var(--ease-out) both;
-  --animate-row-in: row-in 260ms var(--ease-out) both;
 
   @keyframes pop {
     from {
@@ -206,12 +205,6 @@
     from {
       opacity: 0;
       transform: translateY(6px);
-    }
-  }
-  @keyframes row-in {
-    from {
-      opacity: 0;
-      transform: translateY(4px);
     }
   }
   @keyframes shimmer {
@@ -286,9 +279,8 @@
   /* The campus signpost (components/CampusSignpost.jsx): the hub after
      sign-in and the Not Found page. Signs alternate around the post, --step
      apart (tighter when there are many); on phones they all point right. Each
-     sign is turned by --turn, sways slowly around it, and faces the user on
-     hover or focus. Reduced motion and Simple view keep the turn and drop the
-     sway. .signpost-arrow is also the sidebar's sign shape (--point smaller). */
+     sign is turned by --turn and faces the user on hover or focus; nothing
+     moves on its own. .signpost-arrow is also the sidebar's sign shape (--point smaller). */
   .signpost-post {
     --step: 58px;
   }
@@ -299,16 +291,13 @@
     top: calc(18px + var(--i, 0) * var(--step));
     transform-origin: 0 50%;
     transform: rotateY(var(--turn));
-    transition: transform 600ms cubic-bezier(0.3, 1.4, 0.5, 1);
-    animation: sign-sway 5s ease-in-out infinite;
-    animation-delay: var(--delay, 0s);
+    transition: transform 280ms cubic-bezier(0.3, 1.4, 0.5, 1);
   }
   .signpost-sign[data-side="left"] {
     transform-origin: 100% 50%;
   }
   .signpost-sign:hover,
   .signpost-sign:focus-within {
-    animation: none;
     transform: rotateY(0deg);
   }
   .signpost-arrow {
@@ -329,21 +318,12 @@
       clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%);
     }
   }
-  @keyframes sign-sway {
-    0%,
-    100% {
-      transform: rotateY(var(--turn));
-    }
-    50% {
-      transform: rotateY(calc(var(--turn) + 7deg));
-    }
-  }
 
   /* Tactile timetable (components/ScheduleSlotCard.jsx, WeeklyTimetable.jsx).
      A card lifts and tilts toward the mouse (--tilt-x and --tilt-y, -0.5 to
-     0.5, set by the card). An alternative still to choose floats on a
-     breathing shadow, without moving itself; a dashed preview drifts. None of
-     it on touch, with reduced motion, or in Simple view. */
+     0.5, set by the card). An alternative still to choose sits on a soft
+     shadow; nothing moves on its own. None of it on touch, with reduced
+     motion, or in Simple view. */
   .tactile-card {
     transition:
       transform 160ms var(--ease-out),
@@ -365,16 +345,8 @@
     border-radius: 50%;
     background: rgb(24 25 27 / 0.28);
     filter: blur(2px);
-    opacity: 0.3;
+    opacity: 0.5;
     pointer-events: none;
-    animation: float-shadow 3.2s ease-in-out infinite;
-    animation-delay: var(--float-delay, 0s);
-  }
-  .tactile-bob {
-    animation:
-      fade 180ms var(--ease-out),
-      float-bob 3.2s ease-in-out infinite;
-    animation-delay: 0s, var(--float-delay, 0s);
   }
   :root[data-simple] .tactile-card:hover {
     transform: none;
@@ -382,26 +354,6 @@
   }
   :root[data-simple] .tactile-float::after {
     display: none;
-  }
-  @keyframes float-shadow {
-    0%,
-    100% {
-      opacity: 0.3;
-      transform: scaleX(1);
-    }
-    50% {
-      opacity: 0.75;
-      transform: scaleX(0.86);
-    }
-  }
-  @keyframes float-bob {
-    0%,
-    100% {
-      translate: 0 0;
-    }
-    50% {
-      translate: 0 -3px;
-    }
   }
 
   /* The student ID card on Profile (components/IdCard.jsx): tilts toward the

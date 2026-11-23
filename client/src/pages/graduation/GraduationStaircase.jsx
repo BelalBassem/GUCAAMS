@@ -66,9 +66,9 @@ export default function GraduationStaircase({ steps, selectedId, selectedCode, o
                     <>
                       <span className="flex items-baseline justify-between gap-2">
                         <span className="font-mono text-caption font-semibold">{course.code}</span>
-                        <span className={cn('font-mono text-overline', chosen ? 'text-ember-100' : 'text-ink-muted')}>{course.creditHours} h</span>
+                        <span className={cn('font-mono text-overline', chosen ? 'text-white' : 'text-ink-muted')}>{course.creditHours} h</span>
                       </span>
-                      <span className={cn('truncate text-overline', chosen ? 'text-ember-100' : 'text-ink-muted')}>{course.name}</span>
+                      <span className={cn('truncate text-overline', chosen ? 'text-white' : 'text-ink-muted')}>{course.name}</span>
                     </>
                   )
                   return (
@@ -117,7 +117,7 @@ export default function GraduationStaircase({ steps, selectedId, selectedCode, o
               <span className={cn('font-mono text-caption', over ? 'text-crimson-300' : 'text-side-muted')}>
                 {step.limit != null ? `${step.hours} / ${step.limit} h` : `${step.hours} h`}
               </span>
-              {placing ? <span className="text-overline font-medium text-ember-100">Place {selectedCode ?? 'it'} here</span> : null}
+              {placing ? <span className="text-overline font-medium text-white">Place {selectedCode ?? 'it'} here</span> : null}
             </Tread>
           </section>
         )
