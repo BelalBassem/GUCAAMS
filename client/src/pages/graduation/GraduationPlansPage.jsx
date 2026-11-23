@@ -156,7 +156,8 @@ export default function GraduationPlansPage() {
         error={query.error}
         onRetry={query.refetch}
         empty={{ title: validRange ? 'No matching graduation plans' : 'Correct the submission dates', description: validRange ? 'Submitted plans appear here when they match your search and filters.' : 'The start date must be on or before the end date.' }}
-        onRowClick={(plan) => navigate(`/graduation-plans/${encodeURIComponent(plan.id)}?${new URLSearchParams({ from: location.pathname + location.search })}`)}
+        morph
+        onRowClick={(plan) => navigate(`/graduation-plans/${encodeURIComponent(plan.id)}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(plan) => `Open graduation plan for ${plan.student?.fullName ?? 'student'}`}
       />
     </>

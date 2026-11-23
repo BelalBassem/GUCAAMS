@@ -222,7 +222,8 @@ export default function OfferingsPage() {
         pageSize={pageSize}
         total={matching.length}
         onPageChange={(next) => setParam('page', next > 1 ? String(next) : '')}
-        onRowClick={(offering) => navigate(`/offerings/${offering.id}`)}
+        morph
+        onRowClick={(offering) => navigate(`/offerings/${offering.id}`, { viewTransition: true })}
         rowLabel={(offering) => `Open ${offering.course.code} ${offering.course.name}`}
         empty={
           filtered

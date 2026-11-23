@@ -358,6 +358,7 @@ export default function ScheduleTemplatesPage() {
               />
             ) : null}
             <DataTable
+              className="vt-tab-panel"
               caption={`Final schedules of ${cohortName}`}
               columns={withAssigned(FINAL_COLUMNS)}
               rows={visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)}

@@ -1,50 +1,50 @@
 import { Suspense } from 'react'
 import { Outlet } from 'react-router-dom'
-import WeeklyTimetable from '../components/WeeklyTimetable.jsx'
 import Spinner from '../components/ui/Spinner.jsx'
-import { SESSION_TYPES, SLOTS } from '../utils/timetable.js'
+import { useCampus } from '../context/campusTransition.js'
+import { cn } from '../utils/cn.js'
 import BrandMark from './BrandMark.jsx'
 
-const { LECTURE, TUTORIAL, LAB } = SESSION_TYPES
-
-// An illustration of what the product shows: a real-looking week, not data.
-// Two morning slots keep it short enough to sit fully inside the panel.
-const SAMPLE_WEEK = [
-  { id: 's1', day: 'SAT', slot: 1, code: 'CSEN 701', name: 'Embedded Systems', type: LECTURE, group: 'L1', room: 'H13' },
-  { id: 's2', day: 'SAT', slot: 2, code: 'CSEN 701', name: 'Embedded Systems', type: TUTORIAL, group: 'T7', room: 'C7.201' },
-  { id: 's3', day: 'SUN', slot: 1, code: 'CSEN 702', name: 'Microprocessors', type: LAB, group: 'T7', room: 'C6.105' },
-  { id: 's4', day: 'MON', slot: 2, code: 'CSEN 703', name: 'Algorithms', type: LECTURE, group: 'L1', room: 'H18' },
-  { id: 's5', day: 'THU', slot: 1, code: 'DMET 502', name: 'Graphics', type: TUTORIAL, group: 'T7', room: 'C3.110' },
-]
-
-// Frame of the signed-out pages (Login, Reset password): product panel on the
-// left, the page's form on the right.
+// Frame of the signed-out pages (Login, Reset password). The GUC gate fills the
+// screen behind them (layouts/campus/CampusStage.jsx, drawn above the router),
+// and the page's form sits on a visitor pass on the right. On phones the gate is
+// a banner above the form. While the gate plays (signing in or out), the pass
+// steps aside.
 export default function AuthLayout() {
+  const { phase } = useCampus()
+  const away = phase !== 'idle'
+
   return (
-    <div className="flex min-h-screen flex-wrap bg-surface">
-      <section className="flex min-w-80 flex-1 basis-[520px] flex-col justify-between gap-10 bg-graphite-900 px-8 py-10 text-side-ink md:px-14 md:py-12">
-        <div className="flex items-center gap-2.5">
+    <div className="relative z-10 flex min-h-screen flex-col md:flex-row md:items-center md:justify-end md:px-10 md:py-10 lg:px-16">
+      <header className="flex h-56 shrink-0 items-start p-5 md:absolute md:left-8 md:top-8 md:h-auto md:p-0">
+        <div className="flex items-center gap-2.5 rounded-lg bg-graphite-900/85 p-2 shadow-md sm:pr-3.5">
           <BrandMark />
-          <div className="flex flex-col">
+          {/* On phones only the mark, so the banner's crest stays visible. */}
+          <div className="hidden flex-col sm:flex">
             <span className="text-body leading-4.5 font-semibold tracking-tight text-white">GUC Schedules</span>
             <span className="text-overline leading-3.5 text-side-muted">German University in Cairo</span>
           </div>
         </div>
-        <div className="flex flex-col gap-2">
-          {/* Not a heading: the form's "Sign in" is the page's h1. */}
-          <p className="max-w-[520px] text-title font-semibold text-white">Weekly schedules, advising and requests for MET students</p>
-          <p className="max-w-[460px] text-body text-side-muted">Used by students, advisors, coordinators and administrators.</p>
+      </header>
+
+      <section
+        aria-label="Visitor pass"
+        className={cn(
+          'flex flex-1 flex-col bg-surface transition-[opacity,translate] duration-200 ease-out',
+          'md:w-[440px] md:flex-none md:overflow-hidden md:rounded-xl md:shadow-[0_18px_40px_rgb(0_0_0/0.35)]',
+          away && 'pointer-events-none translate-x-6 opacity-0',
+        )}
+      >
+        <div aria-hidden="true" className="flex items-center justify-between bg-graphite-900 px-5 py-2.5 font-mono text-overline font-medium tracking-wide text-side-ink">
+          <span>GUC · VISITOR PASS</span>
+          <span className="size-3 rounded-full bg-canvas" />
         </div>
-        {/* inert: an illustration only, kept out of the tab order and screen readers. */}
-        <div aria-hidden="true" inert className="hidden md:block">
-          <WeeklyTimetable sessions={SAMPLE_WEEK} density="compact" slots={SLOTS.slice(0, 2)} showLegend={false} daysOff={['TUE', 'WED']} />
-        </div>
+        <main className="flex flex-1 justify-center px-6 py-8 md:px-9 md:py-9">
+          <Suspense fallback={<Spinner size={20} label="Loading page" />}>
+            <Outlet />
+          </Suspense>
+        </main>
       </section>
-      <main className="flex min-w-80 flex-1 basis-[520px] items-center justify-center px-8 py-12">
-        <Suspense fallback={<Spinner size={20} label="Loading page" />}>
-          <Outlet />
-        </Suspense>
-      </main>
     </div>
   )
 }

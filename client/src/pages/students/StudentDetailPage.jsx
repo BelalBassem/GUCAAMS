@@ -40,6 +40,9 @@ export default function StudentDetailPage() {
   const origin = typeof candidate === 'string' && /^\/(students|advising-students|(?:mandatory-removal-requests|extra-hours-requests)(?:\/[a-f\d]{24})?)(\?[^#]*)?$/.test(candidate) ? candidate : defaultList
   const back = { label: origin.startsWith('/extra-hours-requests') ? 'Extra-hours requests' : origin.startsWith('/mandatory-removal-requests') ? 'Term exemption requests' : origin.split('?')[0] === '/advising-students' ? 'Advising Students' : 'Students', to: origin }
   const ready = Boolean(student && String(student.id) === studentId && !loading && !error && !notFound)
+  // The list passes the name ahead, so the header shows it (and the row's name
+  // morphs into it) while the record loads.
+  const preview = loading ? location.state?.preview?.fullName : null
   const allowedTabs = ready ? studentTabsFor(user?.role, student.studentType, encodeURIComponent(studentId)) : []
   const selectedTab = tab ?? DEFAULT_STUDENT_TAB
   const selected = allowedTabs.find((item) => item.key === selectedTab)
@@ -61,9 +64,9 @@ export default function StudentDetailPage() {
   return (
     <>
       <PageHeader
-        title={ready ? student.fullName : 'Student details'}
+        title={ready ? student.fullName : preview ?? 'Student details'}
         back={back}
-        leading={ready ? <Avatar name={student.fullName} size="lg" /> : undefined}
+        leading={ready || preview ? <Avatar name={ready ? student.fullName : preview} size="lg" /> : undefined}
         badge={ready && selectedTab !== 'builder' ? <WorkflowBadges values={student.workflowStatuses} /> : undefined}
         meta={ready ? [
           <CopyText key="id" value={student.studentId} label="student ID" className="font-mono" />,
@@ -89,7 +92,7 @@ export default function StudentDetailPage() {
       ) : (
         <>
           <Tabs tabs={tabs} label="Student information" />
-          <section aria-label={`${selected.label} for ${student.fullName}`}>
+          <section className="vt-tab-panel" aria-label={`${selected.label} for ${student.fullName}`}>
             <StudentTabPanel tab={selectedTab} student={student} />
           </section>
         </>

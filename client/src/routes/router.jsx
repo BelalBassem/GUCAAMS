@@ -1,6 +1,7 @@
 import { createBrowserRouter } from 'react-router-dom'
 import AppShell from '../layouts/AppShell.jsx'
 import AuthLayout from '../layouts/AuthLayout.jsx'
+import CampusRoot from '../layouts/campus/CampusRoot.jsx'
 import LandingRedirect from './LandingRedirect.jsx'
 import NotFound from './NotFound.jsx'
 import { lazyPage } from './lazyPage.jsx'
@@ -18,40 +19,65 @@ function pageElement(route, kind) {
 // gallery, and a preview of single tabs of the student detail hub.
 const DEV_ROUTES = USE_MOCKS
   ? [
-      { path: '/dev/components', element: pageElement({ load: () => import('../pages/dev/ComponentGalleryPage.jsx'), label: 'Shared components' }, 'public') },
+      {
+        path: '/dev/components',
+        element: pageElement(
+          {
+            load: () => import('../pages/dev/ComponentGalleryPage.jsx'),
+            label: 'Shared components',
+          },
+          'public',
+        ),
+      },
       {
         path: '/dev/student-tab/:tab/:studentId',
-        element: <ProtectedRoute>{pageElement({ load: () => import('../pages/dev/StudentTabPreviewPage.jsx'), label: 'Student tab preview' }, 'public')}</ProtectedRoute>,
+        element: (
+          <ProtectedRoute>
+            {pageElement(
+              {
+                load: () => import('../pages/dev/StudentTabPreviewPage.jsx'),
+                label: 'Student tab preview',
+              },
+              'public',
+            )}
+          </ProtectedRoute>
+        ),
       },
     ]
   : []
 
 const router = createBrowserRouter([
-  ...DEV_ROUTES,
   {
-    element: (
-      <PublicOnlyRoute>
-        <AuthLayout />
-      </PublicOnlyRoute>
-    ),
-    children: PUBLIC_ROUTES.map((route) => ({ path: route.path, element: pageElement(route, 'public') })),
-  },
-  {
-    element: (
-      <ProtectedRoute>
-        <AppShell />
-      </ProtectedRoute>
-    ),
+    // The campus gate (layouts/campus/CampusStage.jsx) sits above both layouts.
+    element: <CampusRoot />,
     children: [
-      ...enabledRoutes().map((route) => ({
-        path: route.path,
-        element: <ProtectedRoute roles={route.roles} minSemester={route.minSemester}>{pageElement(route, 'app')}</ProtectedRoute>,
-      })),
-      // An address that is no page: said so inside the app, with a way back. A signed-out user goes to /login.
-      { path: '*', element: <NotFound /> },
+      ...DEV_ROUTES,
+      {
+        element: (
+          <PublicOnlyRoute>
+            <AuthLayout />
+          </PublicOnlyRoute>
+        ),
+        children: PUBLIC_ROUTES.map((route) => ({ path: route.path, element: pageElement(route, 'public') })),
+      },
+      {
+        element: (
+          <ProtectedRoute>
+            <AppShell />
+          </ProtectedRoute>
+        ),
+        children: [
+          ...enabledRoutes().map((route) => ({
+            path: route.path,
+            element: <ProtectedRoute roles={route.roles} minSemester={route.minSemester}>{pageElement(route, 'app')}</ProtectedRoute>,
+          })),
+          // An address that is no page: said so inside the app, with a way back. A signed-out user goes to /login.
+          { path: '*', element: <NotFound /> },
+        ],
+      },
+      { path: '/', element: <LandingRedirect /> },
     ],
   },
-  { path: '/', element: <LandingRedirect /> },
 ])
 
 export default router

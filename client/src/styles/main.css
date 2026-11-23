@@ -333,6 +333,92 @@
   }
 }
 
+/* Page transitions (utils/viewTransition.js). The page content, the header
+   title and avatar, and a tab panel each animate on their own; the sidebar and
+   top bar stay put. Everything lasts under 300 ms. */
+.vt-page {
+  view-transition-name: page;
+}
+.vt-page-title {
+  view-transition-name: page-title;
+}
+.vt-page-avatar {
+  view-transition-name: page-avatar;
+}
+.vt-tab-panel {
+  view-transition-name: tab-panel;
+}
+::view-transition-group(*) {
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+::view-transition-old(page),
+::view-transition-new(page) {
+  animation-duration: 200ms;
+}
+:root[data-vt-nav="deeper"]::view-transition-new(page) {
+  animation: 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both vt-rise;
+}
+:root[data-vt-nav="up"]::view-transition-new(page) {
+  animation: 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both vt-settle;
+}
+:root[data-vt-dir="forward"]::view-transition-old(tab-panel) {
+  animation: 200ms ease-in both vt-out-left;
+}
+:root[data-vt-dir="forward"]::view-transition-new(tab-panel) {
+  animation: 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both vt-in-right;
+}
+:root[data-vt-dir="back"]::view-transition-old(tab-panel) {
+  animation: 200ms ease-in both vt-out-right;
+}
+:root[data-vt-dir="back"]::view-transition-new(tab-panel) {
+  animation: 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both vt-in-left;
+}
+@keyframes vt-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes vt-settle {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+@keyframes vt-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+@keyframes vt-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+@keyframes vt-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+@keyframes vt-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

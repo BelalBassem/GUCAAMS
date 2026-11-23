@@ -137,7 +137,8 @@ export default function RemovalRequestsPage() {
         pageSize={query.data?.limit ?? pageSize}
         total={query.data?.total ?? 0}
         onPageChange={(next) => setFilters({ page: String(next) })}
-        onRowClick={(row) => navigate(`/mandatory-removal-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}
+        morph
+        onRowClick={(row) => navigate(`/mandatory-removal-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(row) => `Open ${row.student?.fullName}'s ${row.course?.code} request`}
       />
     </>

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '../utils/cn.js'
 import CopyText from './CopyText.jsx'
+import { morphFrom } from '../utils/viewTransition.js'
 import EmptyState from './EmptyState.jsx'
 import ErrorState from './ErrorState.jsx'
 import Icon from './ui/Icon.jsx'
@@ -144,6 +145,9 @@ function Pager({ page, pageSize, total, onPageChange }) {
  *   TABLE_PAGE_SIZE as the page size. Without onPageChange, a table with more
  *   than TABLE_PAGE_SIZE rows pages itself; pass paginate={false} to opt out.
  * onRowClick(row): makes rows clickable; they are also focusable and open with Enter
+ * morph: the row opens a page (navigate with { viewTransition: true }); its avatar
+ *   and name (the first cell's .font-medium or <strong>, or [data-morph-title])
+ *   travel into that page's header
  * rowLabel(row): accessible name for a clickable row ("Open Youssef Adel")
  * selectedKey: highlights one row
  * rowTone(row): 'danger' | 'warning' to tint a row (for example CSV errors)
@@ -172,6 +176,7 @@ export default function DataTable({
   onPageChange,
   paginate = true,
   onRowClick,
+  morph = false,
   rowLabel,
   selectedKey,
   rowTone,
@@ -275,11 +280,20 @@ export default function DataTable({
                           settling && 'animate-row-in',
                         )}
                         style={settling ? { animationDelay: `${rowIndex * 40}ms` } : undefined}
-                        onClick={clickable ? () => onRowClick(row) : undefined}
+                        onClick={
+                          clickable
+                            ? (event) => {
+                                if (morph) morphFrom(event.currentTarget)
+                                onRowClick(row)
+                              }
+                            : undefined
+                        }
                         onKeyDown={
                           clickable
                             ? (event) => {
-                                if (event.key === 'Enter' && event.target === event.currentTarget) onRowClick(row)
+                                if (event.key !== 'Enter' || event.target !== event.currentTarget) return
+                                if (morph) morphFrom(event.currentTarget)
+                                onRowClick(row)
                               }
                             : undefined
                         }

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import Icon from './ui/Icon.jsx'
+import { markTransition } from '../utils/viewTransition.js'
 
 /**
  * The first thing on every page. It carries the in-app way back, which is graded.
@@ -22,6 +23,8 @@ export default function PageHeader({ title, badge, breadcrumbs, back, meta = [],
         {back ? (
           <Link
             to={back.to}
+            viewTransition
+            onClick={() => markTransition({ nav: 'up' })}
             className="-ml-0.5 inline-flex w-max items-center gap-1.5 rounded-md py-0.5 pl-0.5 pr-1.5 text-small font-medium text-ink no-underline hover:bg-surface-muted hover:text-ink-strong"
           >
             <Icon name="arrow-left" />
@@ -41,7 +44,7 @@ export default function PageHeader({ title, badge, breadcrumbs, back, meta = [],
                         {crumb.label}
                       </span>
                     ) : (
-                      <Link to={crumb.to} className="rounded-sm text-ink-muted no-underline hover:text-ink-strong hover:underline">
+                      <Link to={crumb.to} viewTransition onClick={() => markTransition({ nav: 'up' })} className="rounded-sm text-ink-muted no-underline hover:text-ink-strong hover:underline">
                         {crumb.label}
                       </Link>
                     )}
@@ -52,9 +55,10 @@ export default function PageHeader({ title, badge, breadcrumbs, back, meta = [],
           </nav>
         ) : null}
         <div className="flex items-center gap-4">
-          {leading}
+          {/* The title and avatar carry view-transition names, so an opened row's name and avatar morph into them. */}
+          {leading ? <span className="vt-page-avatar inline-flex">{leading}</span> : null}
           <div className="flex min-w-0 flex-col gap-1">
-            <h1 className="flex flex-wrap items-center gap-2.5 text-title font-semibold text-ink-strong">
+            <h1 className="vt-page-title flex w-fit flex-wrap items-center gap-2.5 text-title font-semibold text-ink-strong">
               {title}
               {badge}
             </h1>

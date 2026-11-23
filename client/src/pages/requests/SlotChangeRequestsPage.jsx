@@ -168,7 +168,8 @@ export default function SlotChangeRequestsPage() {
         pageSize={query.data?.limit ?? pageSize}
         total={query.data?.total ?? 0}
         onPageChange={(next) => setFilters({ page: String(next) })}
-        onRowClick={(row) => navigate(`/slot-change-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}
+        morph
+        onRowClick={(row) => navigate(`/slot-change-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(row) => `Open ${row.student?.fullName ?? 'the student'}'s ${row.course.code} ${(SESSION_TYPE_LABELS[row.componentType] ?? '').toLowerCase()} request`}
       />
     </>

@@ -4,6 +4,7 @@ import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Input from '../../components/ui/Input.jsx'
+import { setCampusMood } from '../../context/campusTransition.js'
 import { useAuth } from '../../hooks/useAuth.js'
 import { clearSignedOutNotice, readSignedOutNotice } from '../../services/authService.js'
 import { isGucEmail, landingPathFor } from '../../utils/roles.js'
@@ -37,12 +38,23 @@ export default function LoginPage() {
   // The reason is shown once: a later visit to this page starts clean.
   useEffect(() => clearSignedOutNotice(), [])
 
+  // The campus gate behind the form reacts to it (layouts/campus): the booth
+  // lights while typing, the gate rattles at a wrong password, and a padlock
+  // drops for an inactive account. Every message stays in text as well.
+  useEffect(() => {
+    if (serverError === DEACTIVATED) setCampusMood('locked')
+    return () => setCampusMood('idle')
+    // Only the first message, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const errors = validate(form)
   const shown = (name) => (touched[name] ? errors[name] : undefined)
 
   const change = (name) => (event) => {
     setForm((current) => ({ ...current, [name]: event.target.value }))
     setServerError(null)
+    setCampusMood('typing')
   }
   // Leaving an empty field, or leaving for a link or button, does not show the
   // error yet: the message would push that control away from under the pointer
@@ -59,14 +71,17 @@ export default function LoginPage() {
 
     setSubmitting(true)
     setServerError(null)
+    setCampusMood('typing')
     try {
       const user = await login({ email: form.email.trim(), password: form.password })
       navigate(landingPathFor(user.role), { replace: true })
     } catch (error) {
       if (error.status === 403) {
         setServerError({ title: 'This account is inactive.', message: 'You cannot sign in until an administrator reactivates it.' })
+        setCampusMood('locked')
       } else if (error.status === 401) {
         setServerError({ title: 'Email or password is incorrect.', message: 'Check both and try again, or reset your password.' })
+        setCampusMood('error')
       } else {
         setServerError({ message: error.message })
       }
@@ -98,6 +113,7 @@ export default function LoginPage() {
               autoFocus
               placeholder="name@student.guc.edu.eg"
               value={form.email}
+              onFocus={() => setCampusMood('typing')}
               onChange={change('email')}
               onBlur={blur('email')}
             />
