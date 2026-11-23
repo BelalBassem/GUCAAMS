@@ -69,10 +69,12 @@ const router = createBrowserRouter([
         children: [
           ...enabledRoutes().map((route) => ({
             path: route.path,
+            handle: route.signpost ? { signpost: true } : undefined,
             element: <ProtectedRoute roles={route.roles} minSemester={route.minSemester}>{pageElement(route, 'app')}</ProtectedRoute>,
           })),
-          // An address that is no page: said so inside the app, with a way back. A signed-out user goes to /login.
-          { path: '*', element: <NotFound /> },
+          // An address that is no page: said so inside the app, on the campus
+          // signpost (a way back to every page). A signed-out user goes to /login.
+          { path: '*', element: <NotFound />, handle: { signpost: true } },
         ],
       },
       { path: '/', element: <LandingRedirect /> },

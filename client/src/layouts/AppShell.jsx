@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
-import { Outlet } from 'react-router-dom'
+import { Outlet, useMatches } from 'react-router-dom'
 import Skeleton from '../components/ui/Skeleton.jsx'
+import { useSimpleView } from '../context/simpleView.js'
 import Sidebar from './Sidebar.jsx'
 import TopBar from './TopBar.jsx'
 
@@ -61,14 +62,20 @@ function NavDrawer({ open, onDismiss }) {
 }
 
 // Frame of every signed-in page: sidebar by role, top bar, then the page,
-// which starts with its own <PageHeader>.
+// which starts with its own <PageHeader>. The campus signpost pages (the hub
+// and Not Found, `handle.signpost` in the router) have no sidebar outside
+// Simple view: their signs move into it when one is chosen.
 export default function AppShell() {
   const [navOpen, setNavOpen] = useState(false)
+  const simple = useSimpleView()
+  const signpost = useMatches().some((match) => match.handle?.signpost)
   return (
     <div className="flex min-h-screen flex-col bg-canvas lg:flex-row print:bg-white">
-      <aside className="no-print hidden shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:w-sidebar">
-        <Sidebar />
-      </aside>
+      {signpost && !simple ? null : (
+        <aside className="no-print hidden shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:w-sidebar">
+          <Sidebar />
+        </aside>
+      )}
       <NavDrawer open={navOpen} onDismiss={() => setNavOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onMenu={() => setNavOpen(true)} />

@@ -5,7 +5,9 @@ import Button from '../../components/ui/Button.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Input from '../../components/ui/Input.jsx'
 import { setCampusMood } from '../../context/campusTransition.js'
+import { isSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
+import { SIGNPOST_PATH } from '../../routes/routeConfig.js'
 import { clearSignedOutNotice, readSignedOutNotice } from '../../services/authService.js'
 import { isGucEmail, landingPathFor } from '../../utils/roles.js'
 
@@ -74,7 +76,8 @@ export default function LoginPage() {
     setCampusMood('typing')
     try {
       const user = await login({ email: form.email.trim(), password: form.password })
-      navigate(landingPathFor(user.role), { replace: true })
+      // Through the gate onto the campus signpost; Simple view goes straight to work.
+      navigate(isSimpleView() ? landingPathFor(user.role) : SIGNPOST_PATH, { replace: true })
     } catch (error) {
       if (error.status === 403) {
         setServerError({ title: 'This account is inactive.', message: 'You cannot sign in until an administrator reactivates it.' })

@@ -1,15 +1,20 @@
 import { NavLink } from 'react-router-dom'
 import Icon from '../components/ui/Icon.jsx'
+import { useSimpleView } from '../context/simpleView.js'
 import { useAuth } from '../hooks/useAuth.js'
 import { sidebarFor } from '../routes/routeConfig.js'
 import { cn } from '../utils/cn.js'
 import { markTransition } from '../utils/viewTransition.js'
 import BrandMark from './BrandMark.jsx'
+import SignpostSidebar from './SignpostSidebar.jsx'
 
 // Left navigation. Its items come from routes/routeConfig.js, filtered by the
-// signed-in user's role; do not add links here by hand.
+// signed-in user's role; do not add links here by hand. Outside Simple view it
+// is the campus signpost (SignpostSidebar.jsx).
 export default function Sidebar() {
   const { user } = useAuth()
+  const simple = useSimpleView()
+  if (!simple) return <SignpostSidebar />
   const groups = sidebarFor(user.role, user)
 
   return (
