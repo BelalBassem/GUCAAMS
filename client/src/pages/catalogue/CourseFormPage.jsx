@@ -220,7 +220,7 @@ function CourseForm({ course, majors, catalogue }) {
 
       <form id={FORM_ID} noValidate onSubmit={submit} className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Card>
-          <Card.Header title="Course details" description="Code, name, type, hours and season." />
+          <Card.Header title="Course details" />
           <Card.Body className="flex flex-col gap-4">
             <div className="grid gap-4 sm:grid-cols-[180px_minmax(0,1fr)]">
               <Field label="Code" required error={shown('code') ?? (duplicateCode ? save.error.message : undefined)}>

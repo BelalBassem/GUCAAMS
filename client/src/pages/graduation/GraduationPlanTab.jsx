@@ -20,6 +20,7 @@ import {
   submitGraduationPlan,
   updateGraduationPlan,
 } from '../../services/graduationPlanService.js'
+import { cn } from '../../utils/cn.js'
 import { plural } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 import { GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
@@ -125,17 +126,19 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
     setConfirmation(action)
   }
 
-  function renderCourse(course) {
+  // layout 'list': stacked in a term column with dividers; 'grid': a cell of a
+  // multi-column list, spaced by the grid's gap (padding there would misalign rows).
+  function renderCourse(course, layout = 'grid') {
     return (
-      <li key={course.courseId} className="space-y-2 py-3 first:pt-0 last:pb-0">
+      <li key={course.courseId} className={cn('space-y-2', layout === 'list' && 'py-3 first:pt-0 last:pb-0')}>
         <p className="text-small font-medium text-ink-strong"><span className="font-mono">{course.code}</span> {course.name}</p>
         <p className="text-caption text-ink-muted">
           {plural(course.creditHours, 'credit hour')}{course.elective ? ' · Elective' : ''}{course.failed ? ' · Failed course' : ''}
           {editable && course.seasons?.length ? ` · Offered in ${course.seasons.join(', ')}` : ''}
         </p>
         {editable ? (
-          <Field label={`Term for ${course.code}`} error={errors.get(course.courseId)}>
-            {(props) => <Select {...props} size="sm" value={assignedTerms.get(course.courseId) ?? ''} placeholder="Unplaced" options={terms.map(({ key, name }) => ({ value: key, label: name }))} disabled={mutation.isPending} onChange={(event) => moveCourse(course.courseId, event.target.value)} />}
+          <Field error={errors.get(course.courseId)}>
+            {(props) => <Select {...props} aria-label={`Term for ${course.code}`} size="sm" value={assignedTerms.get(course.courseId) ?? ''} placeholder="Unplaced" options={terms.map(({ key, name }) => ({ value: key, label: name }))} disabled={mutation.isPending} onChange={(event) => moveCourse(course.courseId, event.target.value)} />}
           </Field>
         ) : null}
       </li>
@@ -152,7 +155,7 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
       </div>
       <p className="text-small text-ink-muted">
         {editable
-          ? 'Assign every remaining course to the terms below. A Winter or Spring can go up to its limit; hours above the standard allowance need extra hours. Only you can see your draft until you submit it.'
+          ? 'Place every remaining course in a term. Hours above a term’s standard allowance need extra hours. Only you see this draft until you submit it.'
           : plan.status === GRADUATION_PLAN_STATUS.SUBMITTED ? 'This plan is with the coordinator and is read-only.' : 'This plan is read-only.'}
       </p>
       {notice ? <Alert tone="success">{notice}</Alert> : null}
@@ -175,28 +178,32 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
       {!edits && plan?.problems.length ? (
         <Alert tone="warning" title="Placement issues">{plan.problems.map((problem) => problem.message).join(' ')}</Alert>
       ) : null}
-      <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {groups.map(({ term, courses: termCourses, hours, overLimit, extra }) => (
-          <Card key={term.key}>
-            <Card.Header title={term.name} description={`${hours} of ${term.creditLimit} credit hours`} />
-            <Card.Body dense className="space-y-3">
+      {/* One card for the plan's terms; the 1px gap over a line-coloured background draws the dividers at every breakpoint. */}
+      <Card flush>
+        <div className="grid gap-px bg-line sm:grid-cols-2 xl:grid-cols-4">
+          {groups.map(({ term, courses: termCourses, hours, overLimit, extra }) => (
+            <section key={term.key} aria-label={term.name} className="space-y-3 bg-surface p-4">
+              <div>
+                <h3 className="text-section font-semibold text-ink-strong">{term.name}</h3>
+                <p className="text-small text-ink-muted">{hours} of {term.creditLimit} credit hours</p>
+              </div>
               {overLimit ? <Alert tone="danger">Remove {hours - term.creditLimit} credit hours from this term.</Alert> : null}
               {!overLimit && extra ? <p className="text-caption text-ink-muted">{plural(extra, 'hour')} above the standard {term.standardLimit}: request extra hours for this term.</p> : null}
-              {termCourses.length ? <ul className="divide-y divide-line">{termCourses.map(renderCourse)}</ul> : <p className="text-small text-ink-muted">No courses assigned.</p>}
-            </Card.Body>
-          </Card>
-        ))}
-      </div>
+              {termCourses.length ? <ul className="divide-y divide-line">{termCourses.map((course) => renderCourse(course, 'list'))}</ul> : <p className="text-small text-ink-muted">No courses assigned.</p>}
+            </section>
+          ))}
+        </div>
+      </Card>
       {unplaced.length ? (
         <Card>
           <Card.Header title="Unplaced required courses" description={plural(unplaced.length, 'course')} />
-          <Card.Body dense><ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">{unplaced.map(renderCourse)}</ul></Card.Body>
+          <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{unplaced.map((course) => renderCourse(course))}</ul></Card.Body>
         </Card>
       ) : null}
       {covered.length ? (
         <Card>
           <Card.Header title="Covered by approved exit exam" />
-          <Card.Body dense><ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">{covered.map((course) => renderCourse({ ...course, seasons: [] }))}</ul></Card.Body>
+          <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{covered.map((course) => renderCourse({ ...course, seasons: [] }))}</ul></Card.Body>
         </Card>
       ) : null}
       {electiveSlots || electivesPlanned ? (
@@ -207,7 +214,7 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
           />
           {tooManyElectives ? <Card.Body dense><Alert tone="danger">Remove {plural(electivesPlanned - electiveSlots, 'elective')}: the student needs {electiveSlots}.</Alert></Card.Body> : null}
           {editable && electiveOptions.length ? (
-            <Card.Body dense><ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2 xl:grid-cols-3">{electiveOptions.map(renderCourse)}</ul></Card.Body>
+            <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{electiveOptions.map((course) => renderCourse(course))}</ul></Card.Body>
           ) : null}
         </Card>
       ) : null}

@@ -86,9 +86,9 @@ export default function StudentDetailPage() {
       ) : notFound ? (
         <Card><EmptyState icon="search" title="Student not found" description="This student record is unavailable. Return to the list and choose another student." action={<Button to={origin} icon="arrow-left">Back to {back.label}</Button>} /></Card>
       ) : !ready ? (
-        <Card><EmptyState icon="user" title="Student details are not available yet" description="Return to the student list while this record is unavailable." action={<Button to={origin} icon="arrow-left">Back to {back.label}</Button>} /></Card>
+        <Card><EmptyState icon="user" title="Student details are not available yet" action={<Button to={origin} icon="arrow-left">Back to {back.label}</Button>} /></Card>
       ) : !selected ? (
-        <Card><EmptyState icon="lock" title="Student details are unavailable for this account" description="Return to the list to continue." action={<Button to={origin}>Back to {back.label}</Button>} /></Card>
+        <Card><EmptyState icon="lock" title="Student details are unavailable for this account" action={<Button to={origin}>Back to {back.label}</Button>} /></Card>
       ) : (
         <>
           <Tabs tabs={tabs} label="Student information" />

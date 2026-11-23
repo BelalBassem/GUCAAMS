@@ -162,7 +162,7 @@ export default function MyCoursesPage() {
               )
             }
           />
-          {isPending ? <Skeleton className="h-80 w-full rounded-lg" /> : selected ? <CourseCard course={selected} /> : courses.length ? <Card><EmptyState icon="book" title="Select a course" description="Click a course to view its assigned lecture, tutorial and lab details." /></Card> : null}
+          {isPending ? <Skeleton className="h-80 w-full rounded-lg" /> : selected ? <CourseCard course={selected} /> : courses.length ? <Card><EmptyState compact icon="book" title="Select a course" description="Click a course to view its assigned lecture, tutorial and lab details." /></Card> : null}
         </div>
       )}
     </>

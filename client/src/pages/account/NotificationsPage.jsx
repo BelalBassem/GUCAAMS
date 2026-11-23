@@ -140,9 +140,9 @@ export default function NotificationsPage() {
           {data && shown.length === 0 ? (
             category ? (
               <EmptyState
+                compact
                 icon="filter"
                 title={`No ${view === VIEWS.UNREAD ? 'unread ' : ''}notifications in ${categoryLabel(category)}`}
-                description="Choose another category to see more."
                 action={
                   <Button size="sm" onClick={() => setCategory('')}>
                     Show every category
@@ -151,9 +151,9 @@ export default function NotificationsPage() {
               />
             ) : view === VIEWS.UNREAD ? (
               <EmptyState
+                compact
                 icon="check-circle"
                 title="You're all caught up"
-                description="There are no unread notifications."
                 action={
                   <Button size="sm" onClick={() => setView(VIEWS.ALL)}>
                     Show all notifications
@@ -176,33 +176,23 @@ export default function NotificationsPage() {
                     key={notification.id}
                     className={cn(
                       'flex items-start gap-4 px-5 py-4',
-                      meta.reminder ? 'border-l-2 border-ochre-600 bg-ochre-50' : !notification.read && 'bg-surface-sunken',
+                      meta.reminder ? 'bg-ochre-50' : !notification.read && 'bg-surface-sunken',
                     )}
                   >
+                    {/* Unread shows as the dot and the bold title; screen readers get the word. */}
                     <span aria-hidden="true" className={cn('mt-2 size-2 shrink-0 rounded-full', notification.read ? 'bg-transparent' : 'bg-graphite-900')} />
-                    <span
-                      aria-hidden="true"
-                      className={cn('grid size-9 shrink-0 place-items-center rounded-md', meta.reminder ? 'bg-surface text-ochre-600' : 'bg-surface-muted text-ink-muted')}
-                    >
-                      <Icon name={meta.icon} size={16} />
-                    </span>
+                    <Icon name={meta.icon} size={16} className={cn('mt-0.5', meta.reminder ? 'text-ochre-600' : 'text-ink-muted')} />
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className={cn('text-body text-ink-strong', !notification.read && 'font-semibold')}>{notification.title}</h2>
+                        <h2 className={cn('text-body text-ink-strong', !notification.read && 'font-semibold')}>
+                          {notification.title}
+                          {notification.read ? null : <span className="sr-only"> (unread)</span>}
+                        </h2>
                         {meta.reminder ? (
                           <Badge tone="warning">Deadline reminder</Badge>
-                        ) : (
-                          <Badge tone="outline" dot={false}>
-                            {meta.label}
-                          </Badge>
-                        )}
-                        {notification.read ? (
-                          <Badge tone="outline" dot={false}>
-                            Read
-                          </Badge>
-                        ) : (
-                          <Badge tone="neutral">Unread</Badge>
-                        )}
+                        ) : meta.label?.toLowerCase() !== notification.title?.toLowerCase() ? (
+                          <Badge tone="outline">{meta.label}</Badge>
+                        ) : null}
                       </div>
                       <p className="text-body text-ink">{notification.message}</p>
                       <time dateTime={notification.createdAt} title={formatDateTime(notification.createdAt)} className="text-caption text-ink-muted">

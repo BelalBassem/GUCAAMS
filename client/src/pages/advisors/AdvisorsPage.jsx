@@ -101,7 +101,7 @@ export default function AdvisorsPage() {
     } finally { setBusy(false) }
   }
 
-  if (user?.role !== ROLES.COORDINATOR) return <Card><EmptyState icon="lock" title="Advisors are managed by Coordinators" description="Return to your available pages using the sidebar." /></Card>
+  if (user?.role !== ROLES.COORDINATOR) return <Card><EmptyState icon="lock" title="Advisors are managed by Coordinators" /></Card>
 
   const columns = [
     { key: 'fullName', header: 'Advisor', render: (advisor) => <div className="flex items-center gap-3"><Avatar name={advisor.fullName} /><span className="font-medium text-ink-strong">{advisor.fullName}</span></div> },

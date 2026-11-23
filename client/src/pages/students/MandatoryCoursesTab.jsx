@@ -40,7 +40,7 @@ export default function MandatoryCoursesTab({ student }) {
   }
 
   if (!advising) {
-    return <Card><EmptyState title="Mandatory courses apply to advising students" description="Choose another tab to view this student's information." /></Card>
+    return <Card><EmptyState title="Mandatory courses apply to advising students" /></Card>
   }
 
   const sections = [

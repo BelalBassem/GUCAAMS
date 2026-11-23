@@ -135,7 +135,7 @@ export default function OpenSwapRequestsTab({ schedule, hasOpenRequest }) {
   if (!requests.length) {
     return (
       <Card>
-        <EmptyState
+        <EmptyState compact
           icon="inbox"
           title="No one has asked for your place yet"
           description={`A request appears here when a student with exactly your courses asks to move into ${ownPair ? pairLabel(ownPair) : 'your group'}.`}

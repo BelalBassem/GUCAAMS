@@ -177,9 +177,10 @@ export default function NotificationBell() {
                         <span className="shrink-0 text-caption text-ink-muted">{formatRelative(notification.createdAt)}</span>
                       </span>
                       <span className="line-clamp-2 text-small text-ink">{notification.message}</span>
-                      <span className={cn('text-caption', meta.reminder ? 'font-medium text-ochre-ink' : 'text-ink-muted')}>
-                        {meta.reminder ? 'Deadline reminder' : meta.label}
-                        {' · '}
+                      {meta.reminder ? <span className="text-caption font-medium text-ochre-ink">Deadline reminder</span> : null}
+                      {/* The dot and bold title show this visually; screen readers get it in words. */}
+                      <span className="sr-only">
+                        {meta.reminder ? '' : `${meta.label}. `}
                         {link ? (notification.read ? 'Select to open' : 'Unread. Select to open.') : notification.read ? 'Read' : 'Unread. Select to mark as read.'}
                       </span>
                     </span>

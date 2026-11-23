@@ -107,9 +107,9 @@ export default function TranscriptPage({ student }) {
         ) : !ready ? (
           <Card><EmptyState title="Transcript data is not available yet" description="Academic years and their results will appear once records are connected." /></Card>
         ) : !selected ? (
-          <Card><EmptyState title="No attended academic years" description="No academic years were returned in the student's transcript." /></Card>
+          <Card><EmptyState title="No attended academic years" /></Card>
         ) : !periods.length ? (
-          <Card><EmptyState title="No results available for this year" description={`No applicable result periods were returned for ${selected.label}. Choose another academic year.`} /></Card>
+          <Card><EmptyState compact title="No results available for this year" description="Choose another academic year." /></Card>
         ) : (
           <div className="flex flex-col gap-5" aria-label={`Transcript for ${selected.label}`}>
             <p className="text-small text-ink-muted">Showing {selected.label}. Winter, Spring, Summer and makeup results appear where applicable.</p>
