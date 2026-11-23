@@ -227,6 +227,40 @@
     animation: var(--animate-shimmer);
   }
 
+  /* Off-campus signpost on the Not Found page (routes/NotFound.jsx). Each sign
+     is turned by --turn, sways slowly around it, and faces the user on hover or
+     focus. Reduced motion keeps the turn and drops the sway (rule at the end). */
+  .signpost-sign {
+    transform-origin: 0 50%;
+    transform: rotateY(var(--turn));
+    transition: transform 600ms cubic-bezier(0.3, 1.4, 0.5, 1);
+    animation: sign-sway 5s ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+  }
+  .signpost-sign[data-side="left"] {
+    transform-origin: 100% 50%;
+  }
+  .signpost-sign:hover,
+  .signpost-sign:focus-within {
+    animation: none;
+    transform: rotateY(0deg);
+  }
+  .signpost-arrow {
+    clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%);
+  }
+  .signpost-sign[data-side="left"] .signpost-arrow {
+    clip-path: polygon(18px 0, 100% 0, 100% 100%, 18px 100%, 0 50%);
+  }
+  @keyframes sign-sway {
+    0%,
+    100% {
+      transform: rotateY(var(--turn));
+    }
+    50% {
+      transform: rotateY(calc(var(--turn) + 7deg));
+    }
+  }
+
   /* Day-off cells in the weekly timetable. */
   .hatch {
     background:
