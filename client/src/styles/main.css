@@ -337,6 +337,71 @@
     }
   }
 
+  /* Tactile timetable (components/ScheduleSlotCard.jsx, WeeklyTimetable.jsx).
+     A card lifts and tilts toward the mouse (--tilt-x and --tilt-y, -0.5 to
+     0.5, set by the card). An alternative still to choose floats on a
+     breathing shadow, without moving itself; a dashed preview drifts. None of
+     it on touch, with reduced motion, or in Simple view. */
+  .tactile-card {
+    transition:
+      transform 160ms var(--ease-out),
+      box-shadow 160ms var(--ease-out);
+  }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .tactile-card:hover:not(:disabled) {
+      z-index: 1;
+      transform: perspective(700px) translateY(-2px) rotateX(calc(var(--tilt-y, 0) * -7deg)) rotateY(calc(var(--tilt-x, 0) * 7deg));
+      box-shadow: 0 6px 14px rgb(24 25 27 / 0.12);
+    }
+  }
+  .tactile-float::after {
+    content: "";
+    position: absolute;
+    inset-inline: 12%;
+    bottom: -3px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgb(24 25 27 / 0.28);
+    filter: blur(2px);
+    opacity: 0.3;
+    pointer-events: none;
+    animation: float-shadow 3.2s ease-in-out infinite;
+    animation-delay: var(--float-delay, 0s);
+  }
+  .tactile-bob {
+    animation:
+      fade 180ms var(--ease-out),
+      float-bob 3.2s ease-in-out infinite;
+    animation-delay: 0s, var(--float-delay, 0s);
+  }
+  :root[data-simple] .tactile-card:hover {
+    transform: none;
+    box-shadow: none;
+  }
+  :root[data-simple] .tactile-float::after {
+    display: none;
+  }
+  @keyframes float-shadow {
+    0%,
+    100% {
+      opacity: 0.3;
+      transform: scaleX(1);
+    }
+    50% {
+      opacity: 0.75;
+      transform: scaleX(0.86);
+    }
+  }
+  @keyframes float-bob {
+    0%,
+    100% {
+      translate: 0 0;
+    }
+    50% {
+      translate: 0 -3px;
+    }
+  }
+
   /* A toast's torn, perforated left edge, in the tone's colour (--slip). */
   .toast-slip::before {
     content: "";

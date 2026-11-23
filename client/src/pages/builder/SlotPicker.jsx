@@ -120,6 +120,7 @@ export default function SlotPicker({ course, builder, onClose, readOnlyReason })
               selectionBusy={disabled}
               onSessionClick={choose}
               label={`Meeting alternatives for ${course.code}`}
+              cue={builder.cue}
             />
           </div>
           <details className="border-y border-line py-3 lg:hidden">

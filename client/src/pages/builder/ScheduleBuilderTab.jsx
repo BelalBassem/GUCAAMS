@@ -462,6 +462,7 @@ export default function ScheduleBuilderTab({ student }) {
                 sessions={schedule?.sessions ?? []}
                 density="compact"
                 label="Selected weekly timetable"
+                cue={builder.cue}
                 highlightIds={schedule?.sessions.filter((slot) => slot.offeringId === offeringId).map((slot) => slot.id)}
               />
             </div>
