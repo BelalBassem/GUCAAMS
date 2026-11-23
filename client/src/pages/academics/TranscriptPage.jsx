@@ -23,7 +23,7 @@ const PERIODS = [
   { key: 'summerMakeup', label: 'Summer Makeup' },
 ]
 const COLUMNS = [
-  { key: 'code', header: 'Course code', mono: true },
+  { key: 'code', header: 'Course code', mono: true, copy: 'course code' },
   { key: 'name', header: 'Course name' },
   { key: 'creditHours', header: 'Credit hours', mono: true, align: 'right', render: (course) => course.creditHours ?? '—' },
   { key: 'grade', header: 'Grade', mono: true, render: (course) => course.grade ?? '—' },

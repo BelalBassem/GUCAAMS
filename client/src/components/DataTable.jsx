@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '../utils/cn.js'
+import CopyText from './CopyText.jsx'
 import EmptyState from './EmptyState.jsx'
 import ErrorState from './ErrorState.jsx'
 import Icon from './ui/Icon.jsx'
@@ -129,6 +130,8 @@ function Pager({ page, pageSize, total, onPageChange }) {
  *   width?: string,           CSS width
  *   srOnly?: boolean,         hide the header visually (actions column)
  *   hideBelow?: 'md' | 'lg' | 'xl' | '2xl'   hide a secondary column below that screen width
+ *   copy?: boolean | string,  an ID or code that copies on click; a string names it
+ *                             ("student ID"); copyValue?: (row) => text, default row[key]
  * }]
  * rows: array of objects;  rowKey: (row) => unique id
  *
@@ -188,6 +191,20 @@ export default function DataTable({
   const shownOwnPage = Math.min(ownPage, ownPageCount)
   const shownRows = selfPaged ? rows.slice((shownOwnPage - 1) * TABLE_PAGE_SIZE, shownOwnPage * TABLE_PAGE_SIZE) : rows
 
+  // After the first load, the rows settle in once, a little staggered. Paging,
+  // sorting and refetching never animate: the flag clears as soon as they have.
+  const [wasLoading, setWasLoading] = useState(loading)
+  const [settling, setSettling] = useState(false)
+  if (wasLoading !== loading) {
+    setWasLoading(loading)
+    if (wasLoading && !loading) setSettling(true)
+  }
+  useEffect(() => {
+    if (!settling) return undefined
+    const timer = setTimeout(() => setSettling(false), 600)
+    return () => clearTimeout(timer)
+  }, [settling])
+
   const showEmpty = !loading && !error && rows.length === 0
   const showPager = !loading && !error && rows.length > 0 && (selfPaged || (onPageChange && total != null))
 
@@ -238,7 +255,7 @@ export default function DataTable({
                       ))}
                     </tr>
                   ))
-                : shownRows.map((row) => {
+                : shownRows.map((row, rowIndex) => {
                     const key = rowKey(row)
                     const tone = rowTone?.(row)
                     const clickable = Boolean(onRowClick)
@@ -255,7 +272,9 @@ export default function DataTable({
                           key === selectedKey && 'bg-surface-muted',
                           tone === 'danger' && 'bg-crimson-50',
                           tone === 'warning' && 'bg-ochre-50',
+                          settling && 'animate-row-in',
                         )}
+                        style={settling ? { animationDelay: `${rowIndex * 40}ms` } : undefined}
                         onClick={clickable ? () => onRowClick(row) : undefined}
                         onKeyDown={
                           clickable
@@ -282,7 +301,19 @@ export default function DataTable({
                               clickable && key !== selectedKey && !tone && 'group-hover:bg-surface-sunken',
                             )}
                           >
-                            {column.render ? column.render(row) : row[column.key]}
+                            {column.copy && (column.copyValue ? column.copyValue(row) : row[column.key]) ? (
+                              <CopyText
+                                value={column.copyValue ? column.copyValue(row) : row[column.key]}
+                                label={typeof column.copy === 'string' ? column.copy : column.header}
+                                focusable={!clickable}
+                              >
+                                {column.render ? column.render(row) : row[column.key]}
+                              </CopyText>
+                            ) : column.render ? (
+                              column.render(row)
+                            ) : (
+                              row[column.key]
+                            )}
                           </td>
                         ))}
                       </tr>

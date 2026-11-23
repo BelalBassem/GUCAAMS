@@ -142,7 +142,7 @@ export default function StudentsPage() {
         </span>
       </span>
     ) },
-    { key: 'studentId', header: 'ID', mono: true, sortable: true, hideBelow: 'md' },
+    { key: 'studentId', header: 'ID', mono: true, sortable: true, hideBelow: 'md', copy: 'student ID' },
     { key: 'studentType', header: 'Type', hideBelow: '2xl', render: (row) => <Badge dot={false} tone={row.studentType === STUDENT_TYPES.ADVISING ? 'review' : 'outline'}>{STUDENT_TYPE_LABELS[row.studentType] ?? 'Not set'}</Badge> },
     { key: 'major', header: 'Major', hideBelow: '2xl' },
     { key: 'currentSemester', header: 'Sem', mono: true, sortable: true, hideBelow: '2xl' },

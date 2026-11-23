@@ -1,16 +1,21 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { ToastContext } from '../context/toastContext.js'
 import Icon from './ui/Icon.jsx'
+import { cn } from '../utils/cn.js'
 
 const ICONS = {
-  success: { name: 'check-circle', className: 'text-moss-300' },
-  error: { name: 'alert-circle', className: 'text-crimson-300' },
-  info: { name: 'info', className: 'text-side-muted' },
+  success: { name: 'check-circle', className: 'text-moss-300', edge: 'var(--color-moss-300)' },
+  error: { name: 'alert-circle', className: 'text-crimson-300', edge: 'var(--color-crimson-300)' },
+  info: { name: 'info', className: 'text-side-muted', edge: 'var(--color-side-muted)' },
 }
 
 const DURATION = 5000
+// How long a dismissed toast takes to leave (the slip-out animation).
+const LEAVE_MS = 200
 
 // Shows the result of an action, bottom right. Use it through useToast().
+// Each toast slides in like a paper slip with a perforated edge in its tone's
+// colour, and fades down when it goes.
 export default function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
   const nextId = useRef(1)
@@ -19,7 +24,8 @@ export default function ToastProvider({ children }) {
   const dismiss = useCallback((id) => {
     clearTimeout(timers.current.get(id))
     timers.current.delete(id)
-    setToasts((list) => list.filter((toast) => toast.id !== id))
+    setToasts((list) => list.map((toast) => (toast.id === id ? { ...toast, leaving: true } : toast)))
+    setTimeout(() => setToasts((list) => list.filter((toast) => toast.id !== id)), LEAVE_MS)
   }, [])
 
   const push = useCallback(
@@ -53,7 +59,11 @@ export default function ToastProvider({ children }) {
             <div
               key={toast.id}
               role={toast.tone === 'error' ? 'alert' : 'status'}
-              className="pointer-events-auto flex animate-toast items-start gap-3 rounded-lg bg-graphite-900 px-3.5 py-3 text-body text-white shadow-md"
+              style={{ '--slip': icon.edge }}
+              className={cn(
+                'toast-slip pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-lg bg-graphite-900 py-3 pl-4.5 pr-3.5 text-body text-white shadow-md',
+                toast.leaving ? 'animate-slip-out' : 'animate-slip-in',
+              )}
             >
               <Icon name={icon.name} size={18} className={`mt-px ${icon.className}`} />
               <div className="min-w-0 flex-1">

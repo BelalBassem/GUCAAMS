@@ -171,7 +171,7 @@ export default function CataloguePage() {
   }
 
   const columns = [
-    { key: 'code', header: 'Code', sortable: true, mono: true, width: '120px', render: (course) => <span className="font-medium text-ink-strong">{course.code}</span> },
+    { key: 'code', header: 'Code', sortable: true, mono: true, width: '120px', copy: 'course code', render: (course) => <span className="font-medium text-ink-strong">{course.code}</span> },
     { key: 'name', header: 'Name', sortable: true, render: (course) => <span className="text-ink-strong">{course.name}</span> },
     {
       key: 'hours',
