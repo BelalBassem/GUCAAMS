@@ -174,7 +174,8 @@ export default function AdvisingStudentsPage() {
         sort={sort} onSortChange={(next) => updateParams({ sort: next.key, direction: next.direction })}
         page={page} ref={tableRef} pageSize={pageSize} total={matching.length}
         onPageChange={(value) => updateParams({ page: value })}
-        onRowClick={(row) => navigate(`/students/${encodeURIComponent(row.id)}/overview`, { state: { from: `${location.pathname}${location.search}` } })}
+        morph
+        onRowClick={(row) => navigate(`/students/${encodeURIComponent(row.id)}/overview`, { viewTransition: true, state: { from: `${location.pathname}${location.search}`, preview: { fullName: row.fullName } } })}
         rowLabel={(row) => `Open advising details for ${row.fullName}, ${row.studentId}`}
         toolbar={<><span aria-live="polite">{loading ? 'Loading advising students' : error ? 'Advising students could not be loaded' : connected ? `${plural(matching.length, 'student')}${filtered ? ' matching your filters' : ''}` : 'Advising student directory'}</span><span>Sorted by {SORT_LABELS[sort.key]}, {sort.key === 'updatedAt' ? (sort.direction === 'desc' ? 'newest first' : 'oldest first') : sort.direction === 'asc' ? 'ascending' : 'descending'}</span></>}
         empty={{

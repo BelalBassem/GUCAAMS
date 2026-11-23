@@ -72,7 +72,7 @@ export default function AppShell() {
       <NavDrawer open={navOpen} onDismiss={() => setNavOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar onMenu={() => setNavOpen(true)} />
-        <main className="flex min-w-0 flex-1 flex-col gap-5 px-4 pt-6 pb-10 sm:px-7 print:p-0">
+        <main className="vt-page flex min-w-0 flex-1 flex-col gap-5 px-4 pt-6 pb-10 sm:px-7 print:p-0">
           <Suspense fallback={<PageLoading />}>
             <Outlet />
           </Suspense>

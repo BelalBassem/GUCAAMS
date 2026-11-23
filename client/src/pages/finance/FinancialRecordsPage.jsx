@@ -188,7 +188,8 @@ export default function FinancialRecordsPage() {
         pageSize={pageSize}
         total={records.length}
         onPageChange={(next) => setFilters({ page: next > 1 ? String(next) : '' })}
-        onRowClick={(record) => navigate(`/financial-records/${record.id}?${new URLSearchParams({ from: location.pathname + location.search })}`)}
+        morph
+        onRowClick={(record) => navigate(`/financial-records/${record.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(record) => `Open the record of ${record.student?.fullName ?? 'this student'}, ${formatMoney(record.totalAmount)}`}
         empty={
           filtered

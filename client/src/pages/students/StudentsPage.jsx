@@ -178,7 +178,8 @@ export default function StudentsPage() {
         pageSize={pageSize}
         total={matching.length}
         onPageChange={(value) => updateParams({ page: value })}
-        onRowClick={(row) => navigate(`/students/${encodeURIComponent(row.id)}/overview`, { state: { from: `${location.pathname}${location.search}` } })}
+        morph
+        onRowClick={(row) => navigate(`/students/${encodeURIComponent(row.id)}/overview`, { viewTransition: true, state: { from: `${location.pathname}${location.search}`, preview: { fullName: row.fullName } } })}
         rowLabel={(row) => `Open ${row.fullName}, ${row.studentId}`}
         toolbar={<><span aria-live="polite">{loading ? 'Loading students' : error ? 'Students could not be loaded' : connected ? `${plural(matching.length, 'student')}${filtered ? ' matching your filters' : ''}` : 'Student directory'}</span><span>Sorted by {SORT_LABELS[sort.key]}, {sort.direction === 'desc' ? (sort.key === 'updatedAt' ? 'newest first' : 'descending') : (sort.key === 'updatedAt' ? 'oldest first' : 'ascending')}</span></>}
         empty={{

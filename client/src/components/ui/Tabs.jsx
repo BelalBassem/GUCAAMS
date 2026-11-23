@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef } from 'react'
+import { flushSync } from 'react-dom'
 import { NavLink } from 'react-router-dom'
 import { cn } from '../../utils/cn.js'
+import { markTransition, transitionTabs } from '../../utils/viewTransition.js'
 
 const TAB = 'relative inline-flex h-10.5 items-center gap-2 whitespace-nowrap border-0 bg-transparent px-3 text-body font-medium no-underline transition-colors duration-150'
 const ACTIVE = 'text-ink-strong'
@@ -53,17 +55,31 @@ function useUnderline() {
  * - With `to` on the tabs, each tab is a link and the active one follows the URL
  *   (use this for the student detail hub, so Back restores the tab).
  * - Otherwise pass `value` and `onChange(key)` and keep the selection in state.
+ *
+ * Switching tabs slides the panel the way you moved, if the panel has the
+ * class `vt-tab-panel` (one per page).
  */
 export default function Tabs({ tabs, value, onChange, label, className }) {
   const linked = tabs.some((tab) => tab.to)
   const [listRef, barRef] = useUnderline()
+  // Which way a tab is from the active one: 'forward' to the right, 'back' to the left.
+  const directionTo = (index) => {
+    const current = [...(listRef.current?.children ?? [])].findIndex((tab) => tab.matches('[aria-selected="true"], [aria-current="page"]'))
+    return current === -1 || index === current ? '' : index > current ? 'forward' : 'back'
+  }
   const bar = <span ref={barRef} aria-hidden="true" className={BAR} />
 
   if (linked) {
     return (
       <nav ref={listRef} aria-label={label} className={cn('relative flex gap-1 overflow-x-auto border-b border-line', className)}>
-        {tabs.map((tab) => (
-          <NavLink key={tab.key} to={tab.to} className={({ isActive }) => cn(TAB, isActive ? ACTIVE : IDLE)}>
+        {tabs.map((tab, index) => (
+          <NavLink
+            key={tab.key}
+            to={tab.to}
+            viewTransition
+            onClick={() => markTransition({ dir: directionTo(index) })}
+            className={({ isActive }) => cn(TAB, isActive ? ACTIVE : IDLE)}
+          >
             {tab.label}
             <Count value={tab.count} />
           </NavLink>
@@ -75,14 +91,17 @@ export default function Tabs({ tabs, value, onChange, label, className }) {
 
   return (
     <div ref={listRef} role="tablist" aria-label={label} className={cn('relative flex gap-1 overflow-x-auto border-b border-line', className)}>
-      {tabs.map((tab) => (
+      {tabs.map((tab, index) => (
         <button
           key={tab.key}
           type="button"
           role="tab"
           aria-selected={tab.key === value}
           className={cn(TAB, tab.key === value ? ACTIVE : IDLE)}
-          onClick={() => onChange?.(tab.key)}
+          onClick={() => {
+            if (tab.key === value) return
+            transitionTabs(directionTo(index), () => flushSync(() => onChange?.(tab.key)))
+          }}
         >
           {tab.label}
           <Count value={tab.count} />

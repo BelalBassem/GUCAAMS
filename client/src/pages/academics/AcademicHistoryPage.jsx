@@ -85,7 +85,7 @@ export default function AcademicHistoryPage({ student }) {
         </Card>
         {ready && history.currentSemester >= 9 ? <ElectiveProgress progress={history.electiveProgress} /> : null}
         <Tabs label="Academic course sections" value={active} onChange={setActive} tabs={SECTIONS.map((item) => ({ key: item.key, label: item.label, count: ready ? history[item.key].length : undefined }))} />
-        <div role="tabpanel" aria-label={`${section.label} courses`}>
+        <div role="tabpanel" className="vt-tab-panel" aria-label={`${section.label} courses`}>
           <DataTable
             columns={COLUMNS[active]}
             rows={ready ? history[active] : []}

@@ -3,6 +3,7 @@ import Icon from '../components/ui/Icon.jsx'
 import { useAuth } from '../hooks/useAuth.js'
 import { sidebarFor } from '../routes/routeConfig.js'
 import { cn } from '../utils/cn.js'
+import { markTransition } from '../utils/viewTransition.js'
 import BrandMark from './BrandMark.jsx'
 
 // Left navigation. Its items come from routes/routeConfig.js, filtered by the
@@ -29,6 +30,8 @@ export default function Sidebar() {
               <NavLink
                 key={item.path}
                 to={item.path}
+                viewTransition
+                onClick={() => markTransition()}
                 className={({ isActive }) =>
                   cn(
                     'group flex h-8.5 items-center gap-2.5 rounded-md px-2.5 text-[13.5px] leading-4.5 font-medium no-underline transition-colors duration-150',

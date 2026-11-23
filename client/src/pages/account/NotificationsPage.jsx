@@ -132,107 +132,109 @@ export default function NotificationsPage() {
           />
         </div>
 
-        {isPending ? <LoadingList /> : null}
+        <div className="vt-tab-panel">
+          {isPending ? <LoadingList /> : null}
 
-        {error ? <ErrorState title="Couldn't load your notifications" error={error} onRetry={refetch} /> : null}
+          {error ? <ErrorState title="Couldn't load your notifications" error={error} onRetry={refetch} /> : null}
 
-        {data && shown.length === 0 ? (
-          category ? (
-            <EmptyState
-              icon="filter"
-              title={`No ${view === VIEWS.UNREAD ? 'unread ' : ''}notifications in ${categoryLabel(category)}`}
-              description="Choose another category to see more."
-              action={
-                <Button size="sm" onClick={() => setCategory('')}>
-                  Show every category
-                </Button>
-              }
-            />
-          ) : view === VIEWS.UNREAD ? (
-            <EmptyState
-              icon="check-circle"
-              title="You're all caught up"
-              description="There are no unread notifications."
-              action={
-                <Button size="sm" onClick={() => setView(VIEWS.ALL)}>
-                  Show all notifications
-                </Button>
-              }
-            />
-          ) : (
-            <EmptyState icon="bell" title="No notifications yet" description="Updates about your schedule, advisor and account will appear here." />
-          )
-        ) : null}
+          {data && shown.length === 0 ? (
+            category ? (
+              <EmptyState
+                icon="filter"
+                title={`No ${view === VIEWS.UNREAD ? 'unread ' : ''}notifications in ${categoryLabel(category)}`}
+                description="Choose another category to see more."
+                action={
+                  <Button size="sm" onClick={() => setCategory('')}>
+                    Show every category
+                  </Button>
+                }
+              />
+            ) : view === VIEWS.UNREAD ? (
+              <EmptyState
+                icon="check-circle"
+                title="You're all caught up"
+                description="There are no unread notifications."
+                action={
+                  <Button size="sm" onClick={() => setView(VIEWS.ALL)}>
+                    Show all notifications
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState icon="bell" title="No notifications yet" description="Updates about your schedule, advisor and account will appear here." />
+            )
+          ) : null}
 
-        {shown.length > 0 ? (
-          <ul className="divide-y divide-line">
-            {shown.map((notification) => {
-              const busy = markOne.isPending && markOne.variables?.id === notification.id
-              const meta = notificationTypeMeta(notification.type)
-              const link = appLinkFor(notification.link, user.role)
-              return (
-                <li
-                  key={notification.id}
-                  className={cn(
-                    'flex items-start gap-4 px-5 py-4',
-                    meta.reminder ? 'border-l-2 border-ochre-600 bg-ochre-50' : !notification.read && 'bg-surface-sunken',
-                  )}
-                >
-                  <span aria-hidden="true" className={cn('mt-2 size-2 shrink-0 rounded-full', notification.read ? 'bg-transparent' : 'bg-graphite-900')} />
-                  <span
-                    aria-hidden="true"
-                    className={cn('grid size-9 shrink-0 place-items-center rounded-md', meta.reminder ? 'bg-surface text-ochre-600' : 'bg-surface-muted text-ink-muted')}
-                  >
-                    <Icon name={meta.icon} size={16} />
-                  </span>
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className={cn('text-body text-ink-strong', !notification.read && 'font-semibold')}>{notification.title}</h2>
-                      {meta.reminder ? (
-                        <Badge tone="warning">Deadline reminder</Badge>
-                      ) : (
-                        <Badge tone="outline" dot={false}>
-                          {meta.label}
-                        </Badge>
-                      )}
-                      {notification.read ? (
-                        <Badge tone="outline" dot={false}>
-                          Read
-                        </Badge>
-                      ) : (
-                        <Badge tone="neutral">Unread</Badge>
-                      )}
-                    </div>
-                    <p className="text-body text-ink">{notification.message}</p>
-                    <time dateTime={notification.createdAt} title={formatDateTime(notification.createdAt)} className="text-caption text-ink-muted">
-                      {formatRelative(notification.createdAt)}
-                    </time>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                    {notification.read ? null : (
-                      <Button size="sm" icon="check" loading={busy} disabled={markOne.isPending && !busy} onClick={() => markOne.mutate(notification)}>
-                        Mark as read
-                      </Button>
+          {shown.length > 0 ? (
+            <ul className="divide-y divide-line">
+              {shown.map((notification) => {
+                const busy = markOne.isPending && markOne.variables?.id === notification.id
+                const meta = notificationTypeMeta(notification.type)
+                const link = appLinkFor(notification.link, user.role)
+                return (
+                  <li
+                    key={notification.id}
+                    className={cn(
+                      'flex items-start gap-4 px-5 py-4',
+                      meta.reminder ? 'border-l-2 border-ochre-600 bg-ochre-50' : !notification.read && 'bg-surface-sunken',
                     )}
-                    {link ? (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        iconRight="chevron-right"
-                        to={link}
-                        onClick={() => {
-                          if (!notification.read) markOpened.mutate(notification)
-                        }}
-                      >
-                        Open
-                      </Button>
-                    ) : null}
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        ) : null}
+                  >
+                    <span aria-hidden="true" className={cn('mt-2 size-2 shrink-0 rounded-full', notification.read ? 'bg-transparent' : 'bg-graphite-900')} />
+                    <span
+                      aria-hidden="true"
+                      className={cn('grid size-9 shrink-0 place-items-center rounded-md', meta.reminder ? 'bg-surface text-ochre-600' : 'bg-surface-muted text-ink-muted')}
+                    >
+                      <Icon name={meta.icon} size={16} />
+                    </span>
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className={cn('text-body text-ink-strong', !notification.read && 'font-semibold')}>{notification.title}</h2>
+                        {meta.reminder ? (
+                          <Badge tone="warning">Deadline reminder</Badge>
+                        ) : (
+                          <Badge tone="outline" dot={false}>
+                            {meta.label}
+                          </Badge>
+                        )}
+                        {notification.read ? (
+                          <Badge tone="outline" dot={false}>
+                            Read
+                          </Badge>
+                        ) : (
+                          <Badge tone="neutral">Unread</Badge>
+                        )}
+                      </div>
+                      <p className="text-body text-ink">{notification.message}</p>
+                      <time dateTime={notification.createdAt} title={formatDateTime(notification.createdAt)} className="text-caption text-ink-muted">
+                        {formatRelative(notification.createdAt)}
+                      </time>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                      {notification.read ? null : (
+                        <Button size="sm" icon="check" loading={busy} disabled={markOne.isPending && !busy} onClick={() => markOne.mutate(notification)}>
+                          Mark as read
+                        </Button>
+                      )}
+                      {link ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconRight="chevron-right"
+                          to={link}
+                          onClick={() => {
+                            if (!notification.read) markOpened.mutate(notification)
+                          }}
+                        >
+                          Open
+                        </Button>
+                      ) : null}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : null}
+        </div>
       </Card>
     </>
   )

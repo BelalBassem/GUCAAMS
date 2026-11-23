@@ -11,7 +11,7 @@ export default function Avatar({ name = '', size = 'md', dark = false, className
   const sum = [...name].reduce((total, char) => total + char.charCodeAt(0), 0)
   const tint = dark ? 'bg-graphite-900 text-white' : TINTS[sum % TINTS.length]
   return (
-    <span aria-hidden="true" className={cn('inline-grid shrink-0 place-items-center rounded-full font-semibold tracking-wide', SIZES[size], tint, className)}>
+    <span aria-hidden="true" data-avatar="" className={cn('inline-grid shrink-0 place-items-center rounded-full font-semibold tracking-wide', SIZES[size], tint, className)}>
       {initials(name)}
     </span>
   )

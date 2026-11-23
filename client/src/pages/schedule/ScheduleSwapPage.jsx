@@ -332,7 +332,7 @@ export default function ScheduleSwapPage() {
       />
       {terms.isPending ? null : <WindowNotice swapWindow={swapWindow} termName={activeTerm?.name} />}
       <Tabs label="Schedule Swap" tabs={tabs} value={tab} onChange={setTab} />
-      {content}
+      <div className="vt-tab-panel flex flex-col gap-5">{content}</div>
     </>
   )
 }
