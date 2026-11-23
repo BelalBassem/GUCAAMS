@@ -429,6 +429,25 @@
   }
 }
 
+/* Simple view (context/simpleView.js): no page or tab transitions and no
+   animations, like reduced motion, except spinners and loading placeholders,
+   which still show that something is loading. Durations become 1 ms rather
+   than none, so code waiting for animationend or transitionend still runs. */
+:root[data-simple]::view-transition-group(*),
+:root[data-simple]::view-transition-old(*),
+:root[data-simple]::view-transition-new(*) {
+  animation: none !important;
+}
+:root[data-simple] *:not(.animate-spin, .skeleton),
+:root[data-simple] *::before,
+:root[data-simple] *::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  transition-delay: 0s !important;
+}
+
 @media print {
   body {
     background: #ffffff;

@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useState, useSyncExternalStore } from 'react'
 import { useLocation } from 'react-router-dom'
 import { setCampusPhase, useCampus } from '../../context/campusTransition.js'
+import { useSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
 import { PUBLIC_ROUTES } from '../../routes/routeConfig.js'
 import { cn } from '../../utils/cn.js'
@@ -30,7 +31,8 @@ const subscribeReduced = (onChange) => {
  *   opening over the app, then fades away;
  * - signing out (the user goes) plays the walk back out behind the sign-in page.
  * Restoring a session on page load plays nothing. With reduced motion, or
- * without WebGL, it is a still drawing and nothing plays.
+ * without WebGL, it is a still drawing and nothing plays. In Simple view
+ * (context/simpleView.js) there is no gate at all: AuthLayout is a plain card.
  */
 export default function CampusStage() {
   const { isAuthenticated } = useAuth()
@@ -38,11 +40,12 @@ export default function CampusStage() {
   const { mood } = useCampus()
   const publicPage = PUBLIC_PATHS.has(pathname)
   const reduced = useSyncExternalStore(subscribeReduced, () => reducedQuery().matches)
+  const simple = useSimpleView()
   const [hour] = useState(cairoHour)
   const [scene, setScene] = useState('loading') // loading | ready | unavailable
   const [phase, setPhase] = useState(null) // null | 'entering' | 'leaving'
   const [fading, setFading] = useState(false)
-  const animated = !reduced && scene !== 'unavailable'
+  const animated = !reduced && !simple && scene !== 'unavailable'
 
   // Sign-in and sign-out are seen here, during render, so the stage is never
   // unmounted between the sign-in page and the app.
@@ -53,8 +56,11 @@ export default function CampusStage() {
     setSeen({ signedIn: isAuthenticated, publicPage })
   }
 
+  // Switched to Simple view while the gate played: stop it.
+  if (simple && phase) setPhase(null)
+
   // Hidden, the 3D scene is unmounted: it has to be built again next time.
-  const hidden = !publicPage && !phase
+  const hidden = simple || (!publicPage && !phase)
   if (hidden && scene === 'ready') setScene('loading')
 
   // The sign-in layout hides its card while the gate plays.

@@ -7,11 +7,18 @@
 //        ''        moving sideways (the sidebar): a plain cross-fade
 //   dir: 'forward' | 'back'  for tabs: the panel slides the way you moved
 //
-// Browsers without the API, and users who prefer reduced motion, navigate
-// instantly as before.
+// Browsers without the API, users who prefer reduced motion, and Simple view
+// (context/simpleView.js) navigate instantly as before.
+
+import { isSimpleView } from '../context/simpleView.js'
 
 export function canTransition() {
-  return typeof document !== 'undefined' && 'startViewTransition' in document && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return (
+    typeof document !== 'undefined' &&
+    'startViewTransition' in document &&
+    !isSimpleView() &&
+    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
 }
 
 export function markTransition({ nav = '', dir = '' } = {}) {
