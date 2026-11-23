@@ -9,12 +9,15 @@ import StatusBadge from '../../components/StatusBadge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
+import { useSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
 import { acceptGraduationPlan, approveExitExam, getGraduationPlan, rejectExitExam, rejectGraduationPlan } from '../../services/graduationPlanService.js'
 import { formatDateTime, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { DECISIONS, EXIT_EXAM_STATUS, GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
+import GraduationStaircase from './GraduationStaircase.jsx'
+import PlanViewSwitch from './PlanViewSwitch.jsx'
 
 const DECISION_ACTIONS = {
   plan: { [DECISIONS.APPROVE]: acceptGraduationPlan, [DECISIONS.REJECT]: rejectGraduationPlan },
@@ -43,6 +46,10 @@ export default function GraduationPlanDetailPage() {
   const client = useQueryClient()
   const toast = useToast()
   const [review, setReview] = useState(null)
+  // Idea 9: the submitted plan as a staircase, or the original list (Simple view: list only).
+  const simple = useSimpleView()
+  const [view, setView] = useState('stairs')
+  const stairs = !simple && view === 'stairs'
   const coordinator = user?.role === ROLES.COORDINATOR
   const permitted = coordinator || user?.role === ROLES.ADVISOR
   const candidate = params.get('from')
@@ -111,6 +118,25 @@ export default function GraduationPlanDetailPage() {
         <EmptyState icon="lock" title="Graduation plan unavailable" description="Return to the queue to choose a submitted plan you can review." />
       ) : (
         <div className="space-y-5">
+          {simple ? null : <div className="flex justify-end"><PlanViewSwitch view={view} onChange={setView} /></div>}
+          {stairs ? (
+            <Card>
+              <Card.Body>
+                <GraduationStaircase
+                  label={`Graduation staircase of ${plan.student?.fullName ?? 'the student'}`}
+                  done={!plan.unplaced.length}
+                  steps={plan.terms.map((term) => ({
+                    key: term.key,
+                    name: term.name,
+                    hours: term.plannedHours,
+                    limit: term.creditLimit,
+                    courses: term.courses,
+                    warning: term.extraHoursNeeded ? `${plural(term.extraHoursNeeded, 'hour')} above the standard ${term.standardLimit}: needs extra hours.` : undefined,
+                  }))}
+                />
+              </Card.Body>
+            </Card>
+          ) : (
           <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {plan.terms.map((term) => (
               <Card key={term.key}>
@@ -122,6 +148,7 @@ export default function GraduationPlanDetailPage() {
               </Card>
             ))}
           </div>
+          )}
           {plan.electives?.required ? <p className="text-small text-ink-muted">Electives planned: {plan.electives.planned} of {plan.electives.required}.</p> : null}
           {plan.unplaced.length ? <Card><Card.Header title="Unplaced required courses" /><Card.Body dense><PlanCourses courses={plan.unplaced} /></Card.Body></Card> : null}
           {plan.problems.length ? (

@@ -5,11 +5,13 @@ import ErrorState from '../../components/ErrorState.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
+import Icon from '../../components/ui/Icon.jsx'
 import Card from '../../components/ui/Card.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Field from '../../components/ui/Field.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
+import { useSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
 import {
   createGraduationPlan,
@@ -25,6 +27,8 @@ import { plural } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 import { GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
 import ExitExamRequestDialog from './ExitExamRequestDialog.jsx'
+import GraduationStaircase from './GraduationStaircase.jsx'
+import PlanViewSwitch from './PlanViewSwitch.jsx'
 
 // The checks the server repeats on save: the term must be one of the course's offered
 // seasons, prerequisites must be passed or placed earlier, corequisites no later.
@@ -54,6 +58,13 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
   const [confirmation, setConfirmation] = useState(null)
   const [exitExamOpen, setExitExamOpen] = useState(false)
   const [notice, setNotice] = useState('')
+  // Idea 9: the staircase view, where a course is chosen (from the tray or a
+  // step) and then put on a step. The list view is the original, with a term
+  // picker per course; Simple view shows only the list.
+  const simple = useSimpleView()
+  const [view, setView] = useState('stairs')
+  const [chosenId, setChosenId] = useState(null)
+  const stairs = !simple && view === 'stairs'
   const placements = edits ?? plan?.placements ?? []
   const editable = !plan || plan.status === GRADUATION_PLAN_STATUS.DRAFT
   // A saved plan keeps the terms it was created with; a new one plans from the active term.
@@ -120,6 +131,54 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
     setEdits(termKey ? [...remaining, { courseId, termKey }] : remaining)
   }
 
+  function place(termKey) {
+    if (!chosenId) return
+    moveCourse(chosenId, termKey)
+    setChosenId(null)
+  }
+
+  const steps = groups.map(({ term, courses: termCourses, hours, overLimit, extra }) => ({
+    key: term.key,
+    name: term.name,
+    hours,
+    limit: term.creditLimit,
+    courses: termCourses.map((course) => ({ ...course, problem: errors.get(course.courseId) || undefined })),
+    warning: !overLimit && extra ? `${plural(extra, 'hour')} above the standard ${term.standardLimit}: request extra hours for this term.` : undefined,
+  }))
+  const allPlaced = !unplaced.length && !electivesShort
+  const chosen = courses.find((course) => course.courseId === chosenId) ?? null
+  const chosenPlaced = chosen ? isPlaced(chosen) : false
+  const canMove = editable && !mutation.isPending
+
+  // A course still to place, in the staircase's tray.
+  function trayChip(course) {
+    const picked = course.courseId === chosenId
+    return (
+      <li key={course.courseId}>
+        <button
+          type="button"
+          aria-pressed={picked}
+          disabled={!canMove}
+          onClick={() => setChosenId(picked ? null : course.courseId)}
+          className={cn(
+            'flex min-w-40 flex-col rounded-md border px-2.5 py-1.5 text-left transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60',
+            picked ? 'border-ember-600 bg-ember-600 text-white' : 'border-line-strong bg-surface text-ink-strong hover:border-ember-600',
+          )}
+        >
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="font-mono text-small font-semibold">{course.code}</span>
+            <span className={cn('font-mono text-caption', picked ? 'text-ember-100' : 'text-ink-muted')}>{course.creditHours} h</span>
+          </span>
+          <span className={cn('text-caption', picked ? 'text-ember-100' : 'text-ink-muted')}>
+            {course.name}
+            {course.failed ? ' · Failed course' : ''}
+          </span>
+          {course.seasons?.length ? <span className={cn('text-overline', picked ? 'text-ember-100' : 'text-ink-muted')}>Offered in {course.seasons.join(', ')}</span> : null}
+        </button>
+      </li>
+    )
+  }
+
   function startConfirmation(action) {
     mutation.reset()
     setNotice('')
@@ -152,6 +211,7 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-section font-semibold text-ink-strong">Graduation plan</h2>
         {plan ? <StatusBadge status={plan.status} /> : null}
+        {simple ? null : <span className="ml-auto"><PlanViewSwitch view={view} onChange={(next) => { setView(next); setChosenId(null) }} /></span>}
       </div>
       <p className="text-small text-ink-muted">
         {editable
@@ -178,6 +238,60 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
       {!edits && plan?.problems.length ? (
         <Alert tone="warning" title="Placement issues">{plan.problems.map((problem) => problem.message).join(' ')}</Alert>
       ) : null}
+      {stairs ? (
+        <>
+          <Card>
+            <Card.Body>
+              <GraduationStaircase
+                steps={steps}
+                selectedId={chosenId}
+                selectedCode={chosen?.code}
+                onSelect={canMove ? setChosenId : undefined}
+                onPlace={canMove ? place : undefined}
+                done={editable && allPlaced}
+                label={`Graduation staircase for ${plural(terms.length, 'term')}`}
+              />
+            </Card.Body>
+          </Card>
+          {editable ? (
+            <Card>
+              <Card.Header
+                title="To place"
+                description={
+                  chosen
+                    ? `${chosen.code} is chosen: choose a step for it${chosenPlaced ? ', or take it off the plan' : ''}.`
+                    : 'Choose a course, then the step (term) to put it on. A course on a step can be chosen again to move it.'
+                }
+                actions={
+                  chosen ? (
+                    <span className="flex gap-2">
+                      {chosenPlaced ? <Button size="sm" variant="secondary" disabled={!canMove} onClick={() => place('')}>Take off the plan</Button> : null}
+                      <Button size="sm" variant="ghost" onClick={() => setChosenId(null)}>Cancel</Button>
+                    </span>
+                  ) : null
+                }
+              />
+              <Card.Body dense className="flex flex-col gap-4">
+                {unplaced.length ? (
+                  <section aria-label="Required courses to place" className="flex flex-col gap-2">
+                    <h3 className="text-small font-semibold text-ink-strong">Required · {plural(unplaced.length, 'course')} left</h3>
+                    <ul className="flex flex-wrap gap-2">{unplaced.map(trayChip)}</ul>
+                  </section>
+                ) : null}
+                {electiveSlots || electivesPlanned ? (
+                  <section aria-label="Electives to place" className="flex flex-col gap-2">
+                    <h3 className="text-small font-semibold text-ink-strong">Electives · {electivesPlanned} of {electiveSlots} planned</h3>
+                    {tooManyElectives ? <Alert tone="danger">Remove {plural(electivesPlanned - electiveSlots, 'elective')}: the student needs {electiveSlots}.</Alert> : null}
+                    {electiveOptions.length ? <ul className="flex flex-wrap gap-2">{electiveOptions.map(trayChip)}</ul> : null}
+                  </section>
+                ) : null}
+                {allPlaced ? <p className="flex items-center gap-2 text-small text-ink"><Icon name="check" size={14} className="text-moss-600" />Every course is placed.</p> : null}
+              </Card.Body>
+            </Card>
+          ) : null}
+        </>
+      ) : (
+        <>
       {/* One card for the plan's terms; the 1px gap over a line-coloured background draws the dividers at every breakpoint. */}
       <Card flush>
         <div className="grid gap-px bg-line sm:grid-cols-2 xl:grid-cols-4">
@@ -200,12 +314,6 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
           <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{unplaced.map((course) => renderCourse(course))}</ul></Card.Body>
         </Card>
       ) : null}
-      {covered.length ? (
-        <Card>
-          <Card.Header title="Covered by approved exit exam" />
-          <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{covered.map((course) => renderCourse({ ...course, seasons: [] }))}</ul></Card.Body>
-        </Card>
-      ) : null}
       {electiveSlots || electivesPlanned ? (
         <Card>
           <Card.Header
@@ -216,6 +324,14 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
           {editable && electiveOptions.length ? (
             <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{electiveOptions.map((course) => renderCourse(course))}</ul></Card.Body>
           ) : null}
+        </Card>
+      ) : null}
+        </>
+      )}
+      {covered.length ? (
+        <Card>
+          <Card.Header title="Covered by approved exit exam" />
+          <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{covered.map((course) => renderCourse({ ...course, seasons: [] }))}</ul></Card.Body>
         </Card>
       ) : null}
       {editable ? (
