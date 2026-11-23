@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { isSimpleView, useSimpleView } from '../../context/simpleView.js'
 
 // Vessel geometry, in viewBox units.
 const W = 220
@@ -7,7 +8,7 @@ const X0 = 20
 const X1 = 104
 const Y0 = 10
 const Y1 = 226
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const reducedMotion = () => isSimpleView() || window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // A number that counts to its new value (about 400 ms) when it changes. The
 // first value shows as is. State changes only from animation frames.
@@ -75,6 +76,8 @@ function useLevel(target) {
  * Graphite fills up to the allowance, hatched ember is paid extra hours, and
  * crimson is anything over what is allowed. It shows only what the server
  * returned, so the level moves only after the server confirmed a change.
+ * In Simple view (context/simpleView.js) it is only the numbers, as before
+ * the gauge, and nothing counts or moves.
  */
 export default function CreditGauge({ credit, bachelor = false }) {
   const patternId = useId()
@@ -84,6 +87,7 @@ export default function CreditGauge({ credit, bachelor = false }) {
   const configured = credit && credit.allowed != null && baseAllowance != null
   const selected = credit?.selected ?? 0
   const level = useLevel(selected)
+  const simple = useSimpleView()
 
   const numbers = credit ? (
     <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-small">
@@ -105,6 +109,21 @@ export default function CreditGauge({ credit, bachelor = false }) {
     </dl>
   ) : null
   if (!configured) return numbers
+  const overBy = selected - credit.allowed
+  const overNote =
+    overBy > 0 ? (
+      <p className="mt-2 rounded-md bg-crimson-50 px-3 py-2 text-small text-crimson-ink">
+        {overBy} {overBy === 1 ? 'hour' : 'hours'} over the {credit.allowed} allowed.
+      </p>
+    ) : null
+  if (simple) {
+    return (
+      <div>
+        {overNote}
+        {numbers}
+      </div>
+    )
+  }
 
   // In a bachelor-project term the allowance is 0: every hour is funded extra.
   const allowance = bachelor ? 0 : baseAllowance
@@ -137,7 +156,6 @@ export default function CreditGauge({ credit, bachelor = false }) {
       </text>
     </g>
   )
-  const overBy = selected - allowed
   const summary = `${selected} of ${allowed} allowed credit hours selected${overBy > 0 ? `, ${overBy} over the limit` : ''}. Allowance ${allowance}${credit.extra ? `, ${credit.extra} activated extra hours` : ''}.`
 
   return (
@@ -166,11 +184,7 @@ export default function CreditGauge({ credit, bachelor = false }) {
         {allowance > 0 ? mark(allowance, 'Allowance', 'var(--color-ink-strong)') : null}
         {allowed !== allowance ? mark(allowed, 'With extra', 'var(--color-ember-600)', lift) : null}
       </svg>
-      {overBy > 0 ? (
-        <p className="mt-2 rounded-md bg-crimson-50 px-3 py-2 text-small text-crimson-ink">
-          {overBy} {overBy === 1 ? 'hour' : 'hours'} over the {allowed} allowed.
-        </p>
-      ) : null}
+      {overNote}
       {numbers}
     </div>
   )

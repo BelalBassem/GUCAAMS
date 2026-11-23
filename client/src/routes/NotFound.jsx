@@ -1,4 +1,6 @@
 import { Link, useLocation } from 'react-router-dom'
+import Button from '../components/ui/Button.jsx'
+import { useSimpleView } from '../context/simpleView.js'
 import { useAuth } from '../hooks/useAuth.js'
 import { landingPathFor } from '../utils/roles.js'
 import { cn } from '../utils/cn.js'
@@ -25,11 +27,32 @@ function signsFor(user) {
 }
 
 // An address that matches no page, for a signed-in user: a campus signpost
-// whose signs lead back to the user's own pages.
+// whose signs lead back to the user's own pages. In Simple view
+// (context/simpleView.js) the same links are plain buttons.
 export default function NotFound() {
   const { user } = useAuth()
   const { pathname } = useLocation()
+  const simple = useSimpleView()
   const signs = signsFor(user)
+
+  if (simple) {
+    return (
+      <section className="flex flex-col items-start gap-3 rounded-lg border border-line bg-surface px-6 py-8 md:px-10">
+        <span className="break-all font-mono text-small text-ink-muted">404 · {pathname}</span>
+        <h1 className="text-title font-semibold text-ink-strong">Page not found</h1>
+        <p className="max-w-[60ch] text-body text-ink">
+          There is no page at <code className="break-all rounded-sm bg-surface-muted px-1 font-mono text-small text-ink-strong">{pathname}</code>. The link may be old or have a typo.
+        </p>
+        <nav aria-label="Your pages" className="mt-2 flex flex-wrap gap-2">
+          {signs.map((sign) => (
+            <Button key={sign.path} to={sign.path} variant={sign.home ? 'primary' : 'secondary'}>
+              {sign.label}
+            </Button>
+          ))}
+        </nav>
+      </section>
+    )
+  }
 
   return (
     <section className="grid min-h-[28rem] items-center gap-6 overflow-hidden rounded-lg border border-line bg-surface px-6 py-8 md:grid-cols-2 md:px-10">
