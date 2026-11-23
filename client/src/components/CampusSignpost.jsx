@@ -5,7 +5,7 @@ import { cn } from '../utils/cn.js'
 import { markTransition, signTransitionName } from '../utils/viewTransition.js'
 import Icon from './ui/Icon.jsx'
 
-// Each sign's turn; the sway offset follows the index, so no two move together.
+// Each sign's turn, so the post looks hand-built; nothing moves on its own.
 const TURNS = [-14, 18, -22, 12, -10, 20, -18, 14, -24, 16, -12, 22, -16, 10]
 // Above this many signs they sit closer together.
 const DENSE = 5
@@ -20,10 +20,8 @@ const DENSE = 5
  * Used by the hub after sign-in (pages/campus/CampusSignpostPage.jsx) and by
  * Not Found (routes/NotFound.jsx). Both are drawn without the sidebar
  * (AppShell), so no sign is on screen twice.
- *
- * here: the words on the "You are here" plaque ("campus", "nowhere").
  */
-export default function CampusSignpost({ here }) {
+export default function CampusSignpost() {
   const { user } = useAuth()
   const signs = sidebarFor(user.role, user).flatMap((group) => group.items)
 
@@ -35,7 +33,7 @@ export default function CampusSignpost({ here }) {
       style={{ '--n': signs.length }}
     >
       <ul
-        style={{ height: 'calc((var(--n) - 1) * var(--step) + 150px)' }}
+        style={{ height: 'calc((var(--n) - 1) * var(--step) + 100px)' }}
         className="relative mt-4 w-3.5 rounded-sm bg-graphite-600 [transform-style:preserve-3d] before:absolute before:-left-1.5 before:-top-3.5 before:h-3.5 before:w-6.5 before:rounded-t-sm before:bg-graphite-700">
         {signs.map((sign, index) => {
           const left = index % 2 === 1
@@ -44,7 +42,7 @@ export default function CampusSignpost({ here }) {
               key={sign.path}
               data-side={left ? 'left' : undefined}
               className={cn('signpost-sign absolute', left ? 'right-1.75 max-sm:left-1.75 max-sm:right-auto' : 'left-1.75')}
-              style={{ '--i': index, '--turn': `${TURNS[index % TURNS.length]}deg`, '--delay': `${-index * 0.9}s` }}
+              style={{ '--i': index, '--turn': `${TURNS[index % TURNS.length]}deg` }}
             >
               <Link
                 to={sign.path}
@@ -60,7 +58,7 @@ export default function CampusSignpost({ here }) {
                     left ? 'pl-7.5 pr-4 max-sm:pl-4 max-sm:pr-7.5' : 'pl-4 pr-7.5',
                   )}
                 >
-                  <Icon name={sign.icon} className="text-side-muted group-hover:text-ember-100 group-focus-visible:text-ember-100" />
+                  <Icon name={sign.icon} className="text-side-muted group-hover:text-white group-focus-visible:text-white" />
                   {sign.label}
                 </span>
               </Link>
@@ -68,11 +66,8 @@ export default function CampusSignpost({ here }) {
           )
         })}
       </ul>
-      {/* The plaque and the ground are decoration; the signs are the links. */}
-      <span aria-hidden="true" className="relative z-10 -mt-14 whitespace-nowrap rounded-sm border border-line-strong bg-surface px-2 py-1 font-mono text-caption text-ink-strong max-sm:-ml-3">
-        You are here: {here}
-      </span>
-      <span aria-hidden="true" className="-mt-3 h-14 w-72 rounded-[50%] bg-surface-muted [transform:rotateX(72deg)] max-sm:-ml-32" />
+      {/* The ground is decoration; the signs are the links. */}
+      <span aria-hidden="true" className="-mt-7 h-14 w-72 rounded-[50%] bg-surface-muted [transform:rotateX(72deg)] max-sm:-ml-32" />
     </nav>
   )
 }

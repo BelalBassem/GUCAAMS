@@ -167,13 +167,13 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
         >
           <span className="flex items-baseline justify-between gap-3">
             <span className="font-mono text-small font-semibold">{course.code}</span>
-            <span className={cn('font-mono text-caption', picked ? 'text-ember-100' : 'text-ink-muted')}>{course.creditHours} h</span>
+            <span className={cn('font-mono text-caption', picked ? 'text-white' : 'text-ink-muted')}>{course.creditHours} h</span>
           </span>
-          <span className={cn('text-caption', picked ? 'text-ember-100' : 'text-ink-muted')}>
+          <span className={cn('text-caption', picked ? 'text-white' : 'text-ink-muted')}>
             {course.name}
             {course.failed ? ' · Failed course' : ''}
           </span>
-          {course.seasons?.length ? <span className={cn('text-overline', picked ? 'text-ember-100' : 'text-ink-muted')}>Offered in {course.seasons.join(', ')}</span> : null}
+          {course.seasons?.length ? <span className={cn('text-overline', picked ? 'text-white' : 'text-ink-muted')}>Offered in {course.seasons.join(', ')}</span> : null}
         </button>
       </li>
     )

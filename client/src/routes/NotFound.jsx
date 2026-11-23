@@ -32,7 +32,6 @@ export default function NotFound() {
   if (simple) {
     return (
       <section className="flex flex-col items-start gap-3 rounded-lg border border-line bg-surface px-6 py-8 md:px-10">
-        <span className="break-all font-mono text-small text-ink-muted">404 · {pathname}</span>
         <h1 className="text-title font-semibold text-ink-strong">Page not found</h1>
         <p className="max-w-[60ch] text-body text-ink">
           There is no page at <code className="break-all rounded-sm bg-surface-muted px-1 font-mono text-small text-ink-strong">{pathname}</code>. The link may be old or have a typo.
@@ -51,13 +50,12 @@ export default function NotFound() {
   return (
     <section className="grid items-center gap-8 overflow-hidden rounded-lg border border-line bg-surface px-6 py-8 md:px-10 lg:min-h-[32rem] lg:flex-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <div className="flex flex-col gap-3">
-        <span className="break-all font-mono text-small text-ink-muted">404 · {pathname}</span>
         <h1 className="text-title font-semibold text-ink-strong">You've wandered off campus</h1>
         <p className="max-w-[46ch] text-body text-ink">
           There is no page at <code className="break-all rounded-sm bg-surface-muted px-1 font-mono text-small text-ink-strong">{pathname}</code>. The link may be old or have a typo. The signs point to your pages.
         </p>
       </div>
-      <CampusSignpost here="nowhere" />
+      <CampusSignpost />
     </section>
   )
 }

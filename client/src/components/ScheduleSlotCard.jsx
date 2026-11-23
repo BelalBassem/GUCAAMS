@@ -41,14 +41,13 @@ function untilt(event) {
  * time: optional day/time text. children: optional extra details such as seats.
  * onClick: makes the slot a button for the schedule editor.
  * tactile: lifts and tilts toward the mouse on hover (timetables; never in print).
- * float: 'shadow' (an alternative still to choose: a breathing shadow; the card
- *   itself stays put, so it is never a moving target) or 'bob' (a dashed preview,
- *   not clickable, drifts up and down). floatIndex staggers them.
+ * float: an alternative still to choose; it sits on a soft shadow. Nothing
+ *   moves on its own.
  * cue: { kind: 'drop' | 'nudge', key, at, side } plays once per key, only
- *   while fresh. Tilt, float and cues are off with reduced motion and in
+ *   while fresh. Tilt and cues are off with reduced motion and in
  *   Simple view (context/simpleView.js).
  */
-export default function ScheduleSlotCard({ session, compact = false, print = false, time, children, className, onClick, disabled, selected, disabledReason, tactile = false, float, floatIndex = 0, cue }) {
+export default function ScheduleSlotCard({ session, compact = false, print = false, time, children, className, onClick, disabled, selected, disabledReason, tactile = false, float = false, cue }) {
   const ref = useRef(null)
   const played = useRef(null)
   useEffect(() => {
@@ -62,9 +61,8 @@ export default function ScheduleSlotCard({ session, compact = false, print = fal
     '@container flex min-w-0 flex-1 flex-col gap-1 rounded-md border text-left',
     compact ? 'px-1.5 py-1.5 text-overline' : 'px-2.5 py-2 text-caption',
     print ? PRINT_STYLES[session.type] : SESSION_TYPE_CLASSES[session.type],
-    !print && (lively && float === 'bob' ? 'tactile-bob' : 'animate-fade'),
     lively && 'tactile-card relative',
-    lively && float === 'shadow' && 'tactile-float',
+    lively && float && 'tactile-float',
     onClick && 'cursor-pointer disabled:cursor-not-allowed disabled:opacity-60',
     className,
   )
@@ -83,9 +81,7 @@ export default function ScheduleSlotCard({ session, compact = false, print = fal
       {children}
     </>
   )
-  const motion = lively
-    ? { ref, onPointerMove: tilt, onPointerLeave: untilt, style: float ? { '--float-delay': `${-(floatIndex % 7) * 0.45}s` } : undefined }
-    : { ref }
+  const motion = lively ? { ref, onPointerMove: tilt, onPointerLeave: untilt } : { ref }
   return onClick ? (
     <button type="button" className={classes} disabled={disabled} aria-pressed={selected} title={disabledReason || undefined} onClick={() => onClick(session)} {...motion}>
       {body}

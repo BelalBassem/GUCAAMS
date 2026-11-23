@@ -72,8 +72,8 @@ function Legend({ showClash, showDifferent, showPreview }) {
  *   them, nudge apart when it refused them as a clash
  *
  * Cards lift and tilt toward the mouse (not in print). In 'select' mode the
- * alternatives still to choose float on a breathing shadow; dashed previews
- * drift. All of it is off with reduced motion and in Simple view.
+ * alternatives still to choose sit on a soft shadow. Nothing moves on its own;
+ * all of it is off with reduced motion and in Simple view.
  *
  * Two or more sessions in one cell are a clash, unless they are held in
  * different weeks (odd and even): the cell turns red and is
@@ -114,7 +114,6 @@ export default function WeeklyTimetable({
     const index = session.preview || !cue ? -1 : cue.ids.indexOf(session.id)
     return index < 0 ? undefined : { kind: cue.kind, key: cue.key, at: cue.at, side: index % 2 ? 1 : -1 }
   }
-  let floating = 0
 
   const grid = compact ? 'grid-cols-[64px_repeat(6,minmax(0,1fr))]' : 'grid-cols-[84px_repeat(6,minmax(0,1fr))]'
   const rule = print ? 'border-ink-strong' : 'border-line'
@@ -180,7 +179,6 @@ export default function WeeklyTimetable({
                     ) : null}
                     {list.map((session) => {
                       const alternative = selectable && !highlighted.has(session.id) && !session.disabledReason
-                      const float = session.preview ? 'bob' : alternative ? 'shadow' : undefined
                       return (
                       <ScheduleSlotCard
                         key={session.preview ? `preview-${session.id}` : session.id}
@@ -189,8 +187,7 @@ export default function WeeklyTimetable({
                         compact={compact}
                         print={print}
                         tactile
-                        float={float}
-                        floatIndex={float ? floating++ : 0}
+                        float={alternative}
                         cue={cueFor(session)}
                         className={cn(
                           session.preview && 'border-[1.5px] border-dashed',
