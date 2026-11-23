@@ -11,6 +11,7 @@ import Button from '../../components/ui/Button.jsx'
 import { getExtraHoursRequest, approveExtraHoursRequest, rejectExtraHoursRequest } from '../../services/extraHoursService.js'
 import { DECISIONS } from '../../utils/statuses.js'
 import { plural } from '../../utils/formatters.js'
+import LoadingSection from '../../components/LoadingSection.jsx'
 
 export default function ExtraHoursRequestDetailPage() {
   const { requestId } = useParams()
@@ -37,7 +38,7 @@ export default function ExtraHoursRequestDetailPage() {
   return <><PageHeader title="Extra-hours request" back={{ label: 'Extra-hours requests', to: origin }} badge={request ? <StatusBadge status={request.status} /> : null}
     meta={request ? [request.student?.fullName, request.student?.studentId, request.academicTerm?.name] : []}
     actions={request?.draftId && request.student ? <Button to={`/students/${request.student.id}/builder?${new URLSearchParams({ draftId: request.draftId, from: location.pathname + location.search })}`}>Open matching schedule</Button> : null} />
-    {query.isPending ? <p role="status">Loading request…</p> : query.error ? <ErrorState error={query.error} onRetry={query.refetch} /> : <section className="flex flex-col gap-5">
+    {query.isPending ? <LoadingSection shape="card" label="Loading request…" /> : query.error ? <ErrorState error={query.error} onRetry={query.refetch} /> : <section className="flex flex-col gap-5">
       {notice ? <Alert tone="info">{notice}</Alert> : null}
       <p className="text-small text-ink-muted">Requested by {request.advisor?.fullName ?? 'Unavailable Advisor'} · {request.advisor?.email}. {request.graduatingWithinOneYear ? 'Graduating-within-one-year flag was recorded at submission.' : 'Standard three-hour increase limit applies.'}</p>
       <ExtraHoursRequestSummary request={request} showStatus={false} />

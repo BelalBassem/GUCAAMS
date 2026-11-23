@@ -10,6 +10,7 @@ import Alert from './ui/Alert.jsx'
 import ErrorState from './ErrorState.jsx'
 import { getExtraHoursOptions, createExtraHoursRequest } from '../services/extraHoursService.js'
 import { formatMoney } from '../utils/formatters.js'
+import LoadingSection from './LoadingSection.jsx'
 
 export default function ExtraHoursRequestDialog({ draftId, onClose, onCreated }) {
   const client = useQueryClient()
@@ -41,7 +42,7 @@ export default function ExtraHoursRequestDialog({ draftId, onClose, onCreated })
       description={options.data?.academicTerm?.name}
       footer={<><Button variant="ghost" onClick={onClose} disabled={mutation.isPending}>Cancel</Button><Button variant="primary" loading={mutation.isPending} disabledReason={unavailable} onClick={() => { setAttempted(true); if (!invalid) mutation.mutate() }}>Send request</Button></>}>
       <p className="text-small text-ink-muted">Request only the extra portion of each course. With 30 allowed, 28 selected and a 4-hour course, request 2 extra hours. Approval awaits payment; it does not select courses or reserve seats.</p>
-      {options.isPending ? <p role="status">Loading eligible courses…</p> : options.error ? <ErrorState error={options.error} onRetry={options.refetch} /> : <>
+      {options.isPending ? <LoadingSection shape="list" label="Loading eligible courses…" /> : options.error ? <ErrorState error={options.error} onRetry={options.refetch} /> : <>
         <p className="text-small">Standard allowance: <strong>{options.data.standardAllowance ?? 'Unconfigured'}</strong> · Further hours available: <strong>{options.data.remainingRequestableHours}</strong></p>
         {options.data.reason ? <Alert tone="locked">{options.data.reason}</Alert> : null}
         <ul className="divide-y divide-line">

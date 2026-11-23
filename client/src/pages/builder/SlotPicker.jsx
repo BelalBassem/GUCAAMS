@@ -10,6 +10,7 @@ import ErrorState from '../../components/ErrorState.jsx'
 import { getSlotOptions } from '../../services/builderService.js'
 import { componentLabel, componentProgress, proposedSlotIds } from '../../utils/advisingSchedule.js'
 import { dayLabel } from '../../utils/timetable.js'
+import LoadingSection from '../../components/LoadingSection.jsx'
 
 export default function SlotPicker({ course, builder, onClose, readOnlyReason }) {
   const [replacement, setReplacement] = useState(null)
@@ -100,7 +101,7 @@ export default function SlotPicker({ course, builder, onClose, readOnlyReason })
         </Alert>
       ) : null}
       {query.isPending ? (
-        <p role="status">Loading published meetings…</p>
+        <LoadingSection shape="timetable" label="Loading published meetings…" />
       ) : query.error ? (
         <ErrorState error={query.error} onRetry={query.refetch} title="Couldn't load meetings" />
       ) : !meetings.length ? (

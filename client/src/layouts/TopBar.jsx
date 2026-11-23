@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react'
 import { Link } from 'react-router-dom'
 import SimpleViewToggle from '../components/SimpleViewToggle.jsx'
+import SlowNetworkNotice from '../components/SlowNetworkNotice.jsx'
 import Avatar from '../components/ui/Avatar.jsx'
 import Button from '../components/ui/Button.jsx'
 import { useAuth } from '../hooks/useAuth.js'
@@ -36,8 +37,11 @@ const UserMenu = lazy(() => import('../pages/account/UserMenu.jsx').then((m) => 
 // onMenu opens the navigation drawer below the lg breakpoint (AppShell).
 export default function TopBar({ onMenu }) {
   return (
-    <header className="no-print relative z-40 flex h-topbar shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-4 sm:px-7 lg:justify-end">
-      <Button variant="ghost" iconOnly icon="menu" aria-label="Open menu" className="lg:hidden" onClick={onMenu} />
+    <header className="no-print relative z-40 flex h-topbar shrink-0 items-center justify-between gap-4 border-b border-line bg-surface px-4 sm:px-7">
+      <div className="flex min-w-0 items-center gap-3">
+        <Button variant="ghost" iconOnly icon="menu" aria-label="Open menu" className="lg:hidden" onClick={onMenu} />
+        <SlowNetworkNotice />
+      </div>
       <div className="relative flex items-center gap-1.5">
         <SimpleViewToggle className="mr-1.5" />
         <Suspense fallback={null}>

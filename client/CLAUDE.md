@@ -280,6 +280,7 @@ Use these instead of building new ones. All are owned by Omar and all exist. Eac
 | `DateRangeFilter` | `components/DateRangeFilter.jsx` | From-to dates inside `FilterBar`'s `children` (pass `active` to FilterBar so Clear all shows); filter rows with `inDateRange` from `utils/dateRange.js` |
 | `StatusBadge` | `components/StatusBadge.jsx` | Any status: `<StatusBadge status={...} />`, driven by `utils/statuses.js` |
 | `EmptyState`, `ErrorState` | `components/` | No data; failed load with Try again |
+| `LoadingSection` | `components/LoadingSection.jsx` | A part of a page that is still loading: a skeleton in its shape (`shape`: lines, card, list, timetable) and a `label` ("Loading request…"). Shows only after 300 ms, adds a slow-connection note after 3 s. Render the page's header and the parts that are ready; put this only where data is missing. Tables use `DataTable`'s own `loading` |
 | `StudentTabPanel` | `components/StudentTabPanel.jsx` | Renders one tab of the student detail hub from `routes/studentTabs.js` |
 | `Button` | `components/ui/Button.jsx` | `variant`: primary, dark, secondary, ghost, danger, danger-quiet; `size`; `icon`; `loading`; `disabledReason`; `to` for links |
 | `Field` + `Input`, `Select`, `Textarea`, `Checkbox` | `components/ui/` | Forms: `<Field label error help>{(props) => <Input {...props} />}</Field>` |
@@ -301,7 +302,7 @@ Integration points for page owners:
 
 - **Reversible navigation.** Every page has an in-app way back: breadcrumbs and a Back link in `PageHeader`; every form and dialog has Cancel. Never depend on the browser back button. One mark is lost per page that does.
 - **Information architecture.** Fill the page purposefully: no large empty areas, no buttons without a function, no menu item that leads nowhere. Do not show navigation for pages that are not built.
-- **Feedback.** Every request shows a loading state; every action ends in a visible success or error message.
+- **Feedback.** Every request shows a loading state; every action ends in a visible success or error message. A loading state covers only the part that is waiting (`LoadingSection`, `DataTable loading`), never a bare "Loading…" line or a blank page. The top bar says "Still loading" or "Still saving" on its own when the server takes more than 2.5 s, and `index.html` has a splash for a slow first visit.
 - **Design for errors.** Validate inline, explain what is wrong and how to fix it, confirm destructive actions, and show the server's reason when it refuses an action.
 - **Consistency.** Same table, button, spacing and form layout on every page, using the shared components.
 - **Visibility.** Show a user only the actions their role may perform.

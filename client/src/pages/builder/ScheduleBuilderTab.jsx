@@ -25,6 +25,7 @@ import BachelorProjectDialog from './BachelorProjectDialog.jsx'
 import SlotPicker from './SlotPicker.jsx'
 import BuilderValidationPanel from './BuilderValidationPanel.jsx'
 import CreditGauge from './CreditGauge.jsx'
+import LoadingSection from '../../components/LoadingSection.jsx'
 
 // Where each processing blocker (81) is resolved. Only Coordinators can open the
 // term-exemption and extra-hours queues; an Advisor sees the student's own tab instead.
@@ -200,12 +201,7 @@ export default function ScheduleBuilderTab({ student }) {
         Only {student.assignedAdvisor?.fullName ?? 'the currently assigned Advisor'} or a Coordinator can create or edit this student's draft.
       </Alert>
     )
-  if (builder.isPending)
-    return (
-      <p role="status" className="py-5">
-        Loading schedule builder…
-      </p>
-    )
+  if (builder.isPending) return <LoadingSection shape="card" label="Loading schedule builder…" className="py-5" />
   if (builder.error) return <ErrorState title="Couldn't open the schedule builder" error={builder.error} onRetry={() => builder.refresh().catch(() => {})} />
 
   const excludedCourses = new Set((requests.data ?? []).filter((request) => request.status === REQUEST_STATUS.APPROVED).map((request) => request.course?.id))
@@ -484,7 +480,7 @@ export default function ScheduleBuilderTab({ student }) {
               )}
             </details>
           </section>
-          {schedule && options.isPending ? <p role="status">Loading eligible courses…</p> : null}
+          {schedule && options.isPending ? <LoadingSection shape="list" label="Loading eligible courses…" /> : null}
           {options.error ? <ErrorState title="Couldn't load course options" error={options.error} onRetry={options.refetch} /> : null}
           {schedule && options.data ? (
             <>

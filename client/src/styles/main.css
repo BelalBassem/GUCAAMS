@@ -368,6 +368,22 @@
     }
   }
 
+  /* Loading states that appear only when loading is slow (LoadingSection.jsx,
+     SlowNetworkNotice.jsx, the splash in index.html): hidden for --after
+     (300 ms unless set), then shown at once, without a fade. A fast load never
+     flashes them. */
+  .after-delay {
+    animation: reveal-late 1ms linear var(--after, 300ms) both;
+  }
+  @keyframes reveal-late {
+    from {
+      visibility: hidden;
+    }
+    to {
+      visibility: visible;
+    }
+  }
+
   /* A toast's torn, perforated left edge, in the tone's colour (--slip). */
   .toast-slip::before {
     content: "";
@@ -483,15 +499,16 @@
 }
 
 /* Simple view (context/simpleView.js): no page or tab transitions and no
-   animations, like reduced motion, except spinners and loading placeholders,
-   which still show that something is loading. Durations become 1 ms rather
+   animations, like reduced motion, except spinners, loading placeholders and
+   the delay before a loading state shows (.after-delay), which still show
+   that something is loading. Durations become 1 ms rather
    than none, so code waiting for animationend or transitionend still runs. */
 :root[data-simple]::view-transition-group(*),
 :root[data-simple]::view-transition-old(*),
 :root[data-simple]::view-transition-new(*) {
   animation: none !important;
 }
-:root[data-simple] *:not(.animate-spin, .skeleton),
+:root[data-simple] *:not(.animate-spin, .skeleton, .after-delay),
 :root[data-simple] *::before,
 :root[data-simple] *::after {
   animation-duration: 1ms !important;
