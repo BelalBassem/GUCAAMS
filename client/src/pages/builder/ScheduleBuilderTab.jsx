@@ -24,6 +24,7 @@ import { dayLabel } from '../../utils/timetable.js'
 import BachelorProjectDialog from './BachelorProjectDialog.jsx'
 import SlotPicker from './SlotPicker.jsx'
 import BuilderValidationPanel from './BuilderValidationPanel.jsx'
+import CreditGauge from './CreditGauge.jsx'
 
 // Where each processing blocker (81) is resolved. Only Coordinators can open the
 // term-exemption and extra-hours queues; an Advisor sees the student's own tab instead.
@@ -443,21 +444,7 @@ export default function ScheduleBuilderTab({ student }) {
           <section>
             <h3 className="font-semibold text-ink-strong">Credit hours</h3>
             {credit ? (
-              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-small">
-                {[
-                  ['Selected', credit.selected],
-                  ['Standard', credit.standard],
-                  ['Currently allowed', credit.allowed],
-                  ['Activated extra', credit.extra],
-                  ['Approved, awaiting payment', credit.unpaidExtra ?? 0],
-                  ['Remaining', credit.remaining],
-                ].map(([label, value]) => (
-                  <div key={label}>
-                    <dt className="text-ink-muted">{label}</dt>
-                    <dd className="font-mono text-section font-semibold">{value ?? 'Unconfigured'}</dd>
-                  </div>
-                ))}
-              </dl>
+              <CreditGauge credit={credit} bachelor={bachelor} />
             ) : (
               <p className="mt-2 text-small text-ink-muted">Available after draft creation.</p>
             )}
