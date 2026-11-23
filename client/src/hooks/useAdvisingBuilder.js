@@ -27,6 +27,13 @@ export default function useAdvisingBuilder(studentId, draftId, enabled = true) {
   const [saveError, setSaveError] = useState(null)
   const [needsRefresh, setNeedsRefresh] = useState(false)
   const [feedback, setFeedback] = useState('')
+  // A one-off motion for the timetables (WeeklyTimetable `cue`): the meetings a
+  // save added drop in once the server accepted it; the two meetings of a
+  // refused clash nudge apart. { kind: 'drop' | 'nudge', ids, key, at }.
+  const [cue, setCue] = useState(null)
+  const playCue = (kind, ids) => {
+    if (ids.length) setCue((previous) => ({ kind, ids, key: (previous?.key ?? 0) + 1, at: Date.now() }))
+  }
   const builder = useQuery({
     ...refreshOnReturn,
     queryKey: key,
@@ -96,6 +103,10 @@ export default function useAdvisingBuilder(studentId, draftId, enabled = true) {
       return true
     } catch (error) {
       setPreview(null)
+      if (error.code === 'TIMETABLE_CLASH') {
+        const clash = (error.details?.issues ?? []).find((issue) => issue.code === 'TIMETABLE_CLASH')
+        if (clash) playCue('nudge', [clash.slotId, clash.conflictingSlotId].filter(Boolean))
+      }
       const uncertain = ['SCHEDULE_CHANGED', 'REQUEST_TIMEOUT', 'NETWORK_ERROR'].includes(error.code) || error.status >= 500
       let message = error.message
       if (uncertain) {
@@ -166,8 +177,13 @@ export default function useAdvisingBuilder(studentId, draftId, enabled = true) {
     feedback,
     refresh,
     create: () => run(() => createAdvisingSchedule(studentId)),
-    saveSlots: (course, slots, slotIds) =>
-      run(() => saveCourseSlots(schedule.id, course.offeringId, slotIds, schedule.revision), previewCourse(schedule, course, slots)),
+    cue,
+    saveSlots: async (course, slots, slotIds) => {
+      const before = new Set((schedule.courses.find((item) => item.offeringId === course.offeringId)?.slots ?? []).map((slot) => slot.slotId))
+      const saved = await run(() => saveCourseSlots(schedule.id, course.offeringId, slotIds, schedule.revision), previewCourse(schedule, course, slots))
+      if (saved) playCue('drop', slotIds.filter((id) => !before.has(id)))
+      return saved
+    },
     share: () => run(() => markScheduleReady(schedule.id, schedule.revision)),
     // Read the revision when called, so a retry after a refresh sends the new one.
     process: () => changeStatus(() => processSchedule(schedule.id, schedule.revision)),

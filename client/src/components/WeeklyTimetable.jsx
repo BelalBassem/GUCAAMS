@@ -67,6 +67,13 @@ function Legend({ showClash, showDifferent, showPreview }) {
  * slots: [{ slot, start, end }] the slot times, when the server sent its own; defaults to SLOTS
  * showLegend: defaults to true (false in print)
  * label: accessible name ("Schedule for group T7")
+ * cue: { kind: 'drop' | 'nudge', ids, key, at } a one-off motion for the
+ *   sessions with those ids (useAdvisingBuilder): drop once the server accepted
+ *   them, nudge apart when it refused them as a clash
+ *
+ * Cards lift and tilt toward the mouse (not in print). In 'select' mode the
+ * alternatives still to choose float on a breathing shadow; dashed previews
+ * drift. All of it is off with reduced motion and in Simple view.
  *
  * Two or more sessions in one cell are a clash, unless they are held in
  * different weeks (odd and even): the cell turns red and is
@@ -88,6 +95,7 @@ export default function WeeklyTimetable({
   slots = SLOTS,
   showLegend = true,
   label = 'Weekly timetable',
+  cue,
   className,
 }) {
   const compact = density === 'compact'
@@ -102,6 +110,11 @@ export default function WeeklyTimetable({
   const used = new Set(sessions.map((s) => s.day))
   const off = new Set(daysOffProp ?? DAYS.filter((d) => !used.has(d.key)).map((d) => d.key))
   const hasClash = !options && [...cells.values()].some(cellClashes)
+  const cueFor = (session) => {
+    const index = session.preview || !cue ? -1 : cue.ids.indexOf(session.id)
+    return index < 0 ? undefined : { kind: cue.kind, key: cue.key, at: cue.at, side: index % 2 ? 1 : -1 }
+  }
+  let floating = 0
 
   const grid = compact ? 'grid-cols-[64px_repeat(6,minmax(0,1fr))]' : 'grid-cols-[84px_repeat(6,minmax(0,1fr))]'
   const rule = print ? 'border-ink-strong' : 'border-line'
@@ -165,13 +178,20 @@ export default function WeeklyTimetable({
                         Clash
                       </span>
                     ) : null}
-                    {list.map((session) => (
+                    {list.map((session) => {
+                      const alternative = selectable && !highlighted.has(session.id) && !session.disabledReason
+                      const float = session.preview ? 'bob' : alternative ? 'shadow' : undefined
+                      return (
                       <ScheduleSlotCard
                         key={session.preview ? `preview-${session.id}` : session.id}
                         session={session}
                         time={time}
                         compact={compact}
                         print={print}
+                        tactile
+                        float={float}
+                        floatIndex={float ? floating++ : 0}
+                        cue={cueFor(session)}
                         className={cn(
                           session.preview && 'border-[1.5px] border-dashed',
                           clash && !print && 'border-[1.5px] border-crimson-600',
@@ -203,7 +223,8 @@ export default function WeeklyTimetable({
                           </div>
                         ) : null}
                       </ScheduleSlotCard>
-                    ))}
+                      )
+                    })}
                     {isDrop ? (
                       <div className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-md border-[1.5px] border-dashed border-ember-600 bg-ember-50 p-1.5 text-center text-caption font-medium text-ember-ink">
                         <Icon name="plus" />
