@@ -15,7 +15,7 @@ import { SCHEDULE_ACTIONS, scheduleActionLabel } from '../../utils/statuses.js'
 
 const FILTER_KEYS = ['search', 'action', 'activityFrom', 'activityTo']
 const COLUMNS = [
-  { key: 'studentId', header: 'Student ID', mono: true, value: (entry) => entry.student?.studentId ?? 'Unavailable' },
+  { key: 'studentId', header: 'Student ID', mono: true, value: (entry) => entry.student?.studentId ?? 'Unavailable', copy: 'student ID', copyValue: (entry) => entry.student?.studentId },
   { key: 'action', header: 'Action', value: (entry) => scheduleActionLabel(entry.action) ?? 'Unavailable' },
   { key: 'version', header: 'Schedule version', mono: true, value: (entry) => entry.version ?? 'Unavailable' },
   { key: 'staffName', header: 'Staff name', value: (entry) => entry.staff?.fullName ?? 'Unavailable' },

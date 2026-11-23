@@ -15,7 +15,7 @@ import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 import { SEASONS } from '../../utils/statuses.js'
 
 const BASE_COLUMNS = [
-  { key: 'code', header: 'Course code', mono: true },
+  { key: 'code', header: 'Course code', mono: true, copy: 'course code' },
   { key: 'name', header: 'Course name' },
 ]
 const TERM_COLUMN = { key: 'term', header: 'Term', render: (course) => course.term ?? '—' }

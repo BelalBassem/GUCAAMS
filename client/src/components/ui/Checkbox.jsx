@@ -30,11 +30,16 @@ export default function Checkbox({ indeterminate = false, className, children, .
     <svg
       viewBox="0 0 24 24"
       aria-hidden="true"
-      className="pointer-events-none absolute left-0.5 top-0.5 hidden size-3 fill-none stroke-white stroke-[3.4] peer-checked:block peer-indeterminate:block"
+      className={cn(
+        'pointer-events-none absolute left-0.5 top-0.5 size-3 fill-none stroke-white stroke-[3.4]',
+        // The tick draws itself when checked (pathLength 1: hidden at offset 1, drawn at 0).
+        '[stroke-dasharray:1] [stroke-dashoffset:1] transition-[stroke-dashoffset] delay-[40ms] duration-200 ease-out',
+        'peer-checked:[stroke-dashoffset:0] peer-indeterminate:[stroke-dashoffset:0]',
+      )}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {indeterminate ? <path d="M6 12h12" /> : <path d="M20 6 9 17l-5-5" />}
+      {indeterminate ? <path pathLength="1" d="M6 12h12" /> : <path pathLength="1" d="M20 6 9 17l-5-5" />}
     </svg>
   )
 

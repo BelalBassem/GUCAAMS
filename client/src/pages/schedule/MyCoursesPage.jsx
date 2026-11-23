@@ -99,7 +99,7 @@ export default function MyCoursesPage() {
   const unavailable = schedule && !schedule.available
 
   const columns = [
-    { key: 'code', header: 'Code', mono: true, width: '104px' },
+    { key: 'code', header: 'Code', mono: true, width: '104px', copy: 'course code' },
     { key: 'name', header: 'Course', render: (course) => <span className="font-medium text-ink-strong">{course.name}</span> },
     ...(typed ? [{ key: 'type', header: 'Type', render: (course) => <CourseTypeBadge type={course.type} /> }] : []),
     {

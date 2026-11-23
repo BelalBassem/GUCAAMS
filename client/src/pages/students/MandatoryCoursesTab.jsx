@@ -10,7 +10,7 @@ import { getMandatoryCourses } from '../../services/academicHistoryService.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 
 const COLUMNS = [
-  { key: 'code', header: 'Course code', mono: true, width: '160px' },
+  { key: 'code', header: 'Course code', mono: true, width: '160px', copy: 'course code' },
   { key: 'name', header: 'Course name' },
 ]
 

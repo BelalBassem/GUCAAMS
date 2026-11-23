@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
+import CopyText from '../../components/CopyText.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import WorkflowBadges from '../../components/WorkflowBadges.jsx'
 import StudentTabPanel from '../../components/StudentTabPanel.jsx'
@@ -65,7 +66,7 @@ export default function StudentDetailPage() {
         leading={ready ? <Avatar name={student.fullName} size="lg" /> : undefined}
         badge={ready && selectedTab !== 'builder' ? <WorkflowBadges values={student.workflowStatuses} /> : undefined}
         meta={ready ? [
-          <span key="id" className="font-mono">{student.studentId}</span>,
+          <CopyText key="id" value={student.studentId} label="student ID" className="font-mono" />,
           student.email,
           STUDENT_TYPE_LABELS[student.studentType],
           student.major,

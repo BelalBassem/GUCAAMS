@@ -5,18 +5,18 @@ import Spinner from './Spinner.jsx'
 
 const BASE =
   'relative inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap rounded-md border font-medium no-underline ' +
-  'transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.97] ' +
+  'transition-[background-color,border-color,color,box-shadow,translate,scale] duration-150 ease-out active:scale-[0.97] ' +
   'disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:cursor-not-allowed'
 
 // Filled buttons turn neutral grey when disabled, so they never read as a soft,
 // pressable version of themselves. Outline and ghost buttons fade instead.
 const FILLED_DISABLED =
-  'disabled:border-line disabled:bg-surface-muted disabled:text-ink-muted aria-disabled:border-line aria-disabled:bg-surface-muted aria-disabled:text-ink-muted'
+  'disabled:border-line disabled:bg-surface-muted disabled:text-ink-muted disabled:shadow-none aria-disabled:border-line aria-disabled:bg-surface-muted aria-disabled:text-ink-muted aria-disabled:shadow-none'
 const FADED_DISABLED = 'disabled:opacity-50 aria-disabled:opacity-50'
 
 const VARIANTS = {
-  // The one ember button per page or dialog.
-  primary: `border-transparent bg-ember-600 text-white hover:bg-ember-700 ${FILLED_DISABLED}`,
+  // The one ember button per page or dialog. It has a little depth and presses down when clicked.
+  primary: `border-transparent bg-ember-600 text-white shadow-[0_2px_0_var(--color-ember-700)] hover:bg-ember-700 active:translate-y-0.5 active:scale-100 active:shadow-none ${FILLED_DISABLED}`,
   dark: `border-transparent bg-graphite-900 text-white hover:bg-graphite-700 ${FILLED_DISABLED}`,
   secondary: `border-line-strong bg-surface text-ink-strong hover:border-line-control hover:bg-surface-sunken ${FADED_DISABLED}`,
   ghost: `border-transparent bg-transparent text-ink hover:bg-surface-muted hover:text-ink-strong ${FADED_DISABLED}`,

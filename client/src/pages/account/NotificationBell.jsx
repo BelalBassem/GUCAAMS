@@ -64,6 +64,14 @@ export default function NotificationBell() {
   })
 
   const unread = data?.unreadCount ?? 0
+  // The bell swings once and the count pops when the unread count goes up,
+  // never on the first load. `ring` re-keys the icon to replay the animation.
+  const [ring, setRing] = useState(0)
+  const [seenUnread, setSeenUnread] = useState(null)
+  if (data && unread !== seenUnread) {
+    if (seenUnread != null && unread > seenUnread) setRing((count) => count + 1)
+    setSeenUnread(unread)
+  }
   const latest = data?.items.slice(0, LATEST_COUNT) ?? []
 
   // Close on a click outside, or on Escape (focus goes back to the bell).
@@ -103,11 +111,15 @@ export default function NotificationBell() {
           open && 'bg-surface-muted text-ink-strong',
         )}
       >
-        <Icon name="bell" size={18} />
+        <Icon key={`bell-${ring}`} name="bell" size={18} className={ring ? 'origin-[50%_3px] animate-bell' : undefined} />
         {unread > 0 ? (
           <span
+            key={`count-${ring}`}
             aria-hidden="true"
-            className="absolute -right-0.5 -top-0.5 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-graphite-900 px-1 font-mono text-[10px] leading-none font-semibold text-white ring-2 ring-surface"
+            className={cn(
+              'absolute -right-0.5 -top-0.5 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-graphite-900 px-1 font-mono text-[10px] leading-none font-semibold text-white ring-2 ring-surface',
+              ring && 'animate-count-pop',
+            )}
           >
             {unread > 9 ? '9+' : unread}
           </span>

@@ -146,7 +146,7 @@ export default function AdvisingStudentsPage() {
   const rows = matching.slice((page - 1) * pageSize, page * pageSize)
   const columns = [
     { key: 'fullName', header: 'Student', sortable: true, render: (row) => <span className="flex items-center gap-3 py-2"><Avatar name={row.fullName} /><span className="flex min-w-0 max-w-44 flex-col"><span className="truncate font-medium text-ink-strong" title={row.fullName}>{row.fullName}</span><span className="truncate text-caption text-ink-muted" title={row.email}>{row.email}</span></span></span> },
-    { key: 'studentId', header: 'ID', mono: true, sortable: true, hideBelow: 'md' },
+    { key: 'studentId', header: 'ID', mono: true, sortable: true, hideBelow: 'md', copy: 'student ID' },
     { key: 'major', header: 'Major', hideBelow: '2xl' },
     { key: 'currentSemester', header: 'Sem', mono: true, hideBelow: '2xl' },
     { key: 'academicStanding', header: 'Academic standing', hideBelow: '2xl', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
