@@ -79,6 +79,8 @@
   /* Type */
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  /* Only for the "Student Identity Card" line of the profile ID card (components/IdCard.jsx). */
+  --font-serif: Georgia, "Times New Roman", serif;
 
   --text-display: 32px;
   --text-display--line-height: 40px;
@@ -399,6 +401,18 @@
     }
     50% {
       translate: 0 -3px;
+    }
+  }
+
+  /* The student ID card on Profile (components/IdCard.jsx): tilts toward the
+     mouse (--tilt-x and --tilt-y, -0.5 to 0.5, set by the card). Not on touch,
+     with reduced motion, or in Simple view (where the card is not shown). */
+  .id-card {
+    transition: transform 200ms var(--ease-out);
+  }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .id-card:hover {
+      transform: perspective(900px) rotateX(calc(var(--tilt-y, 0) * -10deg)) rotateY(calc(var(--tilt-x, 0) * 12deg));
     }
   }
 
