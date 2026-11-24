@@ -27,9 +27,10 @@ function Building({ x, y, w, h, letter, lit }) {
 /**
  * The campus gate as a flat drawing: shown while the 3D scene loads, when the
  * browser has no WebGL, and for users who prefer reduced motion. The sky and
- * the lights follow the hour, like the 3D scene.
+ * the lights follow the hour, like the 3D scene. view 'inside' (the hub's
+ * background) leaves out the gate, walls and booth: the campus past the gate.
  */
-export default function GateIllustration({ hour, className }) {
+export default function GateIllustration({ hour, view = 'gate', className }) {
   const light = lightingAt(hour)
   const lit = light.lamps > 0.3
   const bars = []
@@ -45,30 +46,34 @@ export default function GateIllustration({ hour, className }) {
       <Building x={700} y={320} w={230} h={260} letter="H" lit={lit} />
       <rect x="0" y="560" width="1600" height="260" fill={lit ? '#24262b' : '#8a8d94'} />
       <path d="M690 820 L760 560 L840 560 L910 820Z" fill={lit ? '#33363c' : '#a3a6ad'} />
-      <rect x="0" y="560" width="520" height="150" fill={lit ? '#3a3d43' : '#c3c6cc'} />
-      <rect x="1080" y="560" width="520" height="150" fill={lit ? '#3a3d43' : '#c3c6cc'} />
-      <rect x="500" y="300" width="110" height="420" fill="#c9ccd2" />
-      <rect x="990" y="300" width="110" height="420" fill="#c9ccd2" />
-      <rect x="485" y="285" width="140" height="22" fill="#a9adb5" />
-      <rect x="975" y="285" width="140" height="22" fill="#a9adb5" />
-      <rect x="470" y="210" width="660" height="80" fill="#222326" />
-      <text x="800" y="262" textAnchor="middle" fontFamily={FONT} fontWeight="600" fontSize="30" letterSpacing="9" fill="#e9eaed">
-        GERMAN UNIVERSITY IN CAIRO
-      </text>
-      <rect x="725" y="140" width="150" height="72" rx="6" fill="#18191b" />
-      <text x="800" y="193" textAnchor="middle" fontFamily={FONT} fontWeight="700" fontSize="48" fill="#e0622a">
-        GUC
-      </text>
-      {bars}
-      <rect x="610" y="470" width="380" height="9" fill="#2e2f33" />
-      <rect x="610" y="590" width="380" height="7" fill="#c2410c" />
-      <rect x="610" y="712" width="380" height="9" fill="#2e2f33" />
-      <rect x="250" y="560" width="170" height="190" fill="#d9dbdf" />
-      <rect x="235" y="545" width="200" height="20" fill="#222326" />
-      <rect x="280" y="600" width="110" height="64" rx="3" fill={lit ? '#ffc98a' : '#2b2e35'} />
-      <text x="335" y="590" textAnchor="middle" fontFamily={FONT} fontWeight="600" fontSize="15" fill="#18191b">
-        SECURITY
-      </text>
+      {view === 'inside' ? null : (
+        <>
+          <rect x="0" y="560" width="520" height="150" fill={lit ? '#3a3d43' : '#c3c6cc'} />
+          <rect x="1080" y="560" width="520" height="150" fill={lit ? '#3a3d43' : '#c3c6cc'} />
+          <rect x="500" y="300" width="110" height="420" fill="#c9ccd2" />
+          <rect x="990" y="300" width="110" height="420" fill="#c9ccd2" />
+          <rect x="485" y="285" width="140" height="22" fill="#a9adb5" />
+          <rect x="975" y="285" width="140" height="22" fill="#a9adb5" />
+          <rect x="470" y="210" width="660" height="80" fill="#222326" />
+          <text x="800" y="262" textAnchor="middle" fontFamily={FONT} fontWeight="600" fontSize="30" letterSpacing="9" fill="#e9eaed">
+            GERMAN UNIVERSITY IN CAIRO
+          </text>
+          <rect x="725" y="140" width="150" height="72" rx="6" fill="#18191b" />
+          <text x="800" y="193" textAnchor="middle" fontFamily={FONT} fontWeight="700" fontSize="48" fill="#e0622a">
+            GUC
+          </text>
+          {bars}
+          <rect x="610" y="470" width="380" height="9" fill="#2e2f33" />
+          <rect x="610" y="590" width="380" height="7" fill="#c2410c" />
+          <rect x="610" y="712" width="380" height="9" fill="#2e2f33" />
+          <rect x="250" y="560" width="170" height="190" fill="#d9dbdf" />
+          <rect x="235" y="545" width="200" height="20" fill="#222326" />
+          <rect x="280" y="600" width="110" height="64" rx="3" fill={lit ? '#ffc98a' : '#2b2e35'} />
+          <text x="335" y="590" textAnchor="middle" fontFamily={FONT} fontWeight="600" fontSize="15" fill="#18191b">
+            SECURITY
+          </text>
+        </>
+      )}
     </svg>
   )
 }

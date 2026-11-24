@@ -6,7 +6,7 @@ import { createGateScene } from './gateScene.js'
  * The 3D gate (three.js), loaded only by CampusStage, so three.js stays out of
  * the app's main bundle. It fades in over the flat drawing once built.
  *
- * hour: time of day in Cairo · view: 'gate' | 'booth' · mood: see campusTransition.js
+ * hour: time of day in Cairo · view: 'gate' | 'booth' | 'inside' (the hub's background, still) · mood: see campusTransition.js
  * phase: 'entering' | 'leaving' plays that sequence once, then calls onPhaseDone()
  * onReady(): built and drawn · onUnavailable(): no WebGL, keep the drawing
  */
@@ -76,13 +76,14 @@ export default function CampusGateScene({ hour, view, mood, phase, onPhaseDone, 
     }
   }, [ready, phase])
 
-  // The camera drifts a little with the pointer while the page is at rest.
+  // The camera drifts a little with the pointer while a sign-in page is at
+  // rest. Behind the hub it stays still.
   useEffect(() => {
-    if (!ready || phase) return undefined
+    if (!ready || phase || view === 'inside') return undefined
     const move = (event) => gateRef.current?.setPointer((event.clientX / window.innerWidth) * 2 - 1, (event.clientY / window.innerHeight) * 2 - 1)
     window.addEventListener('pointermove', move)
     return () => window.removeEventListener('pointermove', move)
-  }, [ready, phase])
+  }, [ready, phase, view])
 
   return <canvas ref={canvasRef} className={cn('absolute inset-0 size-full transition-opacity duration-500', ready ? 'opacity-100' : 'opacity-0')} />
 }

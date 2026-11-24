@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { setCampusPhase, useCampus } from '../../context/campusTransition.js'
 import { useSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
-import { PUBLIC_ROUTES } from '../../routes/routeConfig.js'
+import { PUBLIC_ROUTES, SIGNPOST_PATH } from '../../routes/routeConfig.js'
 import { cn } from '../../utils/cn.js'
 import GateIllustration from './GateIllustration.jsx'
 import { cairoHour } from './campusTime.js'
@@ -28,7 +28,9 @@ const subscribeReduced = (onChange) => {
  * - on /login and /forgot-password it is the full-screen background (a banner
  *   on phones), and the camera looks at the gate or at the security booth;
  * - signing in (the user appears while a sign-in page is open) plays the gate
- *   opening over the app, then fades away;
+ *   opening over the app, then fades away, or, on the hub (SIGNPOST_PATH),
+ *   stays behind it: the hub's background is the campus seen from inside the
+ *   gate, where the walk ends;
  * - signing out (the user goes) plays the walk back out behind the sign-in page.
  * Restoring a session on page load plays nothing. With reduced motion, or
  * without WebGL, it is a still drawing and nothing plays. In Simple view
@@ -39,6 +41,7 @@ export default function CampusStage() {
   const { pathname } = useLocation()
   const { mood } = useCampus()
   const publicPage = PUBLIC_PATHS.has(pathname)
+  const hub = isAuthenticated && pathname === SIGNPOST_PATH
   const reduced = useSyncExternalStore(subscribeReduced, () => reducedQuery().matches)
   const simple = useSimpleView()
   const [hour] = useState(cairoHour)
@@ -60,7 +63,7 @@ export default function CampusStage() {
   if (simple && phase) setPhase(null)
 
   // Hidden, the 3D scene is unmounted: it has to be built again next time.
-  const hidden = simple || (!publicPage && !phase)
+  const hidden = simple || (!publicPage && !hub && !phase)
   if (hidden && scene === 'ready') setScene('loading')
 
   // The sign-in layout hides its card while the gate plays.
@@ -73,7 +76,8 @@ export default function CampusStage() {
   }, [phase, scene])
 
   const finish = () => {
-    if (phase === 'leaving') {
+    // Walked in onto the hub: the camera is already where its background is.
+    if (phase === 'leaving' || hub) {
       setPhase(null)
       return
     }
@@ -85,24 +89,26 @@ export default function CampusStage() {
   }
 
   if (hidden) return null
-  const overlay = !publicPage
+  // Over the app while the walk plays; behind the sign-in pages and the hub.
+  const overlay = !publicPage && (!hub || phase)
+  const view = hub ? 'inside' : pathname === '/forgot-password' ? 'booth' : 'gate'
 
   return (
     <div
       aria-hidden="true"
       className={cn(
         'fixed inset-0 overflow-hidden bg-graphite-900 transition-opacity',
-        overlay ? 'z-[70]' : 'z-0 max-md:bottom-auto max-md:h-56',
+        overlay ? 'z-[70]' : hub ? 'z-0' : 'z-0 max-md:bottom-auto max-md:h-56',
         fading && 'opacity-0',
       )}
       style={{ transitionDuration: `${FADE_MS}ms` }}
     >
-      <GateIllustration hour={hour} className="absolute inset-0 size-full" />
+      <GateIllustration hour={hour} view={view} className="absolute inset-0 size-full" />
       {animated ? (
         <Suspense fallback={null}>
           <CampusGateScene
             hour={hour}
-            view={pathname === '/forgot-password' ? 'booth' : 'gate'}
+            view={view}
             mood={mood}
             phase={phase}
             onPhaseDone={finish}

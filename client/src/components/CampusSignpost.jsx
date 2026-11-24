@@ -20,8 +20,11 @@ const DENSE = 5
  * Used by the hub after sign-in (pages/campus/CampusSignpostPage.jsx) and by
  * Not Found (routes/NotFound.jsx). Both are drawn without the sidebar
  * (AppShell), so no sign is on screen twice.
+ *
+ * onScene: the post stands on the hub's campus scene, so its ground is a
+ * shadow rather than a light patch.
  */
-export default function CampusSignpost() {
+export default function CampusSignpost({ onScene = false }) {
   const { user } = useAuth()
   const signs = sidebarFor(user.role, user).flatMap((group) => group.items)
 
@@ -67,7 +70,7 @@ export default function CampusSignpost() {
         })}
       </ul>
       {/* The ground is decoration; the signs are the links. */}
-      <span aria-hidden="true" className="-mt-7 h-14 w-72 rounded-[50%] bg-surface-muted [transform:rotateX(72deg)] max-sm:-ml-32" />
+      <span aria-hidden="true" className={cn('-mt-7 h-14 w-72 rounded-[50%] [transform:rotateX(72deg)] max-sm:-ml-32', onScene ? 'bg-graphite-900/50' : 'bg-surface-muted')} />
     </nav>
   )
 }
