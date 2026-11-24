@@ -82,7 +82,10 @@ const swapItem = (row) => candidate('SWAP_REQUEST', row, { submittedAt: row.subm
 function termItems({ slotChanges = [], removals = [], extraHours = [], swaps = [] }, { activeTerm, asOf }) {
   const items = [...slotChanges.map(slotChangeItem), ...removals.map(removalItem)];
   for (const entry of extraHours) {
-    if (entry.request.status === 'PENDING') items.push(extraHoursItem(entry.request));
+    if (entry.request.status === 'PENDING'
+      || (entry.request.status === 'APPROVED' && entry.request.cancellation?.status === 'PENDING')) {
+      items.push(extraHoursItem(entry.request));
+    }
     if (awaitingPaymentChoice(entry)) items.push(paymentItem(entry));
   }
   for (const { request, liveAssignment } of swaps) {
@@ -219,7 +222,7 @@ export async function readPendingWork({ asOf = new Date() } = {}) {
       : [],
     termId
       ? ExtraHoursRequest.find({ academicTerm: termId, status: { $in: ['PENDING', 'APPROVED'] }, student: { $nin: advisingIds } })
-        .select('_id student academicTerm status totalHours isPaid hoursActivated createdAt').lean()
+        .select('_id student academicTerm status totalHours isPaid hoursActivated cancellation createdAt').lean()
       : [],
     termId
       ? SwapRequest.find({ academicTerm: termId, status: 'OPEN', student: { $nin: normalIds } })
@@ -236,7 +239,7 @@ export async function readPendingWork({ asOf = new Date() } = {}) {
     ExtraHoursRequest.find({ $or: [
       ...(openEarlierTermIds.length ? [{ academicTerm: { $in: openEarlierTermIds }, status: 'PENDING' }] : []),
       earlierPayments,
-    ] }).select('_id student academicTerm status totalHours isPaid hoursActivated createdAt').lean(),
+    ] }).select('_id student academicTerm status totalHours isPaid hoursActivated cancellation createdAt').lean(),
   ]);
 
   const allExtraHours = [...extraHours, ...earlierExtraHours];
