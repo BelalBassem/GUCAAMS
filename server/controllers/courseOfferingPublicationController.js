@@ -23,6 +23,7 @@ export async function setOfferingPublication(req, res, next) {
       const offering = await CourseOffering.findById(req.params.id).session(session);
       if (!offering) fail(404, 'Offering not found');
       const target = value.status === 'PUBLISHED' ? 'published' : 'draft';
+      if (target === 'published' && offering.duplicationBatch) fail(409, 'Review and publish this offering from the Duplication section');
       const info = await offeringMetadata(offering, session, {
         requireAvailable: target === 'published' && offering.publicationStatus !== 'published',
       });

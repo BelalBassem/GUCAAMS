@@ -28,7 +28,7 @@ export function generatedTemplateSchema(tutorial = false) {
     semesterNumber: { ...positiveInteger, immutable: true },
     groupNumber: { ...positiveInteger, immutable: true },
     ...(tutorial ? { tutorialNumber: { ...positiveInteger, immutable: true } } : {}),
-    plannedStudentCount: { ...positiveInteger, max: tutorial ? CAPACITIES.TUTORIAL : CAPACITIES.LECTURE, immutable: true },
+    plannedStudentCount: { ...positiveInteger, min: 0, max: tutorial ? CAPACITIES.TUTORIAL : CAPACITIES.LECTURE, immutable: true },
     publicationStatus: { type: String, enum: ['draft', 'published'], default: 'draft', required: true },
     generationPolicy: { type: new mongoose.Schema({
       version: { type: Number, enum: [1], required: true },

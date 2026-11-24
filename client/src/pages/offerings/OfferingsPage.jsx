@@ -14,6 +14,7 @@ import { useToast } from '../../hooks/useToast.js'
 import { getOfferings, getTerms, setOfferingPublication } from '../../services/offeringService.js'
 import { INSTRUCTOR_TYPE_OPTIONS, hoursSummary, rosterGaps } from '../../utils/offerings.js'
 import { PUBLICATION_STATUS, statusOptions } from '../../utils/statuses.js'
+import OfferingDuplicationSection from './DuplicateOfferingsDialog.jsx'
 import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
 const BREADCRUMBS = [{ label: 'Academics' }, { label: 'Course Offerings' }]
@@ -74,6 +75,7 @@ export default function OfferingsPage() {
         if (value) next.set(key, value)
         else next.delete(key)
         if (key !== 'page') next.delete('page')
+        if (key === 'term') next.delete('duplication')
         return next
       },
       { replace: true },
@@ -157,6 +159,8 @@ export default function OfferingsPage() {
               >
                 Unpublish
               </Button>
+            ) : offering.duplicationBatchId ? (
+              <Button size="sm" onClick={() => setParam('duplication', offering.duplicationBatchId)}>Review copy</Button>
             ) : (
               <Button size="sm" variant="dark" loading={busy} onClick={() => publication.mutate({ offering, status: PUBLISHED })}>
                 Publish
@@ -197,6 +201,15 @@ export default function OfferingsPage() {
           </>
         }
       />
+
+      {term ? (
+        <OfferingDuplicationSection key={term.id} term={term} terms={termList} openId={params.get('duplication')}
+          onOpen={(id) => setParam('duplication', id)}
+          onQueued={(targetId, batchId) => {
+            if (targetId === term.id) setParam('duplication', batchId)
+            else toast.success('Duplication queued', { description: 'Switch to the target term to process the copy.' })
+          }} />
+      ) : null}
 
       <FilterBar
         search={{ value: search, onChange: (text) => setParam('q', text), placeholder: 'Search by code or name' }}
