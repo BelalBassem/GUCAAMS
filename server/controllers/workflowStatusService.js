@@ -79,7 +79,7 @@ export async function loadWorkflowRecords(students, activeTerm, { exitExams: exi
       : [],
     inTerm(advisingIds)
       ? ExtraHoursRequest.find({ student: { $in: advisingIds }, academicTerm: termId, status: { $in: ['PENDING', 'APPROVED'] } })
-        .select('_id student status totalHours isPaid hoursActivated decidedAt createdAt updatedAt').lean()
+        .select('_id student status totalHours isPaid hoursActivated cancellation decidedAt createdAt updatedAt').lean()
       : [],
     inTerm(normalIds)
       ? SwapRequest.find({ academicTerm: termId, $or: [{ student: { $in: normalIds } }, { 'completion.completedBy': { $in: normalIds } }] })
@@ -159,11 +159,13 @@ export function paymentChoiceOpen(charge) {
 
 export function awaitingPaymentChoice({ request, charge }) {
   return request.status === 'APPROVED' && request.isPaid !== true && request.hoursActivated !== true
+    && request.cancellation?.status !== 'APPROVED' && request.cancellation?.status !== 'PENDING'
     && paymentChoiceOpen(charge);
 }
 
 export function deferredToNextInstallment({ request, charge }) {
   return request.status === 'APPROVED' && request.hoursActivated === true
+    && request.cancellation?.status !== 'APPROVED'
     && charge?.settlementStatus === 'DEFERRED_TO_NEXT_INSTALLMENT';
 }
 
@@ -202,8 +204,9 @@ export function deriveWorkflowState(student, bundle = emptyBundle(), { activeTer
       statuses.add(advisingStage(bundle.draft, bundle.latestActivity));
       used.push(bundle.draft, bundle.latestActivity);
       if (bundle.slotChanges.length) statuses.add('CHANGE_REQUEST_PENDING');
-      // Q3: pending mandatory-removal and extra-hours requests both await an approval.
-      const pendingExtraHours = bundle.extraHours.filter(({ request }) => request.status === 'PENDING');
+      // Q3: pending mandatory-removal and extra-hours (or extra-hours cancellation) requests await an approval.
+      const pendingExtraHours = bundle.extraHours.filter(({ request }) =>
+        request.status === 'PENDING' || (request.status === 'APPROVED' && request.cancellation?.status === 'PENDING'));
       if (bundle.removals.length || pendingExtraHours.length) statuses.add('PENDING_APPROVAL');
       used.push(...bundle.slotChanges, ...bundle.removals, ...pendingExtraHours.map(({ request }) => request));
       for (const entry of bundle.extraHours) {
@@ -241,7 +244,8 @@ export function deriveWorkflowState(student, bundle = emptyBundle(), { activeTer
   const blockingSteps = workflowStatuses.filter((status) => BLOCKING_STEPS.includes(status));
   // Match #81 even for an inconsistent/cancelled charge whose funding is still unresolved.
   if (isAdvising(student) && activeTerm && bundle.extraHours.some(({ request }) =>
-    request.status === 'APPROVED' && request.isPaid !== true && request.hoursActivated !== true)
+    request.status === 'APPROVED' && request.isPaid !== true && request.hoursActivated !== true
+    && request.cancellation?.status !== 'APPROVED' && request.cancellation?.status !== 'PENDING')
     && !blockingSteps.includes('AWAITING_PAYMENT_CHOICE')) blockingSteps.push('AWAITING_PAYMENT_CHOICE');
   if (isAdvising(student) && activeTerm && bundle.draft?.status === 'READY_FOR_STUDENT_REVIEW') {
     if (bundle.validation?.valid === false) blockingSteps.push('SCHEDULE_INVALID');
@@ -250,7 +254,8 @@ export function deriveWorkflowState(student, bundle = emptyBundle(), { activeTer
   const pendingRequestTypes = [];
   if (bundle.slotChanges.length) pendingRequestTypes.push('SLOT_CHANGE');
   if (bundle.removals.length) pendingRequestTypes.push('MANDATORY_COURSE_REMOVAL');
-  if (bundle.extraHours.some(({ request }) => request.status === 'PENDING')) pendingRequestTypes.push('EXTRA_HOURS');
+  if (bundle.extraHours.some(({ request }) => request.status === 'PENDING'
+    || (request.status === 'APPROVED' && request.cancellation?.status === 'PENDING'))) pendingRequestTypes.push('EXTRA_HOURS');
   if (bundle.exitExams?.length) pendingRequestTypes.push('EXIT_EXAM');
   const times = used.filter(Boolean).map((record) => time(record.updatedAt ?? record.createdAt)).filter(Number.isFinite);
   return {

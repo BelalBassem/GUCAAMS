@@ -1,8 +1,24 @@
 import mongoose from 'mongoose';
 
 export const EXTRA_HOURS_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN'];
+export const EXTRA_HOURS_CANCELLATION_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'];
 
 const integer = { type: Number, required: true, min: 1, validate: Number.isSafeInteger };
+const cancellationActor = new mongoose.Schema({
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  fullName: { type: String, trim: true, default: null },
+  email: { type: String, trim: true, default: null },
+  role: { type: String, trim: true, default: null },
+}, { _id: false, strict: 'throw' });
+const cancellationEntry = new mongoose.Schema({
+  status: { type: String, enum: EXTRA_HOURS_CANCELLATION_STATUSES, required: true },
+  reason: { type: String, trim: true, minlength: 1, maxlength: 1000, required: true },
+  requestedBy: { type: cancellationActor, required: true },
+  requestedAt: { type: Date, required: true },
+  responseNote: { type: String, trim: true, maxlength: 1000, default: null },
+  decidedBy: { type: cancellationActor, default: null },
+  decidedAt: { type: Date, default: null },
+}, { _id: false, strict: 'throw' });
 const line = new mongoose.Schema({
   courseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Course', required: true },
   offeringId: { type: mongoose.Schema.Types.ObjectId, ref: 'CourseOffering', required: true },
@@ -32,6 +48,10 @@ const schema = new mongoose.Schema({
   // to the next installment; a refund or cancellation (#102) sets this back to false.
   // isPaid keeps its literal meaning (money received), so a deferral activates with isPaid false.
   hoursActivated: { type: Boolean, default: false }, hoursActivatedAt: Date,
+  // Student-initiated extra-hours cancellation & Coordinator decision (Mazen); Mariam's
+  // #102 refund/deferred-charge reversal checks cancellation.status === 'APPROVED'.
+  cancellation: { type: cancellationEntry, default: null },
+  cancellationHistory: { type: [cancellationEntry], default: [] },
 }, { strict: 'throw', timestamps: true });
 schema.index({ student: 1, academicTerm: 1 }, { unique: true, name: 'one_pending_extra_hours_per_student_term', partialFilterExpression: { status: 'PENDING' } });
 schema.index({ draft: 1, createdAt: -1 });

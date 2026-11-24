@@ -109,6 +109,17 @@ export function notifyExtraHoursDecision({ studentId, status, totalHours, note }
     withNote(`Your request for ${hours} was rejected.`, note), '/extra-hours');
 }
 
+// Coordinator decision on a student's extra-hours cancellation request (Mazen).
+export function notifyExtraHoursCancellationDecision({ studentId, status, totalHours, note }) {
+  const hours = `${totalHours} extra credit hour${totalHours === 1 ? '' : 's'}`;
+  if (status === 'APPROVED') {
+    return notifyStudent(studentId, 'EXTRA_HOURS_CANCELLATION_APPROVED', 'Extra-hours cancellation approved',
+      withNote(`Your request to cancel ${hours} was approved and the allocated courses were removed from your schedule.`, note), '/extra-hours');
+  }
+  return notifyStudent(studentId, 'EXTRA_HOURS_CANCELLATION_REJECTED', 'Extra-hours cancellation rejected',
+    withNote(`Your request to cancel ${hours} was rejected.`, note), '/extra-hours');
+}
+
 // #91 - Payment received. Called after the charge is saved as PAID: wallet payments now, and
 // the Paymob return check once it reaches main. `charge` is the payment's charge view.
 export function notifyExtraHoursPaid(studentId, charge, receiptId) {
@@ -167,6 +178,11 @@ const COORDINATOR_REQUESTS = {
   EXTRA_HOURS_REQUESTED: {
     title: 'Extra-hours request',
     message: ({ advisor, student, hours }) => `${advisor} requested ${hours} extra credit hour${hours === 1 ? '' : 's'} for ${student}.`,
+    link: (id) => `/extra-hours-requests/${id}`,
+  },
+  EXTRA_HOURS_CANCELLATION_REQUESTED: {
+    title: 'Extra-hours cancellation request',
+    message: ({ student, hours }) => `${capitalize(student)} requested cancelling ${hours} extra credit hour${hours === 1 ? '' : 's'}.`,
     link: (id) => `/extra-hours-requests/${id}`,
   },
 };
