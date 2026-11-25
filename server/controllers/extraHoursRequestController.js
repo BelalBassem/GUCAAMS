@@ -5,7 +5,7 @@ import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import DraftSchedule from '../models/draftScheduleModel.js';
 import AcademicTerm from '../models/termModel.js';
-import { settlementOf as baseSettlementOf } from '../config/extraHoursSettlement.js';
+import { settlementBlockOf, settlementOf } from '../config/extraHoursSettlement.js';
 import User from '../models/userModel.js';
 import { readBuilderContext, readBuilderState, releaseRemovedCourse, advisingError } from './advisingScheduleService.js';
 import { creditSummary } from '../config/advisingEligibility.js';
@@ -53,18 +53,7 @@ const endpoint = (fn) => async (req, res, next) => {
 };
 const quoteKey = (courses) => JSON.stringify(courses.map((row) => ({ courseId: idOf(row.courseId), offeringId: idOf(row.offeringId),
   creditHours: row.creditHours, hours: row.hours, repeated: row.repeated, pricePerHour: row.pricePerHour, subtotal: row.subtotal })).sort((a, b) => a.courseId.localeCompare(b.courseId)));
-const SETTLED_OR_REVERSED = new Set(['PAID', 'DEFERRED_TO_NEXT_INSTALLMENT', 'REFUNDED']);
-export function settlementOf(request, charge = null) {
-  if (request.status === 'APPROVED' && request.cancellation?.status === 'APPROVED') {
-    if (charge && (SETTLED_OR_REVERSED.has(charge.settlementStatus)
-      || (charge.settlementStatus === 'CANCELLED' && charge.settlementOption === 'NEXT_INSTALLMENT'))) {
-      return { settlementOption: charge.settlementOption ?? null, settlementStatus: charge.settlementStatus };
-    }
-    if (!charge && request.isPaid === true) return { settlementOption: 'PAY_NOW', settlementStatus: 'PAID' };
-    return { settlementOption: charge?.settlementOption ?? null, settlementStatus: 'CANCELLED' };
-  }
-  return baseSettlementOf(request, charge);
-}
+export { settlementOf };
 
 export async function extraHoursOptions(draftId, actor, session = null) {
   const context = await readBuilderContext(draftId, actor, session);
@@ -202,6 +191,9 @@ function serialize(row, charge = null) {
     semesterNumber: row.semesterNumber, courses: row.courses, totalHours: row.totalHours, totalCost: row.totalCost,
     status: row.status, note: row.note, isPaid: row.isPaid === true, paidAt: row.paidAt ?? null, paymentReference: row.paymentReference ?? null,
     ...settlementOf(row, charge),
+    settlementBlock: settlementBlockOf(row, charge),
+    financialReviewAttempts: (charge?.attempts ?? []).filter((attempt) => attempt.requiresFinancialReview === true)
+      .map(({ reference, gatewayTransactionId, completedAt }) => ({ reference, gatewayTransactionId, completedAt })),
     paymentMethod: charge?.paymentMethod ?? null,
     transactionReference: charge?.transactionReference ?? row.paymentReference ?? null,
     deferredChargeReference: charge?.deferredChargeReference ?? null,

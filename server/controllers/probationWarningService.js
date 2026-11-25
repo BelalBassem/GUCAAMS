@@ -7,27 +7,39 @@ import { sendMail } from '../config/mailer.js';
 
 // #118: email a student whose cumulative GPA was on probation (>= 3.70) at the end of
 // two consecutive main semesters (Winter/Spring). Called after a grade commits.
-const MAIN_SEASONS = ['Winter', 'Spring'];
 const idOf = (value) => String(value?._id ?? value);
 const graded = (record) => record.status === 'completed' && Object.hasOwn(GERMAN_GRADE_TENTHS, normalizeGermanGrade(record.grade));
 const endOf = (term) => new Date(term.termEnd).getTime();
+
+// Winter Y and Spring Y+1 share an academic year. An index too far apart
+// means a main semester is absent, even when the student's grades are adjacent.
+function mainSemesterIndex(term) {
+  const details = deriveTermDetails(term?.name);
+  if (!details || !['Winter', 'Spring'].includes(details.season) || !Number.isFinite(endOf(term))) return null;
+  return 2 * Number(details.academicYear.split('/')[0]) + Number(details.season === 'Spring');
+}
 
 // Pure rule, exported for tests: returns the semesters to warn about, or null.
 export function probationStreak(records) {
   const terms = new Map();
   for (const record of records) {
-    if (record.term && MAIN_SEASONS.includes(deriveTermDetails(record.term.name)?.season)) terms.set(idOf(record.term), record.term);
+    const index = mainSemesterIndex(record.term);
+    if (index === null) continue;
+    const key = idOf(record.term);
+    if (!terms.has(key)) terms.set(key, { term: record.term, index, complete: true });
+    if (!graded(record)) terms.get(key).complete = false;
   }
-  const mains = [...terms.values()].sort((a, b) => endOf(a) - endOf(b));
-  // The latest semester in which every one of the student's courses has a grade.
-  const latest = mains.findLastIndex((term) => records.filter((r) => idOf(r.term) === idOf(term)).every(graded));
+  const mains = [...terms.values()].sort((a, b) => a.index - b.index);
+  const latest = mains.findLastIndex((semester) => semester.complete);
   if (latest < 1) return null;
   const standing = (term) => calculateStudentGpa(records.filter((r) => r.term && endOf(r.term) <= endOf(term)));
   const streak = [];
-  for (let index = latest; index >= 0; index -= 1) {
-    const { gpa, isProbation } = standing(mains[index]);
+  for (let i = latest; i >= 0; i -= 1) {
+    const { term, index, complete } = mains[i];
+    if (!complete || (i < latest && mains[i + 1].index !== index + 1)) break;
+    const { gpa, isProbation } = standing(term);
     if (!isProbation) break;
-    streak.push({ term: mains[index], gpa });
+    streak.push({ term, gpa });
   }
   return streak.length >= 2 ? streak : null;
 }

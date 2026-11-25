@@ -6,7 +6,7 @@ import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import { createCheckout, findTransactionByReference, getTransaction } from '../config/paymentGateway.js';
 import { debitWallet } from './walletService.js';
-import { settlementOf } from '../config/extraHoursSettlement.js';
+import { settlementBlockOf, settlementOf } from '../config/extraHoursSettlement.js';
 
 // Extra-hours settlement (Mariam, #88, #90-#94, #97-#102). The charge for an approved
 // request is created the first time it is needed, so Mazen's approval code (#87)
@@ -53,6 +53,7 @@ export async function ensureChargeForRequest(request, session = null) {
 // #88: what the student sees for one approved request. The public id is the request's
 // id; a request with no charge yet is shown as Awaiting Payment Choice.
 export function toChargeView(request, charge = null) {
+  const settlementBlock = settlementBlockOf(request, charge);
   return {
     id: idOf(request._id),
     requestId: idOf(request._id),
@@ -66,6 +67,7 @@ export function toChargeView(request, charge = null) {
     totalAmount: request.totalCost,
     approval: { note: request.responseNote ?? null, decidedAt: request.decidedAt ?? null },
     ...settlementOf(request, charge),
+    ...(settlementBlock ? { settlementBlock } : {}),
     paymentMethod: charge?.paymentMethod ?? null,
     transactionReference: charge?.transactionReference ?? null,
     deferredChargeReference: charge?.deferredChargeReference ?? null,
@@ -131,6 +133,7 @@ export function toHistoryView(request, charge) {
     totalAmount: charge.totalAmount,
     settlementOption: quote.settlementOption,
     settlementStatus: quote.settlementStatus,
+    ...(quote.settlementBlock ? { settlementBlock: quote.settlementBlock } : {}),
     paymentMethod: quote.paymentMethod,
     transactionReference: quote.transactionReference,
     deferredChargeReference: quote.deferredChargeReference,
@@ -202,13 +205,24 @@ const alreadyChosen = () => paymentError(409, 'CHOICE_ALREADY_MADE', 'A payment 
 
 // Runs a settlement under the same curriculum/term transaction as Mazen's approval
 // (#87) and the builder, re-reading the student's own approved request inside it.
-async function settleUnderTermLock(requestId, student, work) {
+async function settleUnderTermLock(requestId, student, work, { verifyingGatewayReturn = false } = {}) {
   const initial = await ExtraHoursRequest.findOne(APPROVED_OWN(requestId, student)).select('academicTerm').lean();
   if (!initial) throw notFound();
   return withOfferingTermTransaction(idOf(initial.academicTerm), async (session) => {
     const request = await ExtraHoursRequest.findOne(APPROVED_OWN(requestId, student)).populate('academicTerm', 'name').session(session).lean();
     if (!request) throw notFound();
-    const charge = await ensureChargeForRequest(request, session);
+    if (!verifyingGatewayReturn) {
+      const block = settlementBlockOf(request);
+      if (block) throw paymentError(409, block.code, block.message);
+    }
+    const charge = verifyingGatewayReturn
+      ? await ExtraHoursCharge.findOne({ request: request._id }).session(session).lean()
+      : await ensureChargeForRequest(request, session);
+    if (verifyingGatewayReturn && !charge) throw paymentError(409, 'NO_GATEWAY_PAYMENT', 'No gateway payment was started for this request.');
+    if (!verifyingGatewayReturn) {
+      const block = settlementBlockOf(request, charge);
+      if (block) throw paymentError(409, block.code, block.message);
+    }
     return work({ request, charge, session });
   }, { lockCurriculum: true });
 }
@@ -367,14 +381,36 @@ export async function verifyGatewayReturn(requestId, student, transactionId = nu
     const last = open ?? gatewayAttempts.at(-1);
     if (!last) throw paymentError(409, 'NO_GATEWAY_PAYMENT', 'No gateway payment was started for this request.');
     reference = last.reference;
-    transaction = open ? await findTransactionByReference(reference) : null;
+    transaction = last.status === 'SUCCEEDED' ? null : await findTransactionByReference(reference);
   }
   const outcome = gatewayOutcome(transaction, before.totalAmount);
 
   return settleUnderTermLock(requestId, student, async ({ request, charge, session }) => {
     const view = (row) => toChargeView(request, row);
     const attempt = charge.attempts.find((row) => row.reference === reference);
+    if (!attempt) throw paymentError(409, 'NO_GATEWAY_PAYMENT', 'This gateway attempt is no longer available.');
     const expiresAt = new Date(new Date(attempt.startedAt).getTime() + CHECKOUT_TIMEOUT_MS);
+
+    const block = settlementBlockOf(request, charge);
+    if (block) {
+      // The provider may capture an expired checkout after a cancellation starts.
+      // Preserve evidence of money received without settling or activating the request.
+      if (outcome === 'PAID' && attempt.status !== 'SUCCEEDED') {
+        const updated = await ExtraHoursCharge.findOneAndUpdate({
+          _id: charge._id, attempts: { $elemMatch: { reference, status: { $ne: 'SUCCEEDED' } } },
+        }, {
+          $set: {
+            'attempts.$.status': 'SUCCEEDED',
+            'attempts.$.gatewayTransactionId': transaction.id,
+            'attempts.$.completedAt': now,
+            'attempts.$.requiresFinancialReview': true,
+            'attempts.$.failureReason': 'Card payment received while settlement was blocked.',
+          },
+        }, { session, returnDocument: 'after', runValidators: true });
+        if (updated) return { result: 'BLOCKED', block: settlementBlockOf(request, updated), charge: view(updated) };
+      }
+      return { result: 'BLOCKED', block, charge: view(charge) };
+    }
 
     if (outcome === 'PAID') {
       if (charge.settlementStatus === 'PAID' && charge.transactionReference === reference) {
@@ -433,7 +469,7 @@ export async function verifyGatewayReturn(requestId, student, transactionId = nu
       return { result, charge: view(charge), receiptId: result === 'PAID' ? charge.receipt?.number ?? null : undefined };
     }
     return { result: 'PENDING', charge: view(charge), expiresAt };
-  });
+  }, { verifyingGatewayReturn: true });
 }
 
 // #92: installments belong to the main semesters only (Winter and Spring; Mariam,

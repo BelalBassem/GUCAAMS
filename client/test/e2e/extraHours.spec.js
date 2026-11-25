@@ -5,11 +5,12 @@ const studentId = id(3), draftId = id(7), termId = id(5), requestId = id(8)
 const course = { courseId: id(20), offeringId: id(21), code: 'CSEN 602', name: 'Networks', creditHours: 4, recommendedSemester: 6,
   lectureHours: 2, tutorialHours: 2, labHours: 0, repeated: false, pricePerHour: 800, maxHours: 3, alreadyApprovedHours: 0 }
 
-async function fixture(page, { coordinator = false, pending = false, probation = false, noUnselectedCourses = false } = {}) {
-  const user = { id: id(coordinator ? 2 : 1), fullName: coordinator ? 'Coordinator' : 'Belal Advisor', email: 'staff@guc.edu.eg', role: coordinator ? 'coordinator' : 'advisor' }
+async function fixture(page, { coordinator = false, pending = false, probation = false, noUnselectedCourses = false, studentSession = false } = {}) {
+  let user = { id: id(coordinator ? 2 : 1), fullName: coordinator ? 'Coordinator' : 'Belal Advisor', email: 'staff@guc.edu.eg', role: coordinator ? 'coordinator' : 'advisor' }
   const student = { id: studentId, fullName: 'Salma Hassan', studentId: '64-12345', email: 'salma@student.guc.edu.eg', studentType: 'ADVISING', major: 'Computer Science and Engineering', currentSemester: 6,
     assignedAdvisor: { id: id(1), fullName: 'Belal Advisor' }, academicStanding: 'Good Standing', accountStatus: 'ACTIVE' }
-  const state = { requests: [], creations: [], decisions: [], queueCalls: [], unknown: [] }
+  if (studentSession) user = { ...student, role: 'advising_student' }
+  const state = { requests: [], creations: [], decisions: [], queueCalls: [], unknown: [], cancellations: [], cancellationDecisions: [] }
   const request = () => ({ id: requestId, draftId, student: { ...student }, advisor: { id: id(1), fullName: 'Belal Advisor' }, academicTerm: { id: termId, name: 'Winter 2026' },
     courses: [{ ...course, hours: 2, subtotal: 1600 }], totalHours: 2, totalCost: 1600, status: 'PENDING', isPaid: false, note: '', decision: null, canApprove: true,
     eligibility: { eligible: true, probation: false, standardAllowance: 30, maximumIncrease: 3, approvedHours: 0, remainingRequestableHours: 3 },
@@ -40,7 +41,43 @@ async function fixture(page, { coordinator = false, pending = false, probation =
       state.requests = [{ ...request(), note: body.note, courses: body.courses.map((line) => ({ ...course, ...line, subtotal: line.hours * 800 })), totalHours: body.courses.reduce((sum, row) => sum + row.hours, 0) }]
       return json({ request: state.requests[0] }, 201)
     }
-    if (path === '/extra-hours-requests') { state.queueCalls.push(Object.fromEntries(url.searchParams)); return json({ requests: state.requests.filter((row) => !url.searchParams.get('status') || row.status === url.searchParams.get('status')), total: 26, page: Number(url.searchParams.get('page')) || 1, limit: 25 }) }
+    if (path === '/extra-hours-requests/me') return json({ requests: state.requests })
+    if (path === '/extra-hours/me/history') return json({ history: [] })
+    if (path === '/extra-hours/me') return json({
+      walletBalance: 5000,
+      charges: state.requests.filter((row) => row.status === 'APPROVED').map((row) => ({
+        id: row.id, requestId: row.id, totalHours: row.totalHours, totalAmount: row.totalCost, courses: row.courses,
+        termName: row.academicTerm.name, settlementStatus: row.settlementStatus, cancellation: row.cancellation,
+        settlementBlock: row.cancellation?.status === 'PENDING' ? {
+          code: 'CANCELLATION_PENDING', message: 'Payments are paused while the cancellation request is under review.',
+        } : null,
+      })),
+    })
+    if (path === '/extra-hours-requests') {
+      state.queueCalls.push(Object.fromEntries(url.searchParams))
+      const status = url.searchParams.get('status')
+      const cancellationStatus = url.searchParams.get('cancellationStatus')
+      return json({ requests: state.requests.filter((row) =>
+        (!status || row.status === status) && (!cancellationStatus || row.cancellation?.status === cancellationStatus)),
+      total: 26, page: Number(url.searchParams.get('page')) || 1, limit: 25 })
+    }
+    if (path === `/extra-hours-requests/${requestId}/cancel-request`) {
+      const body = req.postDataJSON()
+      state.cancellations.push(body)
+      state.requests[0].cancellation = { status: 'PENDING', reason: body.reason, requestedAt: '2026-11-12T10:00:00Z' }
+      return json({ request: state.requests[0] }, 201)
+    }
+    if (path === `/extra-hours-requests/${requestId}/cancel-request/approve`
+      || path === `/extra-hours-requests/${requestId}/cancel-request/reject`) {
+      const body = req.postDataJSON()
+      const approve = path.endsWith('/approve')
+      state.cancellationDecisions.push({ approve, ...body })
+      const current = state.requests[0]
+      current.cancellation = { ...current.cancellation, status: approve ? 'APPROVED' : 'REJECTED',
+        responseNote: body.note, decidedBy: user, decidedAt: '2026-11-12T10:30:00Z' }
+      current.cancellationHistory = [current.cancellation]
+      return json({ request: current })
+    }
     if (path === `/extra-hours-requests/${requestId}`) return json({ request: state.requests[0] })
     if (path === `/extra-hours-requests/${requestId}/approve` || path === `/extra-hours-requests/${requestId}/reject`) {
       const body = req.postDataJSON(); state.decisions.push(body)
@@ -170,5 +207,68 @@ test('Coordinator searches the queue by student ID and filters by Advisor, decis
 
   await page.getByRole('button', { name: 'Clear all' }).first().click()
   await expect(page).toHaveURL(/\/extra-hours-requests$/)
+  expect(state.unknown).toEqual([])
+})
+
+test('student sees request decisions without approved charges, and requesting cancellation pauses payment', async ({ page }) => {
+  const state = await fixture(page, { studentSession: true, pending: true })
+  const approved = state.requests[0]
+  state.requests.push({ ...approved, id: id(10), status: 'REJECTED',
+    decision: { note: 'The course was not eligible.', decidedAt: '2026-11-12T09:30:00Z' } })
+  await page.goto('/extra-hours')
+  const history = page.getByRole('region', { name: 'Request history' })
+  await expect(page.getByText('No approved extra hours')).toBeVisible()
+  await expect(history.getByText('Pending', { exact: true })).toBeVisible()
+  await expect(history.getByText('The course was not eligible.')).toBeVisible()
+
+  approved.status = 'APPROVED'
+  approved.settlementStatus = 'FAILED'
+  await page.reload()
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Continue to card payment' })).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await history.getByRole('button', { name: 'Request cancellation' }).click()
+  const dialog = page.getByRole('dialog')
+  const submit = dialog.getByRole('button', { name: 'Submit cancellation request' })
+  await expect(submit).toBeDisabled()
+  await dialog.getByRole('textbox', { name: 'Cancellation reason' }).fill('I no longer need this course.')
+  await submit.click()
+  await expect(history.getByText('Reason: I no longer need this course.')).toBeVisible()
+  await expect(page.getByText('Payments are paused while the cancellation request is under review.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add to next installment' })).toHaveCount(0)
+  expect(state.cancellations).toEqual([{ reason: 'I no longer need this course.' }])
+
+  approved.cancellation = { ...approved.cancellation, status: 'REJECTED', responseNote: 'Please keep the course.',
+    decidedAt: '2026-11-12T10:30:00Z' }
+  approved.cancellationHistory = [approved.cancellation]
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(history.getByText(/Please keep the course/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+  expect(state.unknown).toEqual([])
+})
+
+test('Coordinator filters cancellations and approves a paid request with a required note', async ({ page }) => {
+  const state = await fixture(page, { coordinator: true, pending: true })
+  Object.assign(state.requests[0], {
+    status: 'APPROVED', settlementStatus: 'PAID', isPaid: true, eligibility: null,
+    cancellation: { status: 'PENDING', reason: 'I no longer need this course.', requestedAt: '2026-11-12T10:00:00Z' },
+  })
+  await page.goto('/extra-hours-requests')
+  await page.getByRole('button', { name: /^Filters/ }).click()
+  await page.getByRole('combobox', { name: 'Cancellation status' }).selectOption('PENDING')
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect.poll(() => state.queueCalls.at(-1)).toMatchObject({ cancellationStatus: 'PENDING' })
+  await page.getByRole('link', { name: "Open Salma Hassan's extra-hours request" }).click()
+  await page.getByRole('button', { name: 'Approve cancellation' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Approve cancellation' }).click()
+  await expect(dialog.getByText('Add a note so the requester knows why.')).toBeVisible()
+  expect(state.cancellationDecisions).toEqual([])
+  await dialog.getByRole('textbox', { name: 'Response note' }).fill('Cancellation approved by the Coordinator.')
+  await dialog.getByRole('button', { name: 'Approve cancellation' }).click()
+  await expect(page.getByText('The extra hours were revoked. The charge still needs a financial reversal.')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Cancellation history' })).toContainText('Cancellation approved by the Coordinator.')
+  expect(state.cancellationDecisions).toEqual([{ approve: true, note: 'Cancellation approved by the Coordinator.' }])
   expect(state.unknown).toEqual([])
 })

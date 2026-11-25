@@ -54,3 +54,33 @@ export async function rejectExtraHoursRequest(id, { note }) {
   const { data } = await apiClient.post(`/extra-hours-requests/${id}/reject`, { note })
   return toExtraHoursRequest(data.request)
 }
+
+export const MY_EXTRA_HOURS_REQUESTS_KEY = ['my-extra-hours-requests']
+
+export async function getMyExtraHoursRequests() {
+  const { data } = await apiClient.get('/extra-hours-requests/me')
+  return data.requests.map(toExtraHoursRequest)
+}
+
+export async function requestExtraHoursCancellation(id, reason) {
+  const { data } = await apiClient.post(`/extra-hours-requests/${id}/cancel-request`, { reason })
+  return toExtraHoursRequest(data.request)
+}
+
+export async function decideExtraHoursCancellation(id, decision, note) {
+  const { data } = await apiClient.post(`/extra-hours-requests/${id}/cancel-request/${decision}`, { note })
+  return toExtraHoursRequest(data.request)
+}
+
+export function refreshExtraHoursAfterCancellation(queryClient) {
+  return Promise.all([
+    MY_EXTRA_HOURS_REQUESTS_KEY,
+    ['payments'],
+    ['extra-hours-requests'],
+    ['extra-hours-history'],
+    ['extra-hours-options'],
+    ['advising-builder'],
+    ['dashboard', 'pending-work'],
+    ['schedule'],
+  ].map((queryKey) => queryClient.invalidateQueries({ queryKey })))
+}
