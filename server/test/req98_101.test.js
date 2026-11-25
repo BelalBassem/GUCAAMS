@@ -68,7 +68,8 @@ const chargeFilter = (calls) => calls.find(([name]) => name === 'charges')[1];
 
 test('#98-101 - the routes are for signed-in Coordinators and Administrators only', () => {
   const routes = router.stack.map((layer) => ({ path: layer.route.path, methods: Object.keys(layer.route.methods), handlers: layer.route.stack.length }));
-  assert.deepEqual(routes, [{ path: '/', methods: ['get'], handlers: 3 }, { path: '/:recordId', methods: ['get'], handlers: 3 }]);
+  // The #102 refund/cancel routes follow these; test/req102.test.js covers them.
+  assert.deepEqual(routes.slice(0, 2), [{ path: '/', methods: ['get'], handlers: 3 }, { path: '/:recordId', methods: ['get'], handlers: 3 }]);
   const roleCheck = router.stack[0].route.stack[1].handle;
   for (const [role, allowed] of [['coordinator', true], ['administrator', true], ['advisor', false], ['advising_student', false]]) {
     let passed = false;
