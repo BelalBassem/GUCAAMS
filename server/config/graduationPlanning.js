@@ -2,6 +2,7 @@ import { deriveTermDetails } from './termDetails.js';
 import { recommendedSemester } from './studentStanding.js';
 import { isElective } from './electiveProgress.js';
 import { ACADEMIC_STANDINGS, PASSING_GRADES, normalizeGermanGrade } from './studentGpa.js';
+import { BACHELOR_HOUR_LIMIT, bachelorCourseIssue } from './bachelorProject.js';
 
 // #103 - A graduation plan places courses in the next Spring, Summer Round 1, Summer Round 2 and Winter terms after
 // the active term (team clarification, 13 November 2026: Summer is two rounds). The terms are named by the plan; they
@@ -58,6 +59,16 @@ export function termCreditLimits(terms, student) {
   });
 }
 
+// #60 The advisor may plan the bachelor project in one Winter or Spring term. That term holds at most two core courses
+// and two humanities (bachelorCourseIssue, shared with the schedule builder), and those courses are taken as extra
+// hours, so every hour of the term is an extra hour to request. Probation students cannot receive extra hours (#83).
+export function withBachelorTerm(terms, bachelorTerm, academicStanding) {
+  return terms.map((term) => (term.name === bachelorTerm && !isSummer(term.season)
+    ? { ...term, bachelorProject: true, standardLimit: 0,
+      creditLimit: academicStanding === ACADEMIC_STANDINGS.PROBATION ? 0 : BACHELOR_HOUR_LIMIT }
+    : { ...term, bachelorProject: false }));
+}
+
 // Planned hours above the standard allowance: the extra hours to request for that term
 export const extraHoursNeeded = (term) => Math.max(0, term.plannedHours - term.standardLimit);
 
@@ -70,7 +81,7 @@ export function placementSeasons(offeringTermNames = []) {
 
 // What the plan has to cover. Required: every unpassed, non-archived, non-elective curriculum course that is not
 // being taken now. Electives are pooled: any unpassed elective of the major fills one of the remaining slots.
-// The bachelor project is not a catalogue course (semester 8 is reserved for it), so a plan never includes it.
+// The bachelor project is not a catalogue course (semester 8 is reserved for it); a plan marks its term instead (withBachelorTerm).
 export function planRequirements({ student, courses, records, electivesToRegister }) {
   const passed = new Set(records.filter((row) => row.status === 'completed' && PASSING_GRADES.includes(normalizeGermanGrade(row.grade)))
     .map((row) => idOf(row.course)));
@@ -87,7 +98,8 @@ export function planRequirements({ student, courses, records, electivesToRegiste
 
 // Checks a plan's entries. `problems` are placements that are never allowed, so a draft with any is not saved.
 // `missing` and the elective count are only allowed to be short while the plan is a draft.
-export function evaluatePlan({ terms, entries, requirements, catalogue, seasonsByCourse, exitExamCourseId = null }) {
+// `terms` already carry the bachelor term's limits (withBachelorTerm); `bachelorTerm` is checked here.
+export function evaluatePlan({ terms, entries, requirements, catalogue, seasonsByCourse, exitExamCourseId = null, bachelorTerm = null }) {
   const termIndex = new Map(terms.map((term, index) => [term.name, index]));
   const required = new Map(requirements.required.map((course) => [idOf(course), course]));
   const electives = new Map(requirements.electiveOptions.map((course) => [idOf(course), course]));
@@ -108,11 +120,13 @@ export function evaluatePlan({ terms, entries, requirements, catalogue, seasonsB
   const cleared = (courseId) => requirements.passed.has(courseId) || requirements.inProgress.has(courseId)
     || courseId === (exitExamCourseId && idOf(exitExamCourseId));
   const termHours = terms.map((term) => ({ ...term, plannedHours: 0, courses: [] }));
+  const termCourses = terms.map(() => []);
   for (const [courseId, index] of plannedAt) {
     const course = required.get(courseId) ?? electives.get(courseId);
     const term = terms[index];
     termHours[index].plannedHours += creditHours(course);
     termHours[index].courses.push(course.code);
+    termCourses[index].push(course);
     const seasons = seasonsByCourse.get(courseId) ?? [];
     if (!seasons.includes(term.season)) {
       problem('SEASON', course, term.name, `${course.code} is not offered in ${term.season}${seasons.length ? ` (offered in ${seasons.join(', ')})` : ''}`);
@@ -133,6 +147,17 @@ export function evaluatePlan({ terms, entries, requirements, catalogue, seasonsB
   for (const term of termHours) {
     if (term.plannedHours > term.creditLimit) {
       problem('CREDIT_LIMIT', null, term.name, `${term.name} has ${term.plannedHours} credit hours; the limit is ${term.creditLimit}`);
+    }
+  }
+  if (bachelorTerm) {
+    const index = termIndex.get(bachelorTerm);
+    if (index === undefined) {
+      problem('BACHELOR_TERM', null, bachelorTerm, `${bachelorTerm} is not one of this plan's terms (${terms.map((t) => t.name).join(', ')})`);
+    } else if (!terms[index].bachelorProject) {
+      problem('BACHELOR_TERM', null, bachelorTerm, 'The bachelor project can only be planned in a Winter or Spring term');
+    } else {
+      const issue = bachelorCourseIssue(termCourses[index]);
+      if (issue) problem('BACHELOR_COURSES', null, bachelorTerm, `${bachelorTerm}: ${issue}`);
     }
   }
   const plannedElectives = [...plannedAt.keys()].filter((id) => electives.has(id)).length;

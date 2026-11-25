@@ -82,6 +82,13 @@ function findOpenRequest(studentId) {
   return ExitExamRequest.findOne({ student: studentId, status: { $in: ['PENDING', 'APPROVED'] } }).select('status');
 }
 
+// After the Coordinator rejects an exit exam for a course, it cannot be requested again for that course; the advisor
+// places the course in the plan instead (#109). Another course can still be requested (TA clarification, 25 November 2026).
+async function rejectedCourseBlocker(studentId, course) {
+  const rejected = course && await ExitExamRequest.exists({ student: studentId, course: course.id, status: 'REJECTED' });
+  return rejected ? `An exit exam for ${course.code} was already rejected, so it cannot be requested again` : null;
+}
+
 // #108 - Whether an exit exam can be requested for one of my advising students, and for which course
 export async function getExitExamEligibility(req, res) {
   const student = await findAssignedStudent(req.params.studentId, req.user._id);
@@ -89,7 +96,7 @@ export async function getExitExamEligibility(req, res) {
   const openRequest = await findOpenRequest(student._id);
   const blocker = openRequest
     ? `The student already has ${openRequest.status === 'PENDING' ? 'a pending' : 'an approved'} exit-exam request`
-    : exitExamBlocker(failedCourses);
+    : exitExamBlocker(failedCourses) ?? await rejectedCourseBlocker(student._id, failedCourses[0]);
   res.json({
     eligible: !blocker,
     reason: blocker,
@@ -109,7 +116,8 @@ export async function createExitExamRequest(req, res) {
   if (openRequest) {
     return res.status(409).json({ error: `The student already has ${openRequest.status === 'PENDING' ? 'a pending' : 'an approved'} exit-exam request` });
   }
-  const blocker = exitExamBlocker(await readRemainingFailedCourses(student), value.courseId);
+  const failedCourses = await readRemainingFailedCourses(student);
+  const blocker = exitExamBlocker(failedCourses, value.courseId) ?? await rejectedCourseBlocker(student._id, failedCourses[0]);
   if (blocker) return res.status(409).json({ error: blocker });
 
   let request;

@@ -17,7 +17,8 @@ const reviewSchema = new mongoose.Schema({
 }, { _id: false });
 
 // #103-#114 - An advisor's plan for an advising student to finish the remaining courses within one year.
-// A DRAFT is private to the advisor who created it (#106).
+// A DRAFT is private to its advisor (#106): the student's current advisor, so it moves with a reassignment (#14).
+// `advisor` is who last worked on it, and for a submitted plan who submitted it (#110).
 const schema = new mongoose.Schema({
   student: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   advisor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -26,12 +27,18 @@ const schema = new mongoose.Schema({
   // config/graduationPlanning.js), fixed when the plan is created
   terms: { type: [String], required: true, validate: { validator: (terms) => terms.length === 4, message: 'A plan has four terms' } },
   entries: { type: [entrySchema], default: [] },
+  // #60 The Winter or Spring term of the plan in which the student takes the bachelor project, if any
+  bachelorTerm: { type: String, trim: true, default: null },
   submittedAt: Date,
   reviews: { type: [reviewSchema], default: undefined },
 }, { timestamps: true });
 
-// One plan per student
-schema.index({ student: 1 }, { unique: true });
+// At most one open (draft or submitted) plan per student. Accepted plans stay as history: if the student later
+// fails a planned course, the advisor makes a new plan (TA clarification, 25 November 2026).
+export const OPEN_PLAN_STATUSES = ['DRAFT', 'SUBMITTED'];
+schema.index({ student: 1 }, { name: 'one_open_plan_per_student', unique: true,
+  partialFilterExpression: { status: { $in: OPEN_PLAN_STATUSES } } });
+schema.index({ student: 1, status: 1, updatedAt: -1 });
 schema.index({ status: 1, submittedAt: -1 });
 
 export default mongoose.model('GraduationPlan', schema);
