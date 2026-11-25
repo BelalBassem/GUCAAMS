@@ -82,7 +82,7 @@ export const ROUTES = [
   { path: '/catalogue/new', load: () => import('../pages/catalogue/CourseFormPage.jsx'), roles: [ADMINISTRATOR], label: 'Add course', owner: 'Loay', reqs: '18, 19, 20' },
   { path: '/catalogue/import', load: () => import('../pages/catalogue/CatalogueImportPage.jsx'), roles: [ADMINISTRATOR], label: 'Import courses', owner: 'Loay', reqs: '128' },
   { path: '/catalogue/:courseId', load: () => import('../pages/catalogue/CourseFormPage.jsx'), roles: [ADMINISTRATOR], label: 'Edit course', owner: 'Loay', reqs: '18, 19, 20, 21' },
-  { path: '/offerings', load: () => import('../pages/offerings/OfferingsPage.jsx'), roles: [ADMINISTRATOR], label: 'Course Offerings', group: 'Academics', icon: 'layers', owner: 'Omar', reqs: '22, 27' },
+  { path: '/offerings', load: () => import('../pages/offerings/OfferingsPage.jsx'), roles: [ADMINISTRATOR], label: 'Course Offerings', group: 'Academics', icon: 'layers', owner: 'Omar', reqs: '22, 24, 27' },
   { path: '/offerings/new', load: () => import('../pages/offerings/OfferingFormPage.jsx'), roles: [ADMINISTRATOR], label: 'Add offering', owner: 'Omar', reqs: '22' },
   { path: '/offerings/:offeringId', load: () => import('../pages/offerings/OfferingDetailPage.jsx'), roles: [ADMINISTRATOR], label: 'Offering', owner: 'Omar', reqs: '23, 25, 26' },
 

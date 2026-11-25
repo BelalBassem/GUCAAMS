@@ -345,8 +345,13 @@ export async function processingBlockers(draft, session = null) {
       () => MandatoryCourseRemovalRequest.countDocuments({ ...scope, status: 'PENDING' })],
     ['EXTRA_HOURS_PENDING', 'An extra-hours request still needs a Coordinator decision.',
       () => ExtraHoursRequest.countDocuments({ ...scope, status: 'PENDING' })],
+    ['EXTRA_HOURS_CANCELLATION_PENDING', 'An extra-hours cancellation request still needs a Coordinator decision.',
+      () => ExtraHoursRequest.countDocuments({ ...scope, status: 'APPROVED', 'cancellation.status': 'PENDING' })],
     ['EXTRA_HOURS_PAYMENT_PENDING', 'Approved extra hours are still waiting for the student’s payment choice.',
-      () => ExtraHoursRequest.countDocuments({ ...scope, status: 'APPROVED', isPaid: { $ne: true }, hoursActivated: { $ne: true } })],
+      () => ExtraHoursRequest.countDocuments({
+        ...scope, status: 'APPROVED', isPaid: { $ne: true }, hoursActivated: { $ne: true },
+        $and: [{ 'cancellation.status': { $ne: 'APPROVED' } }, { 'cancellation.status': { $ne: 'PENDING' } }],
+      })],
   ];
   const blockers = [];
   for (const [code, message, count] of checks) {

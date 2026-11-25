@@ -7,7 +7,19 @@ import {
   updateCourseOffering, deleteCourseOffering,
 } from '../controllers/courseOfferingController.js';
 
+import {
+  listDuplicationSources, listDuplications, queueDuplication, getDuplication, processDuplication, editDuplication, publishDuplication,
+} from '../controllers/offeringDuplicationController.js';
+
 const router = Router();
+const admin = [requireAuth, requireRole('administrator')];
+router.get('/duplications/sources', ...admin, listDuplicationSources);
+router.get('/duplications', ...admin, listDuplications);
+router.post('/duplications', ...admin, queueDuplication);
+router.get('/duplications/:id', ...admin, getDuplication);
+router.post('/duplications/:id/process', ...admin, processDuplication);
+router.patch('/duplications/:id', ...admin, editDuplication);
+router.post('/duplications/:id/publish', ...admin, publishDuplication);
 router.get('/', requireAuth, requireRole('administrator', 'coordinator'), listCourseOfferings);
 router.get('/:id/schedule', requireAuth, requireRole('administrator'), getCourseOfferingSchedule);
 router.get('/:id', requireAuth, requireRole('administrator'), getCourseOffering);

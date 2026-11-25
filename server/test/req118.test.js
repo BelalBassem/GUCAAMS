@@ -146,3 +146,21 @@ test('a student without an email is skipped', async (t) => {
   assert.equal(await warnIfProbationStreak(STUDENT), null);
   assert.equal(state.created.length, 0);
 });
+
+test('two Winter records do not form a streak when the intervening Spring is missing', () => {
+  assert.equal(probationStreak([rec(W25, 'F'), rec(W26, 'F')]), null);
+});
+
+test('an incomplete main semester breaks the streak even if a later semester is fully graded', () => {
+  assert.equal(probationStreak([rec(W25, 'F'), rec(S26, null, 'in-progress'), rec(W26, 'F')]), null);
+});
+
+test('a new two-semester streak after a gap is checked independently of old warning records', async (t) => {
+  const spring27 = term('Spring 2027', '2027-06-30Z');
+  const state = setup(t, { records: [rec(W25, 'F'), rec(W26, 'F'), rec(spring27, 'F')] });
+  const warning = await warnIfProbationStreak(STUDENT);
+  assert.equal(warning?.term, spring27._id);
+  assert.equal(warning?.previousTerm, W26._id);
+  assert.deepEqual(state.existsFilter.term.$in, [spring27._id, W26._id]);
+  assert.equal(outbox.length, 1);
+});

@@ -41,7 +41,7 @@ export default function OfferingDetailPage() {
   const { data: offering, isPending, error, refetch } = useQuery({ queryKey, queryFn: () => getOffering(offeringId), retry: false })
   const accounts = useQuery({ queryKey: ['instructor-accounts'], queryFn: getInstructorAccounts, enabled: dialog === 'edit' })
   const scheduleQuery = useQuery({ queryKey: ['offerings', 'schedule', offeringId], queryFn: () => getOfferingSchedule(offeringId), enabled: Boolean(offering), retry: false })
-  const listPath = offering ? `/offerings?term=${offering.termId}` : '/offerings'
+  const listPath = offering ? `/offerings?term=${offering.termId}${offering.duplicationBatchId ? `&duplication=${offering.duplicationBatchId}` : ''}` : '/offerings'
 
   // Every change returns the offering; the list is refreshed too.
   const change = useMutation({
@@ -129,11 +129,13 @@ export default function OfferingDetailPage() {
         ]}
         actions={
           <>
-            <Button variant="danger-quiet" icon="trash" disabledReason={locked} onClick={() => openDialog('delete')}>
+            <Button variant="danger-quiet" icon="trash" disabledReason={locked ?? (offering.duplicationBatchId ? 'This offering belongs to a duplication batch' : undefined)} onClick={() => openDialog('delete')}>
               Delete offering
             </Button>
             {published ? (
               <Button onClick={() => openDialog('unpublish')}>Unpublish</Button>
+            ) : offering.duplicationBatchId ? (
+              <Button to={listPath}>Review duplication</Button>
             ) : (
               <Button
                 variant="primary"

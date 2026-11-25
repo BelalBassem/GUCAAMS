@@ -13,7 +13,7 @@ import { formatDateTime, formatMoney } from '../../utils/formatters.js'
 import { EXTRA_HOURS_DECISION, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS, STATUS_META } from '../../utils/statuses.js'
 import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 
-const FILTER_KEYS = ['search', 'status', 'advisorId', 'settlementOption', 'settlementStatus']
+const FILTER_KEYS = ['search', 'status', 'advisorId', 'settlementOption', 'settlementStatus', 'cancellationStatus']
 const DECISIONS = [EXTRA_HOURS_DECISION.PENDING, EXTRA_HOURS_DECISION.APPROVED, EXTRA_HOURS_DECISION.REJECTED]
 const label = (value) => STATUS_META[value]?.label ?? value
 const optionLabel = (value) => SETTLEMENT_OPTIONS.find((option) => option.value === value)?.label ?? value
@@ -110,7 +110,15 @@ export default function ExtraHoursRequestsPage() {
         </span>
       ),
     },
-    { key: 'status', header: 'Decision', render: (row) => <StatusBadge status={row.status} /> },
+    {
+      key: 'status', header: 'Decision', render: (row) => (
+        <span className="flex flex-col items-start gap-1">
+          <StatusBadge status={row.status} />
+          {row.cancellation?.status ? <span className="text-caption">Cancellation {label(row.cancellation.status).toLowerCase()}</span> : null}
+          {row.financialReviewAttempts?.length ? <span className="text-caption">Card payment needs financial review</span> : null}
+        </span>
+      ),
+    },
     { key: 'settlement', header: 'Settlement', render: (row) => <Settlement row={row} /> },
     { key: 'submittedAt', header: 'Submitted', mono: true, render: (row) => formatDateTime(row.submittedAt, '—') },
   ]
@@ -129,6 +137,7 @@ export default function ExtraHoursRequestsPage() {
           { key: 'status', label: 'Decision', options: DECISIONS.map((value) => ({ value, label: label(value) })) },
           { key: 'settlementOption', label: 'Settlement option', options: SETTLEMENT_OPTIONS },
           { key: 'settlementStatus', label: 'Settlement status', options: Object.values(SETTLEMENT_STATUS).map((value) => ({ value, label: label(value) })) },
+          { key: 'cancellationStatus', label: 'Cancellation status', options: DECISIONS.map((value) => ({ value, label: label(value) })) },
         ]}
         values={filters}
         onChange={(key, value) => setFilters({ [key]: value })}

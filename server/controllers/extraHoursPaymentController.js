@@ -110,6 +110,7 @@ const gatewayReturnBody = Joi.object({
 }).unknown(false);
 
 const GATEWAY_RESULTS = {
+  BLOCKED: (out) => [409, { error: out.block.message, code: out.block.code, charge: out.charge }],
   PAID: (out) => [200, { charge: out.charge, receiptId: out.receiptId }],
   PENDING: (out) => [202, { status: 'PENDING', charge: out.charge, expiresAt: out.expiresAt }],
   FAILED: (out) => [402, { error: 'The gateway payment failed. You can try again or choose another option.', code: 'PAYMENT_FAILED', charge: out.charge }],

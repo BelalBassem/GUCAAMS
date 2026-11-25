@@ -6,7 +6,7 @@ import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
 import WalletTransaction from '../models/walletTransactionModel.js';
 import OfferingTermLock from '../models/offeringTermLockModel.js';
-import { payMyCharge, returnFromGateway } from '../controllers/extraHoursPaymentController.js';
+import { deferMyCharge, payMyCharge, returnFromGateway } from '../controllers/extraHoursPaymentController.js';
 
 // Run with: node --import ./test/noDatabase.js --test test/req93.test.js
 // #93 retry a failed or cancelled third-party gateway payment. The whole flow runs
@@ -248,4 +248,83 @@ test('#93 - a deferred charge that staff cancelled cannot be retried', async (t)
   assert.equal(res.statusCode, 409);
   assert.equal(res.body.code, 'CHARGE_CANCELLED');
   assert.equal(state.intentions.length, 0);
+});
+
+test('pending and approved request cancellations block every settlement choice before creating a charge', async (t) => {
+  const state = world(t);
+  for (const [status, code] of [['PENDING', 'CANCELLATION_PENDING'], ['APPROVED', 'REQUEST_CANCELLED']]) {
+    state.request.cancellation = { status };
+    for (const settle of [payFromWallet, startGateway, () => run(deferMyCharge, {})]) {
+      const response = await settle();
+      assert.equal(response.statusCode, 409);
+      assert.equal(response.body.code, code);
+    }
+    assert.equal(state.charge, null);
+    assert.equal(state.walletBalance, 5000);
+    assert.equal(state.intentions.length, 0);
+    assert.equal(state.request.isPaid, false);
+  }
+});
+
+test('a rejected cancellation restores retry after a failed checkout', async (t) => {
+  const state = world(t);
+  await startGateway();
+  state.results[lastReference(state)] = 'declined';
+  assert.equal((await checkReturn()).body.code, 'PAYMENT_FAILED');
+  state.request.cancellation = { status: 'PENDING' };
+  assert.equal((await startGateway()).body.code, 'CANCELLATION_PENDING');
+  assert.equal(state.charge.attempts.length, 1);
+  state.request.cancellation.status = 'REJECTED';
+  assert.equal((await startGateway()).statusCode, 200);
+  assert.equal(state.charge.attempts.length, 2);
+});
+
+test('a late verified card payment is saved once for review without settling or activating hours', async (t) => {
+  const state = world(t);
+  await startGateway();
+  t.mock.timers.setTime(T0 + 31 * MINUTE);
+  assert.equal((await checkReturn()).body.code, 'PAYMENT_CANCELLED');
+  const reference = lastReference(state);
+  state.request.cancellation = { status: 'PENDING' };
+
+  // A status check on an unpaid attempt also respects the hold.
+  assert.equal((await checkReturn()).body.code, 'CANCELLATION_PENDING');
+  state.results[reference] = 'approved';
+  const result = await checkReturn();
+  assert.equal(result.statusCode, 409);
+  assert.equal(result.body.code, 'PAYMENT_REVIEW_REQUIRED');
+  assert.equal(result.body.charge.settlementBlock.code, 'PAYMENT_REVIEW_REQUIRED');
+  assert.equal(state.charge.attempts.length, 1);
+  assert.equal(state.charge.attempts[0].status, 'SUCCEEDED');
+  assert.equal(state.charge.attempts[0].requiresFinancialReview, true);
+  assert.equal(String(state.charge.attempts[0].gatewayTransactionId), '500');
+  assert.equal(state.charge.settlementStatus, 'CANCELLED');
+  assert.equal(state.charge.receipt, null);
+  assert.equal(state.request.isPaid, false);
+  assert.equal(state.request.hoursActivated, undefined);
+
+  const writes = ExtraHoursCharge.findOneAndUpdate.mock.callCount();
+  t.mock.timers.setTime(T0 + 32 * MINUTE);
+  assert.equal((await checkReturn({ transactionId: '500' })).body.code, 'PAYMENT_REVIEW_REQUIRED');
+  assert.equal(ExtraHoursCharge.findOneAndUpdate.mock.callCount(), writes);
+  state.request.cancellation.status = 'REJECTED';
+  assert.equal((await startGateway()).body.code, 'PAYMENT_REVIEW_REQUIRED');
+  assert.equal((await payFromWallet()).body.code, 'PAYMENT_REVIEW_REQUIRED');
+  assert.equal((await run(deferMyCharge, {})).body.code, 'PAYMENT_REVIEW_REQUIRED');
+  assert.equal(state.walletBalance, 5000);
+  assert.equal(state.intentions.length, 1);
+});
+
+test('an approved cancellation stays cancelled if Paymob captures the abandoned attempt', async (t) => {
+  const state = world(t);
+  await startGateway();
+  t.mock.timers.setTime(T0 + 31 * MINUTE);
+  state.request.cancellation = { status: 'APPROVED' };
+  state.results[lastReference(state)] = 'approved';
+  const result = await checkReturn({ transactionId: '500' });
+  assert.equal(result.statusCode, 409);
+  assert.equal(result.body.code, 'PAYMENT_REVIEW_REQUIRED');
+  assert.equal(result.body.charge.settlementStatus, 'CANCELLED');
+  assert.equal(state.request.isPaid, false);
+  assert.equal(state.charge.receipt, null);
 });

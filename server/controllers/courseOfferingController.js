@@ -53,6 +53,7 @@ export function serializeOffering(offering, course, term) {
     })),
     publicationStatus: document.publicationStatus,
     electiveBlock: document.electiveBlock ?? null,
+    ...(document.duplicationBatch ? { duplicationBatchId: String(document.duplicationBatch) } : {}),
     ...(deriveTermDetails(term?.name) ?? { season: null, academicYear: null }),
     timezone: 'Africa/Cairo',
   };
@@ -184,6 +185,7 @@ export async function deleteCourseOffering(req, res, next) {
       const offering = await CourseOffering.findById(req.params.id).session(session);
       if (!offering) fail(404, 'Offering not found');
       if (offering.publicationStatus !== 'draft') fail(409, 'Unpublish the offering before deleting it');
+      if (offering.duplicationBatch) fail(409, 'This offering is part of an unpublished duplication batch');
       const blocker = await offeringReferenceBlocker(offering, session);
       if (blocker) fail(409, blocker);
       await CourseOffering.deleteOne({ _id: offering._id }, { session });
