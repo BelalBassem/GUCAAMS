@@ -5,7 +5,7 @@ import AcademicTerm from '../models/termModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import { createCheckout, findTransactionByReference, getTransaction } from '../config/paymentGateway.js';
-import { debitWallet } from './walletService.js';
+import { creditWallet, debitWallet } from './walletService.js';
 import { settlementBlockOf, settlementOf } from '../config/extraHoursSettlement.js';
 
 // Extra-hours settlement (Mariam, #88, #90-#94, #97-#102). The charge for an approved
@@ -508,5 +508,75 @@ export async function deferToNextInstallment(requestId, student, now = new Date(
     );
     if (activated.modifiedCount !== 1) throw alreadyChosen();
     return { charge: toChargeView(request, settled), receiptId: settled.receipt.number };
+  });
+}
+
+// #102: staff reverse the charge of a request whose cancellation the Coordinator
+// approved. Mazen's approval (POST /api/extra-hours-requests/:id/cancel-request/approve)
+// already removed the courses and slots and deactivated the hours; this settles the money.
+// A PAID charge is refunded to the student's wallet whatever the payment method; a
+// deferred charge is cancelled and no money moves (Mariam, 26 Nov 2026). Each reversal
+// is recorded once on the charge and nothing is deleted. isPaid/paidAt/paymentReference
+// stay set as the record that the money was received.
+const staffSnapshot = (user) => ({ user: user._id, fullName: user.fullName, email: user.email, role: user.role });
+const recordNotFound = () => paymentError(404, 'RECORD_NOT_FOUND', 'Financial record not found');
+
+async function reverseUnderTermLock(recordId, work) {
+  const initial = await ExtraHoursRequest.findOne({ _id: recordId }).select('academicTerm').lean();
+  if (!initial) throw recordNotFound();
+  return withOfferingTermTransaction(idOf(initial.academicTerm), async (session) => {
+    const request = await ExtraHoursRequest.findOne({ _id: recordId }).session(session).lean();
+    const charge = request && await ExtraHoursCharge.findOne({ request: request._id }).session(session).lean();
+    // As in #101, a request with no payment choice has no financial record.
+    if (!charge || charge.settlementStatus === 'AWAITING_PAYMENT_CHOICE') throw recordNotFound();
+    if (request.status !== 'APPROVED' || request.cancellation?.status !== 'APPROVED') {
+      throw paymentError(409, 'CANCELLATION_NOT_APPROVED',
+        'An extra-hours cancellation request must be approved by the Coordinator before refunding or cancelling this charge.');
+    }
+    const result = await work({ charge, session });
+    // Already false after the cancellation approval; repeated so a reversal never leaves the hours active.
+    await ExtraHoursRequest.updateOne({ _id: request._id }, { $set: { hoursActivated: false } }, { session });
+    return result;
+  }, { lockCurriculum: true });
+}
+
+// POST /api/financial-records/:recordId/refund. The wallet credit, the REFUNDED status
+// and the reversal commit together; the compare-and-set on PAID lets only one refund win.
+export async function refundCharge(recordId, staff, note, now = new Date()) {
+  return reverseUnderTermLock(recordId, async ({ charge, session }) => {
+    if (charge.settlementStatus === 'REFUNDED') throw paymentError(409, 'ALREADY_REFUNDED', 'This charge was already refunded.');
+    if (charge.settlementStatus !== 'PAID') {
+      throw paymentError(409, 'NOT_REFUNDABLE', 'Only a paid charge can be refunded.', { settlementStatus: charge.settlementStatus });
+    }
+    const { transaction } = await creditWallet({
+      userId: charge.student, amount: charge.totalAmount,
+      description: `Refund of extra-hours payment (${charge.transactionReference})`,
+      referenceId: charge.transactionReference, relatedType: 'EXTRA_HOURS_CHARGE', relatedId: charge._id,
+    }, session);
+    const refunded = await ExtraHoursCharge.findOneAndUpdate({ _id: charge._id, settlementStatus: 'PAID' }, {
+      $set: { settlementStatus: 'REFUNDED' },
+      $push: { reversals: { kind: 'REFUND', amount: charge.totalAmount, note, by: staffSnapshot(staff), at: now, walletTransactionId: transaction._id } },
+    }, { session, returnDocument: 'after', runValidators: true });
+    if (!refunded) throw paymentError(409, 'ALREADY_REFUNDED', 'This charge was already refunded.');
+    return refunded;
+  });
+}
+
+// POST /api/financial-records/:recordId/cancel. The deferred amount is no longer owed:
+// the charge becomes CANCELLED (option stays NEXT_INSTALLMENT) and the wallet is not touched.
+export async function cancelDeferredCharge(recordId, staff, note, now = new Date()) {
+  return reverseUnderTermLock(recordId, async ({ charge, session }) => {
+    if (charge.settlementStatus === 'CANCELLED' && charge.settlementOption === 'NEXT_INSTALLMENT') {
+      throw paymentError(409, 'ALREADY_CANCELLED', 'This deferred charge was already cancelled.');
+    }
+    if (charge.settlementStatus !== 'DEFERRED_TO_NEXT_INSTALLMENT') {
+      throw paymentError(409, 'NOT_CANCELLABLE', 'Only an unpaid deferred charge can be cancelled.', { settlementStatus: charge.settlementStatus });
+    }
+    const cancelled = await ExtraHoursCharge.findOneAndUpdate({ _id: charge._id, settlementStatus: 'DEFERRED_TO_NEXT_INSTALLMENT' }, {
+      $set: { settlementStatus: 'CANCELLED' },
+      $push: { reversals: { kind: 'CANCELLATION', amount: charge.totalAmount, note, by: staffSnapshot(staff), at: now, walletTransactionId: null } },
+    }, { session, returnDocument: 'after', runValidators: true });
+    if (!cancelled) throw paymentError(409, 'ALREADY_CANCELLED', 'This deferred charge was already cancelled.');
+    return cancelled;
   });
 }
