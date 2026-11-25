@@ -10,28 +10,12 @@ import Skeleton from '../../components/ui/Skeleton.jsx'
 import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { getStudentSchedule } from '../../services/scheduleService.js'
-import { cn } from '../../utils/cn.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 import { statusLabel } from '../../utils/statuses.js'
 import { SESSION_TYPE_LABELS, dayLabel, findClashes, totalCreditHours, weekSummary } from '../../utils/timetable.js'
 
-const WHO_SEES_WHAT = [
-  ['Advisor, Coordinator', 'Draft and later'],
-  ['Administrator', 'Read-only'],
-  ['Student', 'Review-ready or processed'],
-]
-
 const sessionName = (session) => [session.code, SESSION_TYPE_LABELS[session.type], session.group].filter(Boolean).join(' ')
-
-function Fact({ label, mono = false, children }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-2">
-      <dt className="text-small text-ink-muted">{label}</dt>
-      <dd className={cn('text-right text-small font-medium text-ink-strong', mono && 'font-mono')}>{children}</dd>
-    </div>
-  )
-}
 
 /**
  * Schedule tab of the student detail hub: the student's weekly timetable as
@@ -47,9 +31,9 @@ export default function StudentScheduleTab({ student }) {
 
   if (isPending) {
     return (
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_280px]" aria-busy="true" aria-label={`Loading ${firstName}'s schedule`}>
+      <div className="flex flex-col gap-3" aria-busy="true" aria-label={`Loading ${firstName}'s schedule`}>
+        <Skeleton className="h-6 w-64" />
         <Skeleton className="h-130 w-full rounded-lg" />
-        <Skeleton className="h-60 w-full rounded-lg" />
       </div>
     )
   }
@@ -101,84 +85,45 @@ export default function StudentScheduleTab({ student }) {
   const week = weekSummary(schedule.sessions)
   const creditHours = totalCreditHours(schedule.courses)
 
+  const summary = [
+    schedule.group ? { label: 'Study group', value: schedule.group, mono: true } : null,
+    { label: 'Courses', value: schedule.courses.length, mono: true },
+    creditHours == null ? null : { label: 'Credit hours', value: creditHours, mono: true },
+    { label: 'Sessions', value: week.sessions, mono: true },
+    { label: week.daysOff.length > 1 ? 'Days off' : 'Day off', value: week.daysOff.join(', ') || 'None' },
+    { label: 'Earliest start', value: week.earliestStart, mono: true },
+    { label: 'Latest finish', value: week.latestFinish, mono: true },
+  ].filter(Boolean)
+
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
-      <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-section font-semibold text-ink-strong">{term ? `${term} schedule` : 'Schedule'}</h2>
-            <StatusBadge status={schedule.status} />
-            {user.role === ROLES.ADMINISTRATOR ? (
-              <Badge tone="outline" dot={false}>
-                Read-only
-              </Badge>
-            ) : null}
-          </div>
-          {schedule.updatedAt ? (
-            <span className="text-small text-ink-muted">
-              Saved{schedule.updatedBy ? ` by ${schedule.updatedBy}` : ''}, {formatDateTime(schedule.updatedAt)}
-            </span>
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-section font-semibold text-ink-strong">{term ? `${term} schedule` : 'Schedule'}</h2>
+          <StatusBadge status={schedule.status} />
+          {user.role === ROLES.ADMINISTRATOR ? (
+            <Badge tone="outline" dot={false}>
+              Read-only
+            </Badge>
           ) : null}
         </div>
-        {clashes.map((clash) => (
-          <Alert key={`${clash.day}-${clash.slot}`} tone="danger" title={`Clash on ${dayLabel(clash.day)}, slot ${clash.slot}.`}>
-            {clash.sessions.map(sessionName).join(' and ')} overlap.
-          </Alert>
-        ))}
-        <WeeklyTimetable sessions={schedule.sessions} label={`${student.fullName}'s schedule for ${termText}`} />
+        {schedule.updatedAt ? (
+          <span className="text-small text-ink-muted">
+            Saved{schedule.updatedBy ? ` by ${schedule.updatedBy}` : ''}, {formatDateTime(schedule.updatedAt)}
+          </span>
+        ) : null}
       </div>
-
-      <aside className="flex min-w-0 flex-col gap-5">
-        {isAdvising && !schedule.visibleToStudent ? (
-          <Alert tone="locked" icon="eye" title={`${firstName} can't see this yet.`}>
-            A draft stays hidden from the student until it is Ready for Student Review.
-          </Alert>
-        ) : null}
-        <Card>
-          <Card.Header title="Summary" />
-          <Card.Body dense className="py-2">
-            <dl className="divide-y divide-line">
-              {schedule.group ? (
-                <Fact label="Study group" mono>
-                  {schedule.group}
-                </Fact>
-              ) : null}
-              <Fact label="Courses" mono>
-                {schedule.courses.length}
-              </Fact>
-              {creditHours == null ? null : (
-                <Fact label="Credit hours" mono>
-                  {creditHours}
-                </Fact>
-              )}
-              <Fact label="Sessions" mono>
-                {week.sessions}
-              </Fact>
-              <Fact label={week.daysOff.length > 1 ? 'Days off' : 'Day off'}>{week.daysOff.join(', ') || 'None'}</Fact>
-              <Fact label="Earliest start" mono>
-                {week.earliestStart}
-              </Fact>
-              <Fact label="Latest finish" mono>
-                {week.latestFinish}
-              </Fact>
-            </dl>
-          </Card.Body>
-        </Card>
-        {isAdvising ? (
-          <Card>
-            <Card.Header title="Who sees what" />
-            <Card.Body dense className="py-2">
-              <dl className="divide-y divide-line">
-                {WHO_SEES_WHAT.map(([who, what]) => (
-                  <Fact key={who} label={who}>
-                    {what}
-                  </Fact>
-                ))}
-              </dl>
-            </Card.Body>
-          </Card>
-        ) : null}
-      </aside>
+      {isAdvising && !schedule.visibleToStudent ? (
+        <Alert tone="locked" icon="eye" title={`${firstName} can't see this yet.`}>
+          A draft stays hidden from the student until it is Ready for Student Review.
+        </Alert>
+      ) : null}
+      {clashes.map((clash) => (
+        <Alert key={`${clash.day}-${clash.slot}`} tone="danger" title={`Clash on ${dayLabel(clash.day)}, slot ${clash.slot}.`}>
+          {clash.sessions.map(sessionName).join(' and ')} overlap.
+        </Alert>
+      ))}
+      <WeeklyTimetable sessions={schedule.sessions} summary={summary} label={`${student.fullName}'s schedule for ${termText}`} />
     </div>
   )
 }

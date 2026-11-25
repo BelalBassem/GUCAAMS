@@ -1,191 +1,79 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { isSimpleView, useSimpleView } from '../../context/simpleView.js'
+import { cn } from '../../utils/cn.js'
 
-// Vessel geometry, in viewBox units.
-const W = 220
-const H = 236
-const X0 = 20
-const X1 = 104
-const Y0 = 10
-const Y1 = 226
-const reducedMotion = () => isSimpleView() || window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-// A number that counts to its new value (about 400 ms) when it changes. The
-// first value shows as is. State changes only from animation frames.
-function CountUp({ value }) {
-  const [counting, setCounting] = useState(null)
-  const last = useRef(value)
-  useEffect(() => {
-    const start = last.current
-    last.current = value
-    if (typeof value !== 'number' || typeof start !== 'number' || start === value || reducedMotion()) return undefined
-    const t0 = performance.now()
-    let frame = 0
-    const step = (now) => {
-      const p = Math.min(1, (now - t0) / 420)
-      setCounting(p < 1 ? Math.round(start + (value - start) * (1 - (1 - p) ** 3)) : null)
-      if (p < 1) frame = requestAnimationFrame(step)
-    }
-    frame = requestAnimationFrame(step)
-    return () => {
-      cancelAnimationFrame(frame)
-      setCounting(null)
-    }
-  }, [value])
-  return counting ?? value ?? 'Unconfigured'
-}
-
-// The level eases to the server's new total, with one short ripple on top that
-// settles. Between changes nothing moves.
-function useLevel(target) {
-  const [moving, setMoving] = useState(null)
-  const shown = useRef(target)
-  useEffect(() => {
-    const from = shown.current
-    if (from === target || reducedMotion()) {
-      shown.current = target
-      return undefined
-    }
-    const t0 = performance.now()
-    let frame = 0
-    const step = (now) => {
-      const p = Math.min(1, (now - t0) / 520)
-      const settle = Math.min(1, (now - t0) / 1100)
-      shown.current = from + (target - from) * (1 - (1 - p) ** 3)
-      setMoving(settle < 1 ? { value: shown.current, ripple: 3.5 * (1 - settle), phase: now / 160 } : null)
-      if (settle < 1) frame = requestAnimationFrame(step)
-    }
-    frame = requestAnimationFrame(step)
-    return () => {
-      cancelAnimationFrame(frame)
-      shown.current = target
-      setMoving(null)
-    }
-  }, [target])
-  return moving ?? { value: target, ripple: 0, phase: 0 }
-}
+const SIZE = 132
+const STROKE = 12
+const RADIUS = (SIZE - STROKE) / 2
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS
 
 /**
- * The builder's credit hours as a vessel marked with the student's own limits
- * (idea 8), above the same six numbers as text.
+ * The builder's credit hours as a ring: the selected hours out of the hours
+ * allowed, then the same as three numbers. Extra-hour details live on the
+ * Extra Hours tab, not here.
  *
- * credit: the server's creditHours { selected, standard, base, allowed, extra,
- *   unpaidExtra, remaining } (config/advisingEligibility.js creditSummary).
- * bachelor: a bachelor-project term, where only funded extra hours count.
+ * credit: the server's creditHours { selected, allowed, remaining, ... }
+ *   (config/advisingEligibility.js creditSummary).
+ * bachelor: a bachelor-project term, where only funded extra hours are allowed.
  *
- * Graphite fills up to the allowance, hatched ember is paid extra hours, and
- * crimson is anything over what is allowed. It shows only what the server
- * returned, so the level moves only after the server confirmed a change.
- * In Simple view (context/simpleView.js) it is only the numbers, as before
- * the gauge, and nothing counts or moves.
+ * Graphite fills up to what is allowed; anything over turns the ring crimson.
+ * Nothing moves, so it is the same in Simple view.
  */
 export default function CreditGauge({ credit, bachelor = false }) {
-  const patternId = useId()
-  const clipId = useId()
-  // base is the student's own allowance (lower on probation); older responses send only standard.
-  const baseAllowance = credit?.base ?? credit?.standard
-  const configured = credit && credit.allowed != null && baseAllowance != null
-  const selected = credit?.selected ?? 0
-  const level = useLevel(selected)
-  const simple = useSimpleView()
-
-  const numbers = credit ? (
-    <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-small">
-      {[
-        ['Selected', credit.selected],
-        ['Standard', credit.standard],
-        ['Currently allowed', credit.allowed],
-        ['Activated extra', credit.extra],
-        ['Approved, awaiting payment', credit.unpaidExtra ?? 0],
-        ['Remaining', credit.remaining],
-      ].map(([label, value]) => (
-        <div key={label}>
-          <dt className="text-ink-muted">{label}</dt>
-          <dd className="font-mono text-section font-semibold">
-            <CountUp value={value} />
-          </dd>
-        </div>
-      ))}
-    </dl>
-  ) : null
-  if (!configured) return numbers
-  const overBy = selected - credit.allowed
-  const overNote =
-    overBy > 0 ? (
-      <p className="mt-2 rounded-md bg-crimson-50 px-3 py-2 text-small text-crimson-ink">
-        {overBy} {overBy === 1 ? 'hour' : 'hours'} over the {credit.allowed} allowed.
-      </p>
-    ) : null
-  if (simple) {
-    return (
-      <div>
-        {overNote}
-        {numbers}
-      </div>
-    )
-  }
-
-  // In a bachelor-project term the allowance is 0: every hour is funded extra.
-  const allowance = bachelor ? 0 : baseAllowance
+  if (!credit) return null
+  const selected = credit.selected ?? 0
   const allowed = credit.allowed
-  const max = Math.max(34, allowed, selected) + 2
-  const perHour = (Y1 - Y0) / max
-  const y = (hours) => Y1 - hours * perHour
-  const value = level.value
-  const base = Math.min(value, allowance)
-  const extra = Math.max(0, Math.min(value, allowed) - allowance)
-  const over = Math.max(0, value - allowed)
-  const surface = over > 0 ? 'var(--color-crimson-600)' : extra > 0 ? `url(#${patternId})` : 'var(--color-graphite-600)'
-  const width = X1 - X0
-  let wave = ''
-  if (level.ripple > 0.05 && value > 0) {
-    const top = y(value)
-    wave = `M${X0} ${top}`
-    for (let x = X0; x <= X1; x += 6) wave += ` L${x} ${top + Math.sin(x / 14 + level.phase) * level.ripple}`
-    wave += ` L${X1} ${top + 6} L${X0} ${top + 6} Z`
-  }
-  // A dashed line across the vessel with its name beside it. Two close lines
-  // keep their names apart: the upper name moves up.
-  const gap = y(allowance) - y(allowed)
-  const lift = allowed > allowance && gap < 14 ? 14 - gap : 0
-  const mark = (hours, name, color, raise = 0) => (
-    <g>
-      <line x1={X0} x2={X1 + 8} y1={y(hours)} y2={y(hours)} stroke={color} strokeWidth="1.5" strokeDasharray="4 3" />
-      <text x={X1 + 13} y={y(hours) + 4 - raise} fontSize="11" fontWeight="600" fill={color}>
-        {name} · {hours} h
-      </text>
-    </g>
-  )
-  const summary = `${selected} of ${allowed} allowed credit hours selected${overBy > 0 ? `, ${overBy} over the limit` : ''}. Allowance ${allowance}${credit.extra ? `, ${credit.extra} activated extra hours` : ''}.`
+  const configured = allowed != null
+  const over = configured && selected > allowed
+  const share = configured ? (allowed > 0 ? Math.min(1, selected / allowed) : selected > 0 ? 1 : 0) : 0
+  const remaining = credit.remaining ?? (configured ? Math.max(0, allowed - selected) : null)
+  const summary = configured
+    ? `${selected} of ${allowed} allowed credit hours selected${over ? `, ${selected - allowed} over the limit` : ''}.`
+    : `${selected} credit hours selected. The allowance is not configured.`
 
   return (
-    <div>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={summary} className="mt-3 block w-full max-w-60 font-sans">
-        <defs>
-          <clipPath id={clipId}>
-            <rect x={X0} y={Y0} width={width} height={Y1 - Y0} rx="12" />
-          </clipPath>
-          <pattern id={patternId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="6" height="6" fill="var(--color-ember-600)" />
-            <rect width="2" height="6" fill="var(--color-ember-300)" />
-          </pattern>
-        </defs>
-        <rect x={X0} y={Y0} width={width} height={Y1 - Y0} rx="12" fill="var(--color-surface-sunken)" />
-        <g clipPath={`url(#${clipId})`}>
-          <rect x={X0} y={y(base)} width={width} height={base * perHour} fill="var(--color-graphite-600)" />
-          {extra > 0 ? <rect x={X0} y={y(allowance + extra)} width={width} height={extra * perHour} fill={`url(#${patternId})`} /> : null}
-          {over > 0 ? <rect x={X0} y={y(value)} width={width} height={over * perHour} fill="var(--color-crimson-600)" /> : null}
-          {wave ? <path d={wave} fill={surface} /> : null}
-        </g>
-        <rect x={X0} y={Y0} width={width} height={Y1 - Y0} rx="12" fill="none" stroke="var(--color-line-strong)" strokeWidth="2" />
-        {Array.from({ length: Math.floor(max / 2) + 1 }, (_, index) => index * 2).map((hours) => (
-          <line key={hours} x1={X0 - (hours % 4 ? 4 : 8)} x2={X0} y1={y(hours)} y2={y(hours)} stroke="var(--color-line-strong)" />
-        ))}
-        {allowance > 0 ? mark(allowance, 'Allowance', 'var(--color-ink-strong)') : null}
-        {allowed !== allowance ? mark(allowed, 'With extra', 'var(--color-ember-600)', lift) : null}
+    <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3">
+      <svg viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" aria-label={summary} className="size-33 shrink-0 font-sans">
+        <circle cx={SIZE / 2} cy={SIZE / 2} r={RADIUS} fill="none" stroke="var(--color-surface-muted)" strokeWidth={STROKE} />
+        {share > 0 ? (
+          <circle
+            cx={SIZE / 2}
+            cy={SIZE / 2}
+            r={RADIUS}
+            fill="none"
+            stroke={over ? 'var(--color-crimson-600)' : 'var(--color-graphite-900)'}
+            strokeWidth={STROKE}
+            strokeLinecap={share < 1 ? 'round' : 'butt'}
+            strokeDasharray={`${share * CIRCUMFERENCE} ${CIRCUMFERENCE}`}
+            transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`}
+          />
+        ) : null}
+        {/* "6 h", never a bare number: the numbers below are the ones to read (and to find in tests). */}
+        <text x="50%" y="48%" textAnchor="middle" className="fill-ink-strong font-mono text-[26px] font-semibold">
+          {`${selected} h`}
+        </text>
+        <text x="50%" y="66%" textAnchor="middle" className="fill-ink-muted text-[11px]">
+          {configured ? `of ${allowed} allowed` : 'selected'}
+        </text>
       </svg>
-      {overNote}
-      {numbers}
+      <div className="flex min-w-0 flex-col gap-2">
+        <dl className="grid grid-cols-3 gap-x-4 text-small">
+          {[
+            ['Selected', selected],
+            ['Allowed', configured ? allowed : 'Unconfigured'],
+            ['Remaining', remaining ?? 'Unknown'],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <dt className="text-ink-muted">{label}</dt>
+              <dd className={cn('font-mono text-section font-semibold', label === 'Remaining' && over ? 'text-crimson-ink' : 'text-ink-strong')}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {over ? (
+          <p className="rounded-md bg-crimson-50 px-3 py-2 text-small text-crimson-ink">
+            {selected - allowed} {selected - allowed === 1 ? 'hour' : 'hours'} over the {allowed} allowed.
+          </p>
+        ) : null}
+        {bachelor ? <p className="text-caption text-ink-muted">Bachelor-project term: only funded extra hours are allowed.</p> : null}
+      </div>
     </div>
   )
 }

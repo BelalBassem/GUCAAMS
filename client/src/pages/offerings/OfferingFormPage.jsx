@@ -99,7 +99,7 @@ export default function OfferingFormPage() {
     return (
       <>
         {header(null)}
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]" aria-busy="true" aria-label="Loading the form">
+        <div className="grid gap-5" aria-busy="true" aria-label="Loading the form">
           <Skeleton className="h-120 w-full rounded-lg" />
           <Skeleton className="h-64 w-full rounded-lg" />
         </div>
@@ -137,7 +137,7 @@ export default function OfferingFormPage() {
         </Alert>
       ) : null}
 
-      <form id={FORM_ID} noValidate onSubmit={submit} className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+      <form id={FORM_ID} noValidate onSubmit={submit} className="grid gap-5">
         <Card>
           <Card.Header title="Offering" description="Fields marked * are required." />
           <Card.Body className="flex flex-col gap-5">
@@ -214,12 +214,12 @@ export default function OfferingFormPage() {
           </Card.Body>
         </Card>
 
-        <aside className="flex min-w-0 flex-col gap-5 xl:col-start-2 xl:row-start-1">
+        <aside className="flex min-w-0 flex-col gap-5">
           <Card aria-live="polite">
             <Card.Header title="Selected course" actions={course ? <StatusBadge status={PUBLICATION_STATUS.UNPUBLISHED} /> : null} />
             <Card.Body>
               {course ? (
-                <dl className="grid grid-cols-2 gap-4">
+                <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
                   <Detail label="Code" mono>
                     {course.code}
                   </Detail>

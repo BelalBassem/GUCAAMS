@@ -80,8 +80,12 @@ export default function AppShell() {
   return (
     <div className={cn('flex min-h-screen flex-col lg:flex-row print:bg-white', hub ? 'relative z-10' : 'bg-canvas')}>
       {signpost && !simple ? null : (
-        <aside className="no-print hidden shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:w-sidebar">
-          <Sidebar />
+        // The dark column runs the full height of the page; the menu inside it
+        // stays in view while the page scrolls.
+        <aside className="no-print hidden shrink-0 bg-graphite-900 lg:block lg:w-sidebar">
+          <div className="lg:sticky lg:top-0 lg:h-screen">
+            <Sidebar />
+          </div>
         </aside>
       )}
       <NavDrawer open={navOpen} onDismiss={() => setNavOpen(false)} />

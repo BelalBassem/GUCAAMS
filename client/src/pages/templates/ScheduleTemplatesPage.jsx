@@ -9,6 +9,7 @@ import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Badge from '../../components/ui/Badge.jsx'
+import Icon from '../../components/ui/Icon.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
@@ -229,29 +230,39 @@ export default function ScheduleTemplatesPage() {
       <PageHeader
         breadcrumbs={BREADCRUMBS}
         title="Schedule Templates"
-        meta={[term ? `${term.name}, the active term` : null, cohort ? cohortName : null, 'Generated from the published course offerings of a major and semester']}
+        meta={[cohort ? cohortName : null]}
         actions={
-          cohort ? (
-            <Button
-              variant="danger-quiet"
-              icon="trash"
-              disabledReason={
-                loading || assignments.isPending
-                  ? 'Loading the schedules'
-                  : assigned.length
-                    ? 'Unassign the students of this cohort first'
-                    : templates.error || lectures.length || tutorials.length
-                      ? undefined
-                      : 'This cohort has no schedules to delete'
-              }
-              onClick={() => {
-                deletion.reset()
-                setDeleting(true)
-              }}
-            >
-              Delete cohort schedules
-            </Button>
-          ) : null
+          <>
+            {cohort ? (
+              <Button
+                variant="danger-quiet"
+                icon="trash"
+                disabledReason={
+                  loading || assignments.isPending
+                    ? 'Loading the schedules'
+                    : assigned.length
+                      ? 'Unassign the students of this cohort first'
+                      : templates.error || lectures.length || tutorials.length
+                        ? undefined
+                        : 'This cohort has no schedules to delete'
+                }
+                onClick={() => {
+                  deletion.reset()
+                  setDeleting(true)
+                }}
+              >
+                Delete cohort schedules
+              </Button>
+            ) : null}
+            {term ? (
+              // The active term, as a label rather than a control.
+              <span className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-md bg-stone-50 px-3 text-body font-semibold text-ink-strong">
+                <Icon name="calendar" />
+                {term.name}
+                <span className="sr-only">, the active term</span>
+              </span>
+            ) : null}
+          </>
         }
       />
 
@@ -294,16 +305,6 @@ export default function ScheduleTemplatesPage() {
         </Card>
       ) : (
         <>
-          {templates.data?.dayOffSummary?.targetDaysOff != null ? <Alert tone={templates.data.dayOffSummary.warnings?.length ? 'warning' : 'info'} title={tutorials.length ? semester >= 9 ? `Core timetable: ${templates.data.dayOffSummary.achievedDaysOff ?? 'pending'} days without core classes` : `Final schedules: ${templates.data.dayOffSummary.achievedDaysOff ?? 'pending'} teaching days off` : `Final schedule target: ${templates.data.dayOffSummary.targetDaysOff} teaching days off`}>
-            {semester >= 9 ? `${templates.data.dayOffSummary.targetDaysOff} days off are reserved. Electives may use the other empty days and free positions; the core meetings stay in place.` : 'Every tutorial in a lecture group shares its off days. All groups in this major and semester share the same number of days off.'} {templates.data.dayOffSummary.warnings?.join(' ')}
-          </Alert> : null}
-          {published ? (
-            <Alert tone="locked" icon="info" title="These schedules are published.">
-              Students were assigned to them, so they can no longer be changed. To start over, unassign every student, delete the cohort's schedules and generate them again.
-            </Alert>
-          ) : null}
-
-
           <section className="flex min-w-0 flex-col gap-3" aria-label="Lecture schedules">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex flex-col gap-0.5">
@@ -428,7 +429,7 @@ export default function ScheduleTemplatesPage() {
                   render: (row) => (
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="danger-quiet"
                       aria-label={`Unassign ${row.fullName}`}
                       onClick={() => {
                         unassignment.reset()
@@ -460,6 +461,12 @@ export default function ScheduleTemplatesPage() {
               }}
             />
           </section>
+
+          {published ? (
+            <Alert tone="locked" icon="info" title="These schedules are published.">
+              Students were assigned to them, so they can no longer be changed. To start over, unassign every student, delete the cohort's schedules and generate them again.
+            </Alert>
+          ) : null}
         </>
       )}
 

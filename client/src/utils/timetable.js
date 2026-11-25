@@ -164,9 +164,11 @@ export function daysOff(sessions = []) {
 }
 
 // A short signature of what a cell holds, used to mark differences in compare mode.
+// Each session counts by its own group (a lecture by its lecture group, a
+// tutorial or lab by its number), so a shared lecture is not marked as changed.
 export function cellSignature(sessions = []) {
   return sessions
-    .map((s) => `${s.courseId ?? s.code}|${s.type}|${s.group}|${s.groupNumber}|${s.tutorialNumber}|${s.labNumber}|${s.room}|${s.weekPattern}`)
+    .map((s) => `${s.courseId ?? s.code}|${s.type}|${sessionGroup(s)}|${s.room}|${s.weekPattern}`)
     .sort()
     .join(';')
 }

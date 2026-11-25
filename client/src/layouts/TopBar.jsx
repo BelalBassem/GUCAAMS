@@ -1,6 +1,5 @@
 import { Suspense, lazy } from 'react'
 import { Link } from 'react-router-dom'
-import SimpleViewToggle from '../components/SimpleViewToggle.jsx'
 import SlowNetworkNotice from '../components/SlowNetworkNotice.jsx'
 import Avatar from '../components/ui/Avatar.jsx'
 import Button from '../components/ui/Button.jsx'
@@ -33,7 +32,7 @@ const NotificationBell = lazy(() => import('../pages/account/NotificationBell.js
 const UserMenu = lazy(() => import('../pages/account/UserMenu.jsx').then((m) => ({ default: m.default ?? FallbackUserMenu })))
 
 // The role is shown once, under the name in the user menu. The Simple view
-// switch (context/simpleView.js) sits before the bell, for every role.
+// switch (context/simpleView.js) is an item of the user menu, for every role.
 // onMenu opens the navigation drawer below the lg breakpoint (AppShell).
 export default function TopBar({ onMenu }) {
   return (
@@ -43,7 +42,6 @@ export default function TopBar({ onMenu }) {
         <SlowNetworkNotice />
       </div>
       <div className="relative flex items-center gap-1.5">
-        <SimpleViewToggle className="mr-1.5" />
         <Suspense fallback={null}>
           <NotificationBell />
         </Suspense>

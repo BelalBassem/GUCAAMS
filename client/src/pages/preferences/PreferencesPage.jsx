@@ -6,7 +6,6 @@ import Alert from '../../components/ui/Alert.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
-import Field from '../../components/ui/Field.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import Select from '../../components/ui/Select.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
@@ -48,30 +47,33 @@ function DaysCard({ days, locked, onChange }) {
   return (
     <Card>
       <Card.Header title="Days" actions={<span className="text-small text-ink-muted">One choice per day · at most {MAX_DAYS_OFF} days off</span>} />
-      <Card.Body dense className="py-1">
-        <div className="divide-y divide-line">
+      <Card.Body>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
           {DAYS.map((day) => (
-            <div key={day.key} role="group" aria-label={day.label} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+            <div
+              key={day.key}
+              role="group"
+              aria-label={day.label}
+              className={cn('flex flex-col gap-2 rounded-md border p-3', days[day.key] === DAY_CHOICES.DAY_OFF ? 'border-ink-strong' : 'border-line')}
+            >
               <span className="text-body font-medium text-ink-strong">{day.label}</span>
-              <span className="flex flex-wrap gap-2">
-                {DAY_CHOICE_OPTIONS.map((option) => {
-                  const pressed = days[day.key] === option.value
-                  const full = option.value === DAY_CHOICES.DAY_OFF && !pressed && daysOff >= MAX_DAYS_OFF
-                  return (
-                    <ToggleChip
-                      key={option.value}
-                      icon={option.icon}
-                      pressed={pressed}
-                      disabled={locked}
-                      disabledReason={full && !locked ? `You can ask for at most ${MAX_DAYS_OFF} days off` : undefined}
-                      className="w-24"
-                      onChange={(next) => onChange(day.key, next ? option.value : null)}
-                    >
-                      {option.label}
-                    </ToggleChip>
-                  )
-                })}
-              </span>
+              {DAY_CHOICE_OPTIONS.map((option) => {
+                const pressed = days[day.key] === option.value
+                const full = option.value === DAY_CHOICES.DAY_OFF && !pressed && daysOff >= MAX_DAYS_OFF
+                return (
+                  <ToggleChip
+                    key={option.value}
+                    icon={option.icon}
+                    pressed={pressed}
+                    disabled={locked}
+                    disabledReason={full && !locked ? `You can ask for at most ${MAX_DAYS_OFF} days off` : undefined}
+                    className="w-full"
+                    onChange={(next) => onChange(day.key, next ? option.value : null)}
+                  >
+                    {option.label}
+                  </ToggleChip>
+                )
+              })}
             </div>
           ))}
         </div>
@@ -80,20 +82,32 @@ function DaysCard({ days, locked, onChange }) {
   )
 }
 
-function TimeRangesCard({ ranges, locked, showErrors, onAdd, onChange, onRemove }) {
+// A titled part of a card that has several.
+function Part({ title, actions, children }) {
   return (
-    <Card>
-      <Card.Header
-        title="Time of day"
-        actions={
-          locked ? null : (
-            <Button size="sm" icon="plus" disabledReason={ranges.length >= SLOTS.length ? `You can add at most ${SLOTS.length} time ranges` : undefined} onClick={onAdd}>
-              Add time range
-            </Button>
-          )
-        }
-      />
-      <Card.Body className="flex flex-col gap-3">
+    <section className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-h-7.5 flex-wrap items-center justify-between gap-2">
+        <h3 className="text-small font-semibold text-ink-strong">{title}</h3>
+        {actions}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function TimeRanges({ ranges, locked, showErrors, onAdd, onChange, onRemove }) {
+  return (
+    <Part
+      title="Time of day"
+      actions={
+        locked ? null : (
+          <Button size="sm" icon="plus" disabledReason={ranges.length >= SLOTS.length ? `You can add at most ${SLOTS.length} time ranges` : undefined} onClick={onAdd}>
+            Add time range
+          </Button>
+        )
+      }
+    >
+      <div className="flex flex-col gap-3">
         {ranges.length ? (
           ranges.map((range, index) => {
             const invalid = !isValidRange(range)
@@ -102,7 +116,7 @@ function TimeRangesCard({ ranges, locked, showErrors, onAdd, onChange, onRemove 
             const errorId = `${range.id}-error`
             return (
               <div key={range.id} role="group" aria-label={`Time range ${index + 1}`} className="flex flex-col gap-1.5">
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="flex gap-1.5">
                     {RANGE_KIND_OPTIONS.map((option) => (
                       <ToggleChip key={option.value} pressed={range.kind === option.value} disabled={locked} onChange={() => onChange(range.id, { kind: option.value })}>
@@ -112,7 +126,7 @@ function TimeRangesCard({ ranges, locked, showErrors, onAdd, onChange, onRemove 
                   </span>
                   <Select
                     aria-label="From"
-                    className="w-28 font-mono"
+                    className="w-24 font-mono"
                     options={FROM_OPTIONS}
                     value={range.from}
                     invalid={Boolean(error)}
@@ -123,7 +137,7 @@ function TimeRangesCard({ ranges, locked, showErrors, onAdd, onChange, onRemove 
                   <span className="text-ink-muted">to</span>
                   <Select
                     aria-label="To"
-                    className="w-28 font-mono"
+                    className="w-24 font-mono"
                     options={TO_OPTIONS}
                     value={range.to}
                     invalid={Boolean(error)}
@@ -131,9 +145,9 @@ function TimeRangesCard({ ranges, locked, showErrors, onAdd, onChange, onRemove 
                     disabled={locked}
                     onChange={(event) => onChange(range.id, { to: event.target.value, touched: true })}
                   />
-                  <span className="flex-1 text-small text-ink-muted">{invalid ? '' : slotSpan(range)}</span>
                   {locked ? null : <Button variant="ghost" icon="trash" iconOnly aria-label={`Remove time range ${index + 1}`} onClick={() => onRemove(range.id)} />}
                 </div>
+                {invalid ? null : <span className="text-caption text-ink-muted">{slotSpan(range)}</span>}
                 {error ? (
                   <p id={errorId} className="flex items-start gap-1.5 text-caption text-crimson-ink">
                     <Icon name="alert-circle" size={14} className="mt-px" />
@@ -146,8 +160,8 @@ function TimeRangesCard({ ranges, locked, showErrors, onAdd, onChange, onRemove 
         ) : (
           <p className="text-small text-ink-muted">{locked ? 'No time ranges were added.' : 'No time ranges yet. Add one to prefer or avoid part of the day.'}</p>
         )}
-      </Card.Body>
-    </Card>
+      </div>
+    </Part>
   )
 }
 
@@ -155,11 +169,15 @@ function RankCard({ items, locked, onMove }) {
   const [dragKey, setDragKey] = useState(null)
   return (
     <Card>
-      <Card.Header title="Rank by priority" actions={locked ? null : <span className="text-small text-ink-muted">Drag, or use the arrows</span>} />
-      <Card.Body className="flex flex-col gap-3">
-        <p className="text-small text-ink-muted">When everything can't be met, your advisor follows this order from the top.</p>
+      <Card.Header
+        title="Rank by priority"
+        description="When everything can't be met, your advisor follows this order, 1 first."
+        actions={locked ? null : <span className="text-small text-ink-muted">Drag, or use the arrows</span>}
+      />
+      <Card.Body>
         {items.length ? (
-          <ol className="flex flex-col gap-2">
+          // Two columns on wider screens, read down the first column and then the second.
+          <ol className="grid gap-2 md:grid-flow-col md:grid-cols-2" style={{ gridTemplateRows: `repeat(${Math.ceil(items.length / 2)}, auto)` }}>
             {items.map((item, index) => (
               <li
                 key={item.key}
@@ -175,7 +193,7 @@ function RankCard({ items, locked, onMove }) {
                 }}
                 onDragEnd={() => setDragKey(null)}
                 className={cn(
-                  'flex items-center gap-3 rounded-md border bg-surface px-3 py-2 transition-[border-color,box-shadow] duration-150 ease-out',
+                  'flex min-w-0 items-center gap-3 rounded-md border bg-surface px-3 py-2 transition-[border-color,box-shadow] duration-150 ease-out',
                   dragKey === item.key ? 'border-ember-600 shadow-md' : 'border-line',
                   !locked && 'cursor-grab active:cursor-grabbing',
                 )}
@@ -272,7 +290,11 @@ function PreferencesForm({ saved }) {
       <PageHeader
         breadcrumbs={BREADCRUMBS}
         title="Preferences"
-        meta={['Tell your advisor what suits you. Preferences are a request, not a guarantee.']}
+        meta={[
+          'Preferences are a request, not a guarantee',
+          saved.updatedAt ? `Last saved ${formatDateTime(saved.updatedAt)}` : 'Not submitted yet',
+          locked ? null : `Open until ${deadline}`,
+        ]}
         actions={
           <>
             {dirty && !locked ? <Badge tone="warning">Unsaved changes</Badge> : null}
@@ -304,51 +326,50 @@ function PreferencesForm({ saved }) {
         </Alert>
       ) : null}
 
-      <form id={FORM_ID} noValidate onSubmit={submit} className="grid items-start gap-5 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <DaysCard days={form.days} locked={locked} onChange={setDay} />
-          <TimeRangesCard ranges={form.timeRanges} locked={locked} showErrors={showErrors} onAdd={addRange} onChange={changeRange} onRemove={removeRange} />
-          <Card>
-            <Card.Header title="Groups and note" />
-            <Card.Body className="grid gap-5 md:grid-cols-2">
-              <Field
-                label={`Preferred groups (up to ${MAX_PREFERRED_GROUPS})`}
-                help={form.groups.length ? `In order of preference: ${form.groups.join(', then ')}.` : 'Choose them in order of preference. Only groups open to you are listed.'}
-              >
-                {(props) => (
-                  <div role="group" aria-label="Preferred groups" aria-describedby={props['aria-describedby']} className="flex flex-wrap gap-2">
-                    {saved.availableGroups.length ? null : <span className="text-small text-ink-muted">No groups are published for your major and semester yet.</span>}
-                    {saved.availableGroups.map((group) => {
-                      const pressed = form.groups.includes(group)
-                      return (
-                        <ToggleChip
-                          key={group}
-                          mono
-                          pressed={pressed}
-                          disabled={locked}
-                          disabledReason={!locked && !pressed && form.groups.length >= MAX_PREFERRED_GROUPS ? `You can choose at most ${MAX_PREFERRED_GROUPS} groups` : undefined}
-                          onChange={(next) => toggleGroup(group, next)}
-                        >
-                          {group}
-                        </ToggleChip>
-                      )
-                    })}
-                  </div>
-                )}
-              </Field>
-              <Field label="Note to your advisor" optional help="Visible to your advisor and coordinator.">
-                {(props) => <Textarea {...props} rows={3} maxLength={NOTE_MAX_LENGTH} value={form.note} readOnly={locked} onChange={(event) => update({ note: event.target.value })} />}
-              </Field>
-            </Card.Body>
-          </Card>
-        </div>
-
-        <aside className="flex min-w-0 flex-col gap-5">
-          <RankCard items={items} locked={locked} onMove={move} />
-          <Alert tone="info" title={saved.updatedAt ? `Last saved ${formatDateTime(saved.updatedAt)}.` : 'Not submitted yet.'}>
-            {locked ? 'Your advisor sees these preferences while building your schedule.' : `You can change your preferences until the advising deadline, ${deadline}.`}
-          </Alert>
-        </aside>
+      <form id={FORM_ID} noValidate onSubmit={submit} className="flex flex-col gap-5">
+        <DaysCard days={form.days} locked={locked} onChange={setDay} />
+        <Card>
+          <Card.Header title="Times, groups and note" />
+          <Card.Body className="grid gap-6 xl:grid-cols-[minmax(0,6fr)_minmax(0,3fr)_minmax(0,4fr)]">
+            <TimeRanges ranges={form.timeRanges} locked={locked} showErrors={showErrors} onAdd={addRange} onChange={changeRange} onRemove={removeRange} />
+            <Part title={`Preferred groups (up to ${MAX_PREFERRED_GROUPS})`}>
+              <div role="group" aria-label="Preferred groups" aria-describedby="preferred-groups-help" className="flex flex-wrap gap-2">
+                {saved.availableGroups.length ? null : <span className="text-small text-ink-muted">No groups are published for your major and semester yet.</span>}
+                {saved.availableGroups.map((group) => {
+                  const pressed = form.groups.includes(group)
+                  return (
+                    <ToggleChip
+                      key={group}
+                      mono
+                      pressed={pressed}
+                      disabled={locked}
+                      disabledReason={!locked && !pressed && form.groups.length >= MAX_PREFERRED_GROUPS ? `You can choose at most ${MAX_PREFERRED_GROUPS} groups` : undefined}
+                      onChange={(next) => toggleGroup(group, next)}
+                    >
+                      {group}
+                    </ToggleChip>
+                  )
+                })}
+              </div>
+              <p id="preferred-groups-help" className="text-caption text-ink-muted">
+                {form.groups.length ? `In order of preference: ${form.groups.join(', then ')}.` : 'Choose them in order of preference. Only groups open to you are listed.'}
+              </p>
+            </Part>
+            <Part title={<>Note to your advisor <span className="font-normal text-ink-muted">(optional)</span></>}>
+              <Textarea
+                aria-label="Note to your advisor"
+                aria-describedby="advisor-note-help"
+                rows={3}
+                maxLength={NOTE_MAX_LENGTH}
+                value={form.note}
+                readOnly={locked}
+                onChange={(event) => update({ note: event.target.value })}
+              />
+              <p id="advisor-note-help" className="text-caption text-ink-muted">Visible to your advisor and coordinator.</p>
+            </Part>
+          </Card.Body>
+        </Card>
+        <RankCard items={items} locked={locked} onMove={move} />
       </form>
     </>
   )
@@ -365,12 +386,10 @@ export default function PreferencesPage() {
     <>
       <PageHeader breadcrumbs={BREADCRUMBS} title="Preferences" meta={['Tell your advisor what suits you. Preferences are a request, not a guarantee.']} />
       {isPending ? (
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]" aria-busy="true" aria-label="Loading your preferences">
-          <div className="flex flex-col gap-5">
-            <Skeleton className="h-90 w-full rounded-lg" />
-            <Skeleton className="h-40 w-full rounded-lg" />
-          </div>
-          <Skeleton className="h-90 w-full rounded-lg" />
+        <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading your preferences">
+          <Skeleton className="h-56 w-full rounded-lg" />
+          <Skeleton className="h-40 w-full rounded-lg" />
+          <Skeleton className="h-48 w-full rounded-lg" />
         </div>
       ) : (
         <Card>

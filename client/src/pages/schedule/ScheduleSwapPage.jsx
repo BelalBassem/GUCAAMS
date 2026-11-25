@@ -6,12 +6,12 @@ import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
-import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
+import PairChip from '../../components/PairChip.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
-import Detail from '../../components/ui/Detail.jsx'
+import Icon from '../../components/ui/Icon.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useMySchedule } from '../../hooks/useMySchedule.js'
@@ -19,11 +19,11 @@ import { useOpenSwapRequests } from '../../hooks/useOpenSwapRequests.js'
 import { getTerms } from '../../services/offeringService.js'
 import { getEligibleSwapGroups } from '../../services/scheduleService.js'
 import { getMySwapRequests, pairKey, pairLabel } from '../../services/swapRequestService.js'
-import { cn } from '../../utils/cn.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { SWAP_REQUEST_STATUS } from '../../utils/statuses.js'
-import { countDifferentSessions, weekSummary } from '../../utils/timetable.js'
 import OpenSwapRequestsTab from './OpenSwapRequestsTab.jsx'
+import SwapComparison from './SwapComparison.jsx'
+import SwapOption from './SwapOption.jsx'
 import SwapRequestForm from './SwapRequestForm.jsx'
 
 const BREADCRUMBS = [{ label: 'Schedule', to: '/schedule' }, { label: 'Schedule Swap' }]
@@ -35,8 +35,6 @@ const BACK = (
     Back to My Schedule
   </Button>
 )
-
-const daysOffText = (week) => (week.daysOff.length ? `${week.daysOff.length > 1 ? 'Days off' : 'Day off'} ${week.daysOff.join(', ')}` : 'No day off')
 
 // The active term's swap window, as the server applies it: open from
 // scheduleSwapStart (inclusive) until scheduleSwapEnd (exclusive).
@@ -81,59 +79,12 @@ function WindowNotice({ swapWindow, termName }) {
   )
 }
 
-function GroupOption({ group, mine, requested, selected, onSelect }) {
-  const week = weekSummary(group.sessions)
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      className={cn(
-        'flex flex-col gap-3 rounded-lg border bg-surface p-4 text-left shadow-xs transition-colors duration-150 ease-out',
-        selected ? 'border-ember-600 bg-ember-50' : 'border-line hover:border-line-control',
-      )}
-      onClick={onSelect}
-    >
-      <span className="flex items-center justify-between gap-3">
-        <span className="flex flex-wrap items-center gap-2">
-          <span className="text-section font-semibold text-ink-strong">{pairLabel(group)}</span>
-          <Badge tone="success" dot={false}>
-            Same courses
-          </Badge>
-          {requested ? (
-            <Badge tone="warning" dot={false}>
-              In your request
-            </Badge>
-          ) : null}
-        </span>
-        <span aria-hidden="true" className={cn('grid size-4 place-items-center rounded-full border bg-surface', selected ? 'border-ember-600' : 'border-line-control')}>
-          {selected ? <span className="size-2 rounded-full bg-ember-600" /> : null}
-        </span>
-      </span>
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-4">
-        <Detail label={week.daysOff.length > 1 ? 'Days off' : 'Day off'}>{week.daysOff.join(', ') || 'None'}</Detail>
-        <Detail label="Earliest start" mono>
-          {week.earliestStart}
-        </Detail>
-        <Detail label="Latest finish" mono>
-          {week.latestFinish}
-        </Detail>
-        <Detail label="Sessions that differ" mono>
-          {countDifferentSessions(group.sessions, mine)} of {group.sessions.length}
-        </Detail>
-      </dl>
-    </button>
-  )
-}
-
 function Loading() {
   return (
     <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading eligible groups">
       <Skeleton className="h-44 w-full rounded-lg" />
-      <div className="grid gap-5 md:grid-cols-2">
-        <Skeleton className="h-28 w-full rounded-lg" />
-        <Skeleton className="h-28 w-full rounded-lg" />
-      </div>
+      <Skeleton className="h-16 w-full rounded-lg" />
+      <Skeleton className="h-16 w-full rounded-lg" />
     </div>
   )
 }
@@ -156,39 +107,32 @@ function EligibleGroups({ schedule, groups, openRequest, swapWindow }) {
           <p className="text-small text-ink-muted">
             A group is eligible when it takes exactly your courses this term: <span className="font-mono">{schedule.courses.map((course) => course.code).join(', ')}</span>. Pick one to compare it with your schedule.
           </p>
-          <div role="radiogroup" aria-label="Group to compare with your schedule" className="grid gap-5 md:grid-cols-2">
+          <div role="radiogroup" aria-label="Group to compare with your schedule" className="flex flex-col gap-2">
             {groups.map((group) => (
-              <GroupOption key={group.id} group={group} mine={schedule.sessions} requested={requested.has(pairKey(group))} selected={group.id === selected.id} onSelect={() => setSelectedPairId(group.id)} />
+              <SwapOption
+                key={group.id}
+                pair={group}
+                sessions={group.sessions}
+                mine={schedule.sessions}
+                badges={
+                  <>
+                    <Badge tone="success" dot={false}>
+                      Same courses
+                    </Badge>
+                    {requested.has(pairKey(group)) ? (
+                      <Badge tone="warning" dot={false}>
+                        In your request
+                      </Badge>
+                    ) : null}
+                  </>
+                }
+                selected={group.id === selected.id}
+                onSelect={() => setSelectedPairId(group.id)}
+              />
             ))}
           </div>
 
-          <section aria-live="polite" className="flex flex-col gap-3">
-            <h2 className="text-section font-semibold text-ink-strong">{pairLabel(selected)} compared with your schedule</h2>
-            <div className="grid items-start gap-5 xl:grid-cols-2">
-              <div className="flex min-w-0 flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="flex items-center gap-2 text-body font-semibold text-ink-strong">
-                    {ownGroup ? <span>{pairLabel(ownGroup)}</span> : null}
-                    <Badge dot={false}>Your schedule</Badge>
-                  </span>
-                  <span className="text-small text-ink-muted">{daysOffText(weekSummary(schedule.sessions))}</span>
-                </div>
-                <WeeklyTimetable mode="compare" density="compact" sessions={schedule.sessions} slots={schedule.slots} compareWith={selected.sessions} showLegend={false} label={ownGroup ? `Your schedule, ${pairLabel(ownGroup)}` : 'Your schedule'} />
-              </div>
-              <div className="flex min-w-0 flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="flex items-center gap-2 text-body font-semibold text-ink-strong">
-                    <span>{pairLabel(selected)}</span>
-                    <Badge tone="review" dot={false}>
-                      Eligible group
-                    </Badge>
-                  </span>
-                  <span className="text-small text-ink-muted">{daysOffText(weekSummary(selected.sessions))}</span>
-                </div>
-                <WeeklyTimetable mode="compare" density="compact" sessions={selected.sessions} slots={schedule.slots} compareWith={schedule.sessions} label={`Schedule of ${pairLabel(selected)}`} />
-              </div>
-            </div>
-          </section>
+          <SwapComparison key={selected.id} mine={schedule.sessions} theirs={selected.sessions} slots={schedule.slots} ownPair={ownGroup} otherPair={selected} />
         </>
       ) : null}
     </>
@@ -208,12 +152,18 @@ const HISTORY_COLUMNS = [
   { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.status} /> },
   { key: 'role', header: 'Request', render: (row) => (row.role === 'COMPLETER' ? 'Taken by you' : 'Sent by you') },
   { key: 'term', header: 'Term', render: (row) => row.term.name ?? '—' },
-  { key: 'from', header: 'Your place', mono: true, render: (row) => shortPair(row.from) },
   {
-    key: 'preferences',
-    header: 'Asked for',
-    mono: true,
-    render: (row) => (row.role === 'COMPLETER' ? '—' : row.preferences.map(shortPair).join(', ')),
+    key: 'swap',
+    header: 'Your place → asked for',
+    render: (row) => (
+      <span className="flex flex-wrap items-center gap-1.5 py-1.5">
+        <PairChip pair={row.from} current />
+        <Icon name="arrow-right" size={14} className="text-ink-muted" />
+        {(row.role === 'COMPLETER' ? [row.to] : row.preferences).map((pair) => (
+          <PairChip key={pairKey(pair)} pair={pair} />
+        ))}
+      </span>
+    ),
   },
   { key: 'outcome', header: 'Outcome', render: (row) => <span className="text-ink-muted">{outcomeOf(row)}</span> },
   {

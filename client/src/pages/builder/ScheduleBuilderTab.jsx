@@ -435,7 +435,7 @@ export default function ScheduleBuilderTab({ student }) {
           The student takes the bachelor project this term, so no regular course is required. Up to four accompanying courses (at most two core and two humanities, 24 hours) can be added, and each needs extra hours for its full credit value, approved and paid or deferred, before it counts.
         </Alert>
       ) : null}
-      <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[16rem_minmax(0,1fr)]">
+      <div className="grid min-w-0 gap-6">
         <aside className="flex flex-col gap-5" aria-label="Schedule summary">
           <section>
             <h3 className="font-semibold text-ink-strong">Credit hours</h3>

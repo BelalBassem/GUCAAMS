@@ -83,7 +83,7 @@ function LoadingForm({ title }) {
   return (
     <>
       <PageHeader back={BACK} title={title} />
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" aria-busy="true" aria-label="Loading the course">
+      <div className="grid gap-5" aria-busy="true" aria-label="Loading the course">
         <Skeleton className="h-96 w-full rounded-lg" />
         <Skeleton className="h-72 w-full rounded-lg" />
       </div>
@@ -218,7 +218,7 @@ function CourseForm({ course, majors, catalogue }) {
         </Alert>
       ) : null}
 
-      <form id={FORM_ID} noValidate onSubmit={submit} className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <form id={FORM_ID} noValidate onSubmit={submit} className="grid gap-5">
         <Card>
           <Card.Header title="Course details" />
           <Card.Body className="flex flex-col gap-4">

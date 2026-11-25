@@ -263,7 +263,7 @@ function ResponseCell({ request }) {
 
 function Loading() {
   return (
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]" aria-busy="true" aria-label="Loading your schedule">
+    <div className="grid gap-5" aria-busy="true" aria-label="Loading your schedule">
       <Skeleton className="h-96 w-full rounded-lg" />
       <Skeleton className="h-96 w-full rounded-lg" />
     </div>
@@ -354,7 +354,7 @@ export default function MyRequestsPage() {
       <>
         <WindowNotice options={options.data} />
         {options.data.courses.length ? (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+          <div className="grid gap-5">
             <RequestForm options={options.data} pendingKeys={pendingKeys} selection={selection} onSelectionChange={setSelection} />
             <section className="flex min-w-0 flex-col gap-2" aria-label="Your schedule">
               <div className="flex items-center justify-between gap-3">

@@ -246,7 +246,7 @@ function Comparison({ request, comparison, selected, onSelect, actions }) {
 
       {actions}
 
-      <div className="grid items-start gap-5 2xl:grid-cols-2" aria-live="polite">
+      <div className="grid gap-5" aria-live="polite">
         <div className="flex min-w-0 flex-col gap-2">
           <span className="flex items-center gap-2 text-body font-semibold text-ink-strong">
             Schedule now

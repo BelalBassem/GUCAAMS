@@ -137,7 +137,7 @@ export default function MyCoursesPage() {
           />
         </Card>
       ) : (
-        <div className="grid items-start gap-5 min-[1360px]:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="grid gap-5">
           <DataTable
             caption={`Registered courses for ${termText}`}
             columns={columns}
