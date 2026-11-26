@@ -184,6 +184,20 @@ export default function useAdvisingBuilder(studentId, draftId, enabled = true) {
       if (saved) playCue('drop', slotIds.filter((id) => !before.has(id)))
       return saved
     },
+    // Start over: clear every course's meetings, one save per course, each with
+    // the revision the previous save returned. There is no endpoint that deletes
+    // a draft, and a removal is always accepted, so the empty draft stays.
+    clearAll: () =>
+      run(
+        async () => {
+          let current = schedule
+          for (const course of schedule.courses) {
+            current = { ...current, ...(await saveCourseSlots(schedule.id, course.offeringId, [], current.revision)) }
+          }
+          return current
+        },
+        { ...schedule, courses: [], sessions: [] },
+      ),
     share: () => run(() => markScheduleReady(schedule.id, schedule.revision)),
     // Read the revision when called, so a retry after a refresh sends the new one.
     process: () => changeStatus(() => processSchedule(schedule.id, schedule.revision)),

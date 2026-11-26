@@ -7,6 +7,9 @@ import BuilderPreferences from '../../components/BuilderPreferences.jsx'
 import MandatoryRemovalDialog from '../../components/MandatoryRemovalDialog.jsx'
 import ExtraHoursRequestDialog from '../../components/ExtraHoursRequestDialog.jsx'
 import Badge from '../../components/ui/Badge.jsx'
+import Card from '../../components/ui/Card.jsx'
+import Icon from '../../components/ui/Icon.jsx'
+import Meter from '../../components/ui/Meter.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
@@ -19,6 +22,7 @@ import { PROCESSING_BLOCKERS } from '../../services/builderService.js'
 import { ROLES } from '../../utils/roles.js'
 import { ADVISING_STATUS, REQUEST_STATUS } from '../../utils/statuses.js'
 import { componentLabel, componentProgress } from '../../utils/advisingSchedule.js'
+import { cn } from '../../utils/cn.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import { dayLabel } from '../../utils/timetable.js'
 import BachelorProjectDialog from './BachelorProjectDialog.jsx'
@@ -183,6 +187,26 @@ function ReopenDialog({ student, builder, onClose }) {
   )
 }
 
+// How far a course's meetings are chosen: 'done' (every component complete),
+// 'partial' (some meetings) or 'empty' (not selected).
+function courseState(course, selected) {
+  if (!selected || !course.slots.length) return selected ? 'partial' : 'empty'
+  const progress = componentProgress(course)
+  return !progress.length || progress.every((part) => part.complete) ? 'done' : 'partial'
+}
+
+// The mark in front of a course in the course panel.
+function CourseMark({ state, locked }) {
+  if (locked) return <Icon name="lock" size={14} className="mt-0.5 shrink-0 text-ink-muted" />
+  if (state === 'done')
+    return (
+      <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full bg-moss-600 text-white">
+        <Icon name="check" size={11} strokeWidth={3} />
+      </span>
+    )
+  return <span className={cn('mt-0.5 size-4 shrink-0 rounded-full border-2', state === 'partial' ? 'border-ochre-600' : 'border-line-control')} />
+}
+
 export default function ScheduleBuilderTab({ student }) {
   const { user } = useAuth()
   const [params] = useSearchParams()
@@ -193,6 +217,7 @@ export default function ScheduleBuilderTab({ student }) {
   const [removalCourse, setRemovalCourse] = useState(null)
   const [extraHoursOpen, setExtraHoursOpen] = useState(false)
   const [statusDialog, setStatusDialog] = useState(null)
+  const [startOver, setStartOver] = useState(false)
   const [bachelorOpen, setBachelorOpen] = useState(false)
   const { schedule, options, requests } = builder
   if (!canManage)
@@ -239,76 +264,130 @@ export default function ScheduleBuilderTab({ student }) {
   const chosen = selectedCourse && { ...selectedCourse }
   const openIssue = (issue) => {
     const course = allCourses.find((item) => item.offeringId === issue.offeringId || (issue.courseId && item.courseId === issue.courseId))
-    if (course) setOfferingId(course.offeringId)
+    // An optional course stays closed until the mandatory courses are scheduled.
+    if (course) open(course, Boolean(mandatoryLock) && [...other, ...electives].includes(course))
   }
 
-  function courseSection(title, courses, description) {
+  // Mandatory courses come first, every time: optional courses and electives
+  // stay locked until each mandatory course has all its meetings. A course the
+  // server says no longer fits the allowance, or one with a pending or approved
+  // term exemption, does not hold the others back. The server's validation
+  // (MISSING_MANDATORY_COURSE) still blocks sharing either way.
+  const overAllowance = new Set((schedule?.validation?.issues ?? []).filter((issue) => issue.code === 'MANDATORY_OVER_ALLOWANCE').map((issue) => issue.offeringId))
+  const stateOf = (course) => courseState(course, saved.has(course.offeringId))
+  const pendingMandatory = bachelor
+    ? []
+    : mandatory.filter((course) => {
+        const request = latestRequests.get(course.courseId)
+        const exempting = request && [REQUEST_STATUS.PENDING, REQUEST_STATUS.APPROVED].includes(request.status)
+        return stateOf(course) !== 'done' && !overAllowance.has(course.offeringId) && !exempting
+      })
+  const nextMandatory = pendingMandatory[0]?.offeringId
+  const mandatoryLock =
+    !readOnlyReason && pendingMandatory.length
+      ? `Finish the mandatory courses first: ${pendingMandatory.map((course) => course.code).join(', ')}.`
+      : null
+  const open = (course, locked) => {
+    if (!locked) setOfferingId(course.offeringId)
+  }
+
+  function courseRow(course, locked) {
+    const request = latestRequests.get(course.courseId)
+    const progress = componentProgress(course)
+    const selected = saved.has(course.offeringId)
+    const state = stateOf(course)
+    const current = offeringId === course.offeringId
     return (
-      <section aria-label={title} className="border-t border-line pt-5">
-        <h3 className="font-semibold text-ink-strong">{title}</h3>
-        {description ? <p className="mt-1 text-small text-ink-muted">{description}</p> : null}
+      <li key={course.offeringId} className="flex flex-col gap-0.5">
+        <div className="flex items-start gap-1">
+          <button
+            type="button"
+            className={cn(
+              'flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors duration-150 ease-out',
+              'enabled:hover:bg-surface-sunken disabled:cursor-not-allowed',
+              current && 'bg-surface-sunken',
+            )}
+            data-course-row={course.offeringId}
+          onClick={() => open(course, locked)}
+            disabled={builder.busy || locked}
+            title={locked ? mandatoryLock : undefined}
+          >
+            <CourseMark state={state} locked={locked} />
+            <span className="min-w-0 flex-1">
+              <span className={cn('block text-small font-medium break-words', locked ? 'text-ink-muted' : 'text-ink-strong')}>
+                <span className="font-mono">{course.code ?? 'Unavailable course'}</span> · {course.name ?? 'Saved selection'}
+              </span>
+              <span className="mt-0.5 block text-caption text-ink-muted">
+                {course.creditHours ?? 'Unknown'} h{course.recommendedSemester ? ` · Sem ${course.recommendedSemester}` : ''}
+                {course.blockNumber ? ` · Block ${course.blockNumber}` : ''} ·{' '}
+                {!selected
+                  ? 'Not selected'
+                  : !course.slots.length
+                    ? 'Incomplete · no meetings'
+                    : progress.length
+                      ? progress.map((part) => `${componentLabel(part.type)} ${part.meetings.length}/${part.required.total}`).join(' · ')
+                      : `${course.slots.length} saved meetings`}
+              </span>
+            </span>
+            {course.offeringId === nextMandatory ? (
+              <Badge tone="warning" dot={false} className="shrink-0">
+                Next
+              </Badge>
+            ) : null}
+          </button>
+          {selected ? (
+            <Button size="sm" variant="ghost" icon="trash" iconOnly aria-label={`Remove all slots for ${course.code ?? 'this course'}`} disabled={disabled} className="mt-0.5" onClick={() => builder.saveSlots(course, [], [])} />
+          ) : null}
+        </div>
+        {request || (course.mandatory && user.role === ROLES.ADVISOR) ? (
+          <div className="-mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-4">
+            {request ? (
+              <span className="flex items-center gap-1 text-caption text-ink-muted">
+                Term exemption <StatusBadge status={request.status} />
+              </span>
+            ) : null}
+            {course.mandatory && user.role === ROLES.ADVISOR ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!canRequest || requests.isPending || Boolean(requests.error)}
+                disabledReason={
+                  request?.status === REQUEST_STATUS.PENDING
+                    ? 'An exemption request is already pending for this term.'
+                    : course.mandatoryExemptForTerm || request?.status === REQUEST_STATUS.APPROVED
+                      ? 'An exemption is already approved for this term.'
+                      : undefined
+                }
+                onClick={() => setRemovalCourse(course)}
+              >
+                Request term exemption
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </li>
+    )
+  }
+
+  function courseSection(title, courses, { description, locked = false, count } = {}) {
+    return (
+      <section aria-label={title} className="flex flex-col gap-2 px-3 py-4">
+        <div className="flex items-baseline justify-between gap-2 px-2">
+          <h3 className="text-small font-semibold text-ink-strong">{title}</h3>
+          {count ? <span className="shrink-0 text-caption text-ink-muted">{count}</span> : null}
+        </div>
+        {locked ? (
+          <p className="mx-2 flex items-start gap-1.5 rounded-md bg-surface-sunken px-2.5 py-2 text-caption text-ink">
+            <Icon name="lock" size={12} className="mt-0.5 shrink-0" />
+            {mandatoryLock}
+          </p>
+        ) : description ? (
+          <p className="px-2 text-caption text-ink-muted">{description}</p>
+        ) : null}
         {!courses.length ? (
-          <p className="py-4 text-small text-ink-muted">No courses to show.</p>
+          <p className="px-2 text-small text-ink-muted">No courses to show.</p>
         ) : (
-          <ul className="mt-2 divide-y divide-line">
-            {courses.map((course) => {
-              const request = latestRequests.get(course.courseId)
-              const progress = componentProgress(course)
-              const selected = saved.has(course.offeringId)
-              return (
-                <li key={course.offeringId} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
-                  <button
-                    type="button"
-                    className="min-w-0 basis-full text-left break-words hover:underline sm:flex-1 sm:basis-auto"
-                    onClick={() => setOfferingId(course.offeringId)}
-                    disabled={builder.busy}
-                  >
-                    <span className="block font-medium text-ink-strong">
-                      <span className="font-mono">{course.code ?? 'Unavailable course'}</span> · {course.name ?? 'Saved selection'}
-                    </span>
-                    <span className="mt-1 block text-small text-ink-muted">
-                      {course.creditHours ?? 'Unknown'} hours{course.recommendedSemester ? ` · Semester ${course.recommendedSemester}` : ''}
-                      {course.blockNumber ? ` · Choice block ${course.blockNumber}` : ''} ·{' '}
-                      {!selected
-                        ? 'Not selected'
-                        : !course.slots.length
-                          ? 'Incomplete · no meetings'
-                          : progress.length
-                            ? progress.map((part) => `${componentLabel(part.type)} ${part.meetings.length}/${part.required.total}`).join(' · ')
-                            : `${course.slots.length} saved meetings`}
-                    </span>
-                  </button>
-                  {request ? (
-                    <span className="flex items-center gap-1 text-caption text-ink-muted">
-                      Term exemption <StatusBadge status={request.status} />
-                    </span>
-                  ) : null}
-                  {selected ? (
-                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => builder.saveSlots(course, [], [])}>
-                      Remove all slots
-                    </Button>
-                  ) : null}
-                  {course.mandatory && user.role === ROLES.ADVISOR ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!canRequest || requests.isPending || Boolean(requests.error)}
-                      disabledReason={
-                        request?.status === REQUEST_STATUS.PENDING
-                          ? 'An exemption request is already pending for this term.'
-                          : course.mandatoryExemptForTerm || request?.status === REQUEST_STATUS.APPROVED
-                            ? 'An exemption is already approved for this term.'
-                            : undefined
-                      }
-                      onClick={() => setRemovalCourse(course)}
-                    >
-                      Request term exemption
-                    </Button>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
+          <ul className="flex flex-col gap-1">{courses.map((course) => courseRow(course, locked))}</ul>
         )}
       </section>
     )
@@ -339,6 +418,17 @@ export default function ScheduleBuilderTab({ student }) {
             </Button>
           ) : null}
           {schedule && user.role === ROLES.ADVISOR ? <Button size="sm" disabledReason={readOnlyReason || (disabled ? 'Finish or refresh the current change first.' : null)} onClick={() => setExtraHoursOpen(true)}>Request extra hours</Button> : null}
+          {schedule && !processed ? (
+            <Button
+              size="sm"
+              variant="danger-quiet"
+              icon="refresh"
+              disabledReason={readOnlyReason || (disabled ? 'Finish or refresh the current change first.' : !schedule.courses.length ? 'Nothing is selected yet.' : null)}
+              onClick={() => setStartOver(true)}
+            >
+              Start over
+            </Button>
+          ) : null}
           {schedule && !bachelor && !processed ? (
             <Button size="sm" icon="cap" disabledReason={readOnlyReason || (disabled ? 'Finish or refresh the current change first.' : null)} onClick={() => setBachelorOpen(true)}>
               Add bachelor project
@@ -393,7 +483,7 @@ export default function ScheduleBuilderTab({ student }) {
           )}
         </div>
       </header>
-      {builder.saveError ? (
+      {builder.saveError && !chosen ? (
         <Alert tone="danger" title="Action could not be completed">
           {builder.saveError}
         </Alert>
@@ -435,85 +525,144 @@ export default function ScheduleBuilderTab({ student }) {
           The student takes the bachelor project this term, so no regular course is required. Up to four accompanying courses (at most two core and two humanities, 24 hours) can be added, and each needs extra hours for its full credit value, approved and paid or deferred, before it counts.
         </Alert>
       ) : null}
-      <div className="grid min-w-0 gap-6">
-        <aside className="flex flex-col gap-5" aria-label="Schedule summary">
-          <section>
-            <h3 className="font-semibold text-ink-strong">Credit hours</h3>
-            {credit ? (
-              <CreditGauge credit={credit} bachelor={bachelor} />
-            ) : (
-              <p className="mt-2 text-small text-ink-muted">Available after draft creation.</p>
-            )}
-          </section>
-          {credit?.approvedExtra > 0 ? <p className="text-small text-ink-muted">Paid extra hours fund only their named courses. <Button variant="ghost" size="sm" to={`/students/${student.id}/extra-hours?${new URLSearchParams({ draftId: schedule.id })}`}>View requests</Button></p> : null}
-          <BuilderValidationPanel validation={schedule?.validation} status={schedule?.status} onCourse={openIssue} />
-          <BuilderPreferences preferences={schedule?.preferences} />
-        </aside>
-        <section className="flex min-w-0 flex-col gap-5" aria-label="Schedule workspace">
-          <section aria-label="Selected timetable">
-            <h3 className="mb-3 font-semibold text-ink-strong">Weekly timetable</h3>
-            <div className="overflow-x-auto">
-              <WeeklyTimetable
-                className="min-w-180"
-                sessions={schedule?.sessions ?? []}
-                density="compact"
-                label="Selected weekly timetable"
-                cue={builder.cue}
-                highlightIds={schedule?.sessions.filter((slot) => slot.offeringId === offeringId).map((slot) => slot.id)}
+      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem] min-[1400px]:grid-cols-[minmax(0,1fr)_23rem]">
+        <Card aria-label="Selected timetable" className="lg:col-start-1 lg:row-start-1">
+          <Card.Header
+            title="Weekly timetable"
+            description={chosen ? 'Choosing meetings on the table. The rest of the schedule is shown in grey.' : 'Pick a course from the course list, then choose its meetings right on the table.'}
+          />
+          <Card.Body dense>
+            {chosen ? (
+              <SlotPicker
+                key={chosen.offeringId}
+                course={chosen}
+                builder={builder}
+                otherSessions={(schedule?.sessions ?? []).filter((slot) => slot.offeringId !== chosen.offeringId)}
+                onClose={() => {
+                  // Back to the course the picking started from.
+                  const id = chosen.offeringId
+                  setOfferingId(null)
+                  requestAnimationFrame(() => document.querySelector(`[data-course-row="${id}"]`)?.focus())
+                }}
+                readOnlyReason={readOnlyReason || (builder.needsRefresh ? 'Refresh the schedule before editing.' : null)}
               />
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <WeeklyTimetable
+                    className="min-w-130"
+                    sessions={schedule?.sessions ?? []}
+                    density="compact"
+                    label="Selected weekly timetable"
+                    cue={builder.cue}
+                    highlightIds={schedule?.sessions.filter((slot) => slot.offeringId === offeringId).map((slot) => slot.id)}
+                  />
+                </div>
+                <details className="mt-3 xl:hidden">
+                  <summary className="cursor-pointer text-small font-medium">Selected meeting list</summary>
+                  {schedule?.sessions.length ? (
+                    <ul className="mt-2 divide-y divide-line text-small">
+                      {schedule.sessions.map((slot) => (
+                        <li key={slot.id} className="py-2">
+                          <button className="text-left hover:underline" onClick={() => setOfferingId(slot.offeringId)}>
+                            {slot.code} · {componentLabel(slot.type)} · {dayLabel(slot.day)} · Slot {slot.slot} · {slot.weekPattern.replaceAll('_', ' ')} ·{' '}
+                            {slot.room ?? 'Location unavailable'}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-2 text-small text-ink-muted">No meetings selected.</p>
+                  )}
+                </details>
+              </>
+            )}
+          </Card.Body>
+        </Card>
+        <aside aria-label="Courses" className="min-w-0 rounded-lg border border-line bg-surface lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+          <div className="border-b border-line bg-surface px-5 py-3.5 lg:sticky lg:top-0 lg:z-10">
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="text-section font-semibold text-ink-strong">Courses</h3>
+              {credit ? (
+                <span className="font-mono text-small text-ink-strong">
+                  {credit.selected ?? 0}
+                  {credit.allowed != null ? ` / ${credit.allowed}` : ''} h
+                </span>
+              ) : null}
             </div>
-            <details className="mt-3 xl:hidden">
-              <summary className="cursor-pointer text-small font-medium">Selected meeting list</summary>
-              {schedule?.sessions.length ? (
-                <ul className="mt-2 divide-y divide-line text-small">
-                  {schedule.sessions.map((slot) => (
-                    <li key={slot.id} className="py-2">
-                      <button className="text-left hover:underline" onClick={() => setOfferingId(slot.offeringId)}>
-                        {slot.code} · {componentLabel(slot.type)} · {dayLabel(slot.day)} · Slot {slot.slot} · {slot.weekPattern.replaceAll('_', ' ')} ·{' '}
-                        {slot.room ?? 'Location unavailable'}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-2 text-small text-ink-muted">No meetings selected.</p>
-              )}
-            </details>
-          </section>
-          {schedule && options.isPending ? <LoadingSection shape="list" label="Loading eligible courses…" /> : null}
-          {options.error ? <ErrorState title="Couldn't load course options" error={options.error} onRetry={options.refetch} /> : null}
-          {schedule && options.data ? (
-            <>
-              {courseSection(
-                'Mandatory courses',
-                mandatory,
-                bachelor
-                  ? 'Not required in a bachelor-project term. Only core courses and the listed humanities can accompany the project, funded by extra hours.'
-                  : 'Earlier semesters first. A course with an approved removal is left out for this term only and is still required later.',
-              )}
-              {courseSection(
-                'Other eligible courses',
-                other,
-                bachelor
-                  ? 'Accompanying courses: at most two core and two humanities, each funded in full by extra hours.'
-                  : 'Current-semester courses. Mandatory coverage is checked before sharing.',
-              )}
-              {electives.length || options.data.electiveRequirement
-                ? courseSection(
-                    'Elective choices',
-                    electives,
-                    `${options.data.electiveRequirement?.remainingCount ?? 'Unknown'} choices remaining overall · Up to ${options.data.electiveRequirement?.allowedSelectionCount ?? 'unconfigured'} this term. Choose at most one course per choice block.`,
-                  )
-                : null}
-            </>
+            {credit?.allowed != null ? (
+              <>
+                <Meter value={credit.selected ?? 0} max={credit.allowed} label="Credit hours selected" className="mt-2" />
+                <p className="mt-1.5 text-caption text-ink-muted">
+                  {Math.max(0, credit.allowed - (credit.selected ?? 0))} of {credit.allowed} hours left
+                </p>
+              </>
+            ) : null}
+          </div>
+          {schedule ? (
+            <BuilderValidationPanel
+              validation={schedule.validation}
+              status={schedule.status}
+              onCourse={openIssue}
+              courseLabel={(issue) => allCourses.find((item) => item.offeringId === issue.offeringId || (issue.courseId && item.courseId === issue.courseId))?.code ?? null}
+              className="border-b border-line px-5 py-3.5"
+            />
           ) : null}
-          {unavailable.length
-            ? courseSection(
-                'Selected courses requiring attention',
-                unavailable,
-                'These courses are no longer in the eligible list. Inspect validation or remove their saved slots.',
-              )
-            : null}
+          {!schedule ? (
+            <p className="px-5 py-4 text-small text-ink-muted">Create the draft to see the eligible courses.</p>
+          ) : options.isPending ? (
+            <div className="px-5 py-4">
+              <LoadingSection shape="list" label="Loading eligible courses…" />
+            </div>
+          ) : options.error ? (
+            <ErrorState title="Couldn't load course options" error={options.error} onRetry={options.refetch} />
+          ) : (
+            <div className="flex flex-col divide-y divide-line">
+              {courseSection('Mandatory courses', mandatory, {
+                count: mandatory.length ? `${mandatory.filter((course) => stateOf(course) === 'done').length} of ${mandatory.length} done` : null,
+                description: bachelor
+                  ? 'Not required in a bachelor-project term. Only core courses and the listed humanities can accompany the project, funded by extra hours.'
+                  : 'Schedule these first, earlier semesters first. An approved exemption leaves a course out for this term only.',
+              })}
+              {courseSection('Other eligible courses', other, {
+                locked: Boolean(mandatoryLock),
+                description: bachelor
+                  ? 'Accompanying courses: at most two core and two humanities, each funded in full by extra hours.'
+                  : 'Current-semester courses, once the mandatory courses are scheduled.',
+              })}
+              {electives.length || options.data.electiveRequirement
+                ? courseSection('Elective choices', electives, {
+                    locked: Boolean(mandatoryLock),
+                    description: `${options.data.electiveRequirement?.remainingCount ?? 'Unknown'} choices remaining overall · Up to ${options.data.electiveRequirement?.allowedSelectionCount ?? 'unconfigured'} this term. At most one course per choice block.`,
+                  })
+                : null}
+              {unavailable.length
+                ? courseSection('Selected courses requiring attention', unavailable, {
+                    description: 'No longer in the eligible list. Check validation or remove their saved slots.',
+                  })
+                : null}
+            </div>
+          )}
+        </aside>
+        <Card aria-label="Schedule summary" className="lg:col-start-1 lg:row-start-2">
+          <Card.Body className="flex flex-col gap-5">
+            <section>
+              <h3 className="font-semibold text-ink-strong">Credit hours</h3>
+              {credit ? <CreditGauge credit={credit} bachelor={bachelor} /> : <p className="mt-2 text-small text-ink-muted">Available after draft creation.</p>}
+              {credit?.approvedExtra > 0 ? (
+                <p className="mt-2 text-small text-ink-muted">
+                  Paid extra hours fund only their named courses.{' '}
+                  <Button variant="ghost" size="sm" to={`/students/${student.id}/extra-hours?${new URLSearchParams({ draftId: schedule.id })}`}>
+                    View requests
+                  </Button>
+                </p>
+              ) : null}
+            </section>
+            <BuilderPreferences preferences={schedule?.preferences} />
+          </Card.Body>
+        </Card>
+      </div>
+      <section className="flex min-w-0 flex-col gap-5" aria-label="Term exemptions">
           {requests.error ? <ErrorState title="Couldn't load term-exemption statuses" error={requests.error} onRetry={requests.refetch} /> : null}
           {requests.data?.length ? (
             <details className="border-t border-line pt-4">
@@ -545,23 +694,27 @@ export default function ScheduleBuilderTab({ student }) {
               </ul>
             </details>
           ) : null}
-        </section>
-      </div>
+      </section>
       {extraHoursOpen ? <ExtraHoursRequestDialog draftId={schedule.id} onClose={() => setExtraHoursOpen(false)} /> : null}
       {bachelorOpen && schedule ? <BachelorProjectDialog student={student} builder={builder} termName={builder.term.data?.name} onClose={() => setBachelorOpen(false)} /> : null}
       {statusDialog === 'process' && schedule ? (
         <ProcessDialog student={student} builder={builder} coordinator={user.role === ROLES.COORDINATOR} onClose={() => setStatusDialog(null)} />
       ) : null}
+      <ConfirmDialog
+        open={startOver}
+        title="Clear this schedule and start over?"
+        description={`Every course is removed from ${student.fullName.split(' ')[0]}'s draft and its seats are released. The draft itself stays, empty, so you can build it again from the mandatory courses.`}
+        confirmLabel="Clear schedule"
+        icon="refresh"
+        loading={builder.busy}
+        onCancel={() => setStartOver(false)}
+        onConfirm={async () => {
+          setOfferingId(null)
+          await builder.clearAll()
+          setStartOver(false)
+        }}
+      />
       {statusDialog === 'reopen' && schedule ? <ReopenDialog student={student} builder={builder} onClose={() => setStatusDialog(null)} /> : null}
-      {chosen ? (
-        <SlotPicker
-          key={chosen.offeringId}
-          course={chosen}
-          builder={builder}
-          onClose={() => setOfferingId(null)}
-          readOnlyReason={readOnlyReason || (builder.needsRefresh ? 'Refresh the schedule before editing.' : null)}
-        />
-      ) : null}
       {removalCourse && canSchedule(removalCourse) ? <MandatoryRemovalDialog course={removalCourse} draftId={schedule.id} termName={builder.term.data?.name} onClose={() => setRemovalCourse(null)} /> : null}
     </div>
   )

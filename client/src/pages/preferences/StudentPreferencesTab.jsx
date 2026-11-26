@@ -3,7 +3,6 @@ import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Card from '../../components/ui/Card.jsx'
-import Detail from '../../components/ui/Detail.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { getStudentPreferences } from '../../services/preferencesService.js'
@@ -19,16 +18,16 @@ const DAY_BADGES = {
   [DAY_CHOICES.DAY_OFF]: { label: 'Day off', tone: 'done' },
 }
 
-function TimeRanges({ ranges }) {
-  if (!ranges.length) return <span className="font-sans text-ink-muted">None</span>
+// One row: what it is on the left, the student's answer on the right.
+function Row({ label, help, children }) {
   return (
-    <span className="flex flex-col">
-      {ranges.map((range) => (
-        <span key={range.id}>
-          {range.from}–{range.to}
-        </span>
-      ))}
-    </span>
+    <div className="grid gap-x-8 gap-y-2 py-3.5 first:pt-0 last:pb-0 md:grid-cols-[12rem_minmax(0,1fr)]">
+      <dt className="flex flex-col gap-0.5">
+        <span className="text-body font-medium text-ink-strong">{label}</span>
+        {help ? <span className="text-caption text-ink-muted">{help}</span> : null}
+      </dt>
+      <dd className="min-w-0 text-body text-ink-strong">{children}</dd>
+    </div>
   )
 }
 
@@ -44,9 +43,8 @@ export default function StudentPreferencesTab({ student }) {
 
   if (isPending) {
     return (
-      <div className="grid gap-5" aria-busy="true" aria-label={`Loading ${firstName}'s preferences`}>
-        <Skeleton className="h-90 w-full rounded-lg" />
-        <Skeleton className="h-60 w-full rounded-lg" />
+      <div aria-busy="true" aria-label={`Loading ${firstName}'s preferences`}>
+        <Skeleton className="h-100 w-full rounded-lg" />
       </div>
     )
   }
@@ -76,110 +74,95 @@ export default function StudentPreferencesTab({ student }) {
     )
   }
 
-  const preferred = preferences.timeRanges.filter((range) => range.kind === RANGE_KINDS.PREFER)
-  const avoided = preferences.timeRanges.filter((range) => range.kind === RANGE_KINDS.AVOID)
-
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-section font-semibold text-ink-strong">Latest submitted preferences</h2>
+    <Card>
+      <Card.Header
+        title="Latest submitted preferences"
+        description={`Last updated by ${firstName}, ${formatDateTime(data.updatedAt)}`}
+        actions={
           <Badge tone="outline" dot={false}>
             <Icon name="lock" size={12} />
             Read-only
           </Badge>
-        </div>
-        <span className="text-small text-ink-muted">
-          Last updated by {firstName}, {formatDateTime(data.updatedAt)}
-        </span>
-      </div>
-
-      <div className="grid gap-5">
-        <Card>
-          <Card.Header
-            title="Priority order"
-            description="Preferences are a request, not a guarantee. When they can't all be met, follow this order, 1 first."
-          />
-          <Card.Body>
+        }
+      />
+      <Card.Body>
+        <dl className="flex flex-col divide-y divide-line">
+          <Row label="Priority" help="A request, not a guarantee. When not everything fits, follow this order, 1 first.">
             {items.length ? (
               // Two columns on wider screens, read down the first column and then the second.
-              <ol className="grid gap-2 md:grid-flow-col md:grid-cols-2" style={{ gridTemplateRows: `repeat(${Math.ceil(items.length / 2)}, auto)` }}>
+              <ol className="grid gap-1.5 lg:grid-flow-col lg:grid-cols-2" style={{ gridTemplateRows: `repeat(${Math.ceil(items.length / 2)}, auto)` }}>
                 {items.map((item, index) => (
-                  <li key={item.key} className="flex min-w-0 items-center gap-3 rounded-md border border-line px-3 py-2">
-                    <span className={cn('grid size-6 shrink-0 place-items-center rounded-full font-mono text-caption font-semibold', index === 0 ? 'bg-graphite-900 text-white' : 'bg-surface-muted text-ink')}>
+                  <li key={item.key} className="flex min-w-0 items-center gap-2.5 rounded-md border border-line px-2.5 py-1.5">
+                    <span className={cn('grid size-5.5 shrink-0 place-items-center rounded-full font-mono text-caption font-semibold', index === 0 ? 'bg-graphite-900 text-white' : 'bg-surface-muted text-ink')}>
                       {index + 1}
                     </span>
-                    <span className="flex min-w-0 flex-col">
-                      <span className="text-body font-medium text-ink-strong">{item.title}</span>
-                      <span className="text-caption text-ink-muted">{item.category}</span>
-                    </span>
+                    <span className="min-w-0 flex-1 text-small font-medium text-ink-strong">{item.title}</span>
+                    <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{item.category}</span>
                   </li>
                 ))}
               </ol>
             ) : (
-              <p className="text-small text-ink-muted">{firstName} left a note only; there is nothing to rank.</p>
+              <span className="text-small text-ink-muted">{firstName} left a note only; there is nothing to rank.</span>
             )}
-          </Card.Body>
-        </Card>
-
-        <div className="flex min-w-0 flex-col gap-5">
-          <Card>
-            <Card.Header title="Days" />
-            <Card.Body>
-              <ul className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-                {DAYS.map((day) => {
-                  const choice = DAY_BADGES[preferences.days[day.key]]
-                  return (
-                    <li key={day.key} className={cn('flex flex-col gap-1.5 rounded-md border p-2.5', preferences.days[day.key] === DAY_CHOICES.DAY_OFF ? 'border-ink-strong' : 'border-line')}>
-                      <span className="text-small font-semibold text-ink-strong">
-                        <abbr title={day.label} className="no-underline">
-                          {day.short}
-                        </abbr>
-                      </span>
-                      {choice ? (
-                        <Badge tone={choice.tone} dot={false} className="self-start">
-                          {choice.label}
-                        </Badge>
-                      ) : (
-                        <span className="text-caption leading-5.5 text-ink-muted">No preference</span>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            </Card.Body>
-          </Card>
-          <Card>
-            <Card.Header title="Times, groups and note" />
-            <Card.Body>
-              <dl className="grid gap-4 sm:grid-cols-3">
-                <Detail label="Preferred time" mono>
-                  <TimeRanges ranges={preferred} />
-                </Detail>
-                <Detail label="Avoided time" mono>
-                  <TimeRanges ranges={avoided} />
-                </Detail>
-                <Detail label="Preferred groups">
-                  {preferences.groups.length ? (
-                    <span className="flex flex-wrap gap-1.5">
-                      {preferences.groups.map((group, index) => (
-                        <Badge key={group} tone="outline" dot={false} className="font-mono">
-                          {index + 1}. {group}
-                        </Badge>
-                      ))}
+          </Row>
+          <Row label="Days">
+            <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 sm:grid-cols-3 xl:grid-cols-6">
+              {DAYS.map((day) => {
+                const choice = DAY_BADGES[preferences.days[day.key]]
+                return (
+                  <li key={day.key} className="flex items-center gap-2">
+                    <abbr title={day.label} className="w-9 shrink-0 text-small font-semibold text-ink-strong no-underline">
+                      {day.short}
+                    </abbr>
+                    {choice ? (
+                      <Badge tone={choice.tone} dot={false}>
+                        {choice.label}
+                      </Badge>
+                    ) : (
+                      <span className="text-caption text-ink-muted">No preference</span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </Row>
+          <Row label="Time of day">
+            {preferences.timeRanges.length ? (
+              <span className="flex flex-wrap gap-x-5 gap-y-1">
+                {preferences.timeRanges.map((range) => (
+                  <span key={range.id} className="flex items-center gap-2">
+                    <Badge tone={range.kind === RANGE_KINDS.AVOID ? 'warning' : 'success'} dot={false}>
+                      {range.kind === RANGE_KINDS.AVOID ? 'Avoid' : 'Prefer'}
+                    </Badge>
+                    <span className="font-mono">
+                      {range.from}–{range.to}
                     </span>
-                  ) : (
-                    <span className="text-ink-muted">None</span>
-                  )}
-                </Detail>
-                <Detail label="Note" className="sm:col-span-3">
-                  {preferences.note ? <span className="whitespace-pre-line text-ink">{preferences.note}</span> : <span className="text-ink-muted">No note</span>}
-                </Detail>
-              </dl>
-            </Card.Body>
-          </Card>
-        </div>
-      </div>
-    </div>
+                  </span>
+                ))}
+              </span>
+            ) : (
+              <span className="text-ink-muted">None</span>
+            )}
+          </Row>
+          <Row label="Preferred groups">
+            {preferences.groups.length ? (
+              <span className="flex flex-wrap gap-1.5">
+                {preferences.groups.map((group, index) => (
+                  <Badge key={group} tone="outline" dot={false} className="font-mono">
+                    {index + 1}. {group}
+                  </Badge>
+                ))}
+              </span>
+            ) : (
+              <span className="text-ink-muted">None</span>
+            )}
+          </Row>
+          <Row label="Note">
+            {preferences.note ? <span className="whitespace-pre-line text-ink">{preferences.note}</span> : <span className="text-ink-muted">No note</span>}
+          </Row>
+        </dl>
+      </Card.Body>
+    </Card>
   )
 }

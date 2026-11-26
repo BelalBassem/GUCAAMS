@@ -58,6 +58,8 @@ function Summary({ facts }) {
  *   instructor? { name } or instructors? [{ name }],
  *   remaining?   seats left; shown in edit mode
  *   weekPattern? 'ODD_WEEKS' | 'EVEN_WEEKS' for a session held every other week
+ *   context?     select mode only: shown for orientation (the rest of the
+ *                schedule), dimmed and not clickable
  * }]
  *
  * mode:
@@ -203,7 +205,9 @@ export default function WeeklyTimetable({
                         </span>
                       ) : null}
                       {list.map((session) => {
-                        const alternative = selectable && !highlighted.has(session.id) && !session.disabledReason
+                        // In select mode, context sessions are the rest of the schedule: read-only and dimmed.
+                        const pickable = selectable && !session.context
+                        const alternative = pickable && !highlighted.has(session.id) && !session.disabledReason
                         return (
                         <ScheduleSlotCard
                           key={session.preview ? `preview-${session.id}` : session.id}
@@ -219,15 +223,16 @@ export default function WeeklyTimetable({
                             clash && !print && 'border-[1.5px] border-crimson-600',
                             different && !print && 'ring-[1.5px] ring-ember-600',
                             highlighted.has(session.id) && !print && 'ring-2 ring-ember-600 ring-offset-1 ring-offset-surface',
+                            session.context && 'grayscale',
                           )}
-                          onClick={(editable || selectable) && !session.preview ? onSessionClick : undefined}
-                          selected={selectable ? highlighted.has(session.id) : undefined}
-                          disabled={selectable && (selectionBusy || Boolean(session.disabledReason))}
+                          onClick={(editable || pickable) && !session.preview ? onSessionClick : undefined}
+                          selected={pickable ? highlighted.has(session.id) : undefined}
+                          disabled={pickable && (selectionBusy || Boolean(session.disabledReason))}
                           disabledReason={session.disabledReason}
                         >
                           {session.preview ? <span className="text-overline font-semibold text-ink-muted">Preview</span> : null}
                           {editable && session.remaining != null ? <CapacityPill remaining={session.remaining} /> : null}
-                          {selectable ? (
+                          {pickable ? (
                             <span className="flex flex-col gap-1 border-t border-line pt-1">
                               <strong>{highlighted.has(session.id) ? 'Selected' : session.remainingCapacity <= 0 ? 'Full' : 'Choose meeting'}</strong>
                               <Meter value={session.capacity - session.remainingCapacity} max={session.capacity} label={`${session.code} ${session.type} seats occupied`} />

@@ -1,8 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import ScheduleSlotCard from '../../components/ScheduleSlotCard.jsx'
-import Modal from '../../components/ui/Modal.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Meter from '../../components/ui/Meter.jsx'
@@ -12,8 +11,44 @@ import { componentLabel, componentProgress, proposedSlotIds } from '../../utils/
 import { dayLabel } from '../../utils/timetable.js'
 import LoadingSection from '../../components/LoadingSection.jsx'
 
-export default function SlotPicker({ course, builder, onClose, readOnlyReason }) {
+/**
+ * Picks one course's meetings straight on the builder's weekly timetable (no
+ * dialog). The rest of the schedule stays on the table, dimmed, for context;
+ * the course's published meetings are the choices. A click on a meeting adds it,
+ * a click on a selected one removes it; each click saves at once.
+ *
+ * Above the table: the course's progress per component, with buttons to remove
+ * its lecture, tutorial or lab meetings, or the whole course.
+ *
+ * course: the merged course row (offeringId, code, name, *Hours, slots)
+ * builder: useAdvisingBuilder()
+ * otherSessions: the other courses' saved meetings
+ * onClose(): stop picking
+ * readOnlyReason: why nothing can change, or null
+ */
+export default function SlotPicker({ course, builder, otherSessions, onClose, readOnlyReason }) {
   const [replacement, setReplacement] = useState(null)
+  const heading = useRef(null)
+  // Keyboard and screen-reader users land on the picker; side by side the table
+  // is already in view, so the page does not jump.
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: window.matchMedia('(min-width: 1024px)').matches })
+  }, [])
+  // Escape stops picking, as the dialog it replaced did, wherever focus is (a
+  // card that was just clicked is disabled while it saves, which drops focus).
+  // Not while another dialog is open or a save is running.
+  const latest = useRef({ onClose, busy: builder.busy })
+  useEffect(() => {
+    latest.current = { onClose, busy: builder.busy }
+  })
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || latest.current.busy || document.querySelector('[role="dialog"]')) return
+      latest.current.onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   const query = useQuery({
     queryKey: ['builder-slots', builder.schedule.id, course.offeringId],
     queryFn: () => getSlotOptions(builder.schedule.id, course),
@@ -48,40 +83,69 @@ export default function SlotPicker({ course, builder, onClose, readOnlyReason })
     const proposed = ids.map((id) => meetings.find((item) => item.slotId === id) ?? selected.find((item) => item.slotId === id))
     if (await builder.saveSlots(course, proposed, ids)) setReplacement(null)
   }
+  const keep = (slots) => builder.saveSlots(course, slots, slots.map((slot) => slot.slotId))
   const disabled = builder.busy || builder.needsRefresh || Boolean(readOnlyReason)
   const time = (slot) => `${dayLabel(slot.day)} · ${slot.startTime ?? `Slot ${slot.slot}`}${slot.endTime ? `–${slot.endTime}` : ''}`
+  const title = `${course.code ?? 'Unavailable course'} · ${course.name ?? 'Saved selection'}`
+
   return (
-    <Modal
-      open
-      size="xl"
-      onClose={onClose}
-      busy={builder.busy}
-      title={`${course.code ?? 'Unavailable course'} · ${course.name ?? 'Saved selection'}`}
-      description="Choose individual meetings across groups. Each click saves immediately."
-      footer={
-        <>
-          <span role="status" className="mr-auto text-small text-ink-muted">
-            {builder.feedback || 'Changes save automatically'}
-          </span>
-          <Button variant="secondary" onClick={onClose} disabled={builder.busy}>
+    <section
+      aria-label={`Choose meetings for ${course.code ?? 'this course'}`}
+      className="flex min-w-0 flex-col gap-3"
+    >
+      <div className="flex flex-col gap-3 rounded-md border border-line bg-surface-sunken p-3">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0">
+            <h4 ref={heading} tabIndex={-1} className="text-body font-semibold text-ink-strong focus:outline-none">
+              {title}
+            </h4>
+            <p role="status" className="text-caption text-ink-muted">
+              {builder.feedback || 'Click a meeting to add it, click a selected one to remove it. Each click saves.'}
+            </p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={onClose} disabled={builder.busy}>
             Done
           </Button>
-        </>
-      }
-    >
-      {readOnlyReason ? <Alert tone="locked" action={builder.needsRefresh ? <Button size="sm" disabled={builder.busy} onClick={() => builder.refresh().catch(() => {})}>Refresh</Button> : null}>{readOnlyReason}</Alert> : null}
-      <div className="flex flex-wrap gap-4 text-small" aria-label="Component progress">
-        {progress.map((part) => (
-          <div key={part.type}>
-            <strong>
-              {componentLabel(part.type)} {part.meetings.length}/{part.required.total}
-            </strong>
-            <span className="block text-caption text-ink-muted">
-              {part.weekly}/{part.required.weekly} weekly{part.required.alternating ? ` · ${part.alternating}/${part.required.alternating} alternating` : ''}
-            </span>
-          </div>
-        ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2" aria-label="Component progress">
+          {progress.map((part) => (
+            <div key={part.type} className="flex items-center gap-1.5 text-small">
+              <span>
+                <strong className="text-ink-strong">
+                  {componentLabel(part.type)} {part.meetings.length}/{part.required.total}
+                </strong>
+                <span className="ml-1.5 text-caption text-ink-muted">
+                  {part.weekly}/{part.required.weekly} weekly{part.required.alternating ? ` · ${part.alternating}/${part.required.alternating} alternating` : ''}
+                </span>
+              </span>
+              {part.meetings.length ? (
+                <Button size="sm" variant="ghost" icon="x" disabled={disabled} onClick={() => keep(selected.filter((slot) => slot.type !== part.type))}>
+                  Remove {componentLabel(part.type).toLowerCase()}
+                </Button>
+              ) : null}
+            </div>
+          ))}
+          {selected.length ? (
+            <Button size="sm" variant="danger-quiet" icon="trash" className="ml-auto" disabled={disabled} onClick={() => keep([])}>
+              Remove course
+            </Button>
+          ) : null}
+        </div>
       </div>
+      {readOnlyReason ? (
+        <Alert
+          tone="locked"
+          action={
+            builder.needsRefresh ? (
+              <Button size="sm" disabled={builder.busy} onClick={() => builder.refresh().catch(() => {})}>
+                Refresh
+              </Button>
+            ) : null
+          }
+        >
+          {readOnlyReason}
+        </Alert>
+      ) : null}
       {replacement ? (
         <Alert
           tone="info"
@@ -104,16 +168,17 @@ export default function SlotPicker({ course, builder, onClose, readOnlyReason })
         <LoadingSection shape="timetable" label="Loading published meetings…" />
       ) : query.error ? (
         <ErrorState error={query.error} onRetry={query.refetch} title="Couldn't load meetings" />
-      ) : !meetings.length ? (
-        <Alert tone="info" title="No schedule published yet.">
-          Saved selections can still be removed below.
-        </Alert>
       ) : (
         <>
+          {!meetings.length ? (
+            <Alert tone="info" title="No schedule published yet.">
+              Saved selections can still be removed.
+            </Alert>
+          ) : null}
           <div className="overflow-x-auto">
             <WeeklyTimetable
-              className="min-w-200"
-              sessions={meetings}
+              className="min-w-130"
+              sessions={[...otherSessions.map((session) => ({ ...session, context: true })), ...meetings]}
               mode="select"
               density="compact"
               daysOff={[]}
@@ -124,41 +189,43 @@ export default function SlotPicker({ course, builder, onClose, readOnlyReason })
               cue={builder.cue}
             />
           </div>
-          <details className="border-y border-line py-3 lg:hidden">
-            <summary className="cursor-pointer font-medium">Meeting list</summary>
-            <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {meetings.map((slot) => (
-                <li key={slot.slotId} className="min-w-0">
-                  <ScheduleSlotCard
-                    className="w-full"
-                    session={slot}
-                    time={time(slot)}
-                    onClick={choose}
-                    selected={selectedIds.includes(slot.slotId)}
-                    disabled={disabled || Boolean(slot.disabledReason)}
-                    disabledReason={slot.disabledReason}
-                  >
-                    <strong>{selectedIds.includes(slot.slotId) ? 'Selected' : slot.remainingCapacity <= 0 ? 'Full' : 'Choose meeting'}</strong>
-                    <Meter value={slot.capacity - slot.remainingCapacity} max={slot.capacity} label="Seats occupied" />
-                    <span>
-                      {slot.capacity - slot.remainingCapacity} / {slot.capacity} occupied · {slot.remainingCapacity} available
-                    </span>
-                    {slot.disabledReason ? <span>{slot.disabledReason}</span> : null}
-                  </ScheduleSlotCard>
-                </li>
-              ))}
-            </ul>
-          </details>
+          {meetings.length ? (
+            <details className="border-y border-line py-3 lg:hidden">
+              <summary className="cursor-pointer font-medium">Meeting list</summary>
+              <ul className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {meetings.map((slot) => (
+                  <li key={slot.slotId} className="min-w-0">
+                    <ScheduleSlotCard
+                      className="w-full"
+                      session={slot}
+                      time={time(slot)}
+                      onClick={choose}
+                      selected={selectedIds.includes(slot.slotId)}
+                      disabled={disabled || Boolean(slot.disabledReason)}
+                      disabledReason={slot.disabledReason}
+                    >
+                      <strong>{selectedIds.includes(slot.slotId) ? 'Selected' : slot.remainingCapacity <= 0 ? 'Full' : 'Choose meeting'}</strong>
+                      <Meter value={slot.capacity - slot.remainingCapacity} max={slot.capacity} label="Seats occupied" />
+                      <span>
+                        {slot.capacity - slot.remainingCapacity} / {slot.capacity} occupied · {slot.remainingCapacity} available
+                      </span>
+                      {slot.disabledReason ? <span>{slot.disabledReason}</span> : null}
+                    </ScheduleSlotCard>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </>
       )}
-      <section aria-label="Saved meetings" className="border-t border-line pt-4">
-        <h3 className="font-semibold text-ink-strong">Selected meetings</h3>
+      <section aria-label="Saved meetings" className="border-t border-line pt-3">
+        <h4 className="text-small font-semibold text-ink-strong">Selected meetings</h4>
         {!selected.length ? (
-          <p className="mt-2 text-small text-ink-muted">No meetings selected. Partial selections are allowed while drafting.</p>
+          <p className="mt-1 text-small text-ink-muted">No meetings selected. Partial selections are allowed while drafting.</p>
         ) : (
-          <ul className="mt-2 divide-y divide-line">
+          <ul className="mt-1 divide-y divide-line">
             {selected.map((slot) => (
-              <li key={slot.slotId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-small">
+              <li key={slot.slotId} className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-small">
                 <span>
                   {slot.unavailable
                     ? 'Meeting no longer available'
@@ -170,18 +237,7 @@ export default function SlotPicker({ course, builder, onClose, readOnlyReason })
                       Change
                     </Button>
                   ) : null}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={disabled}
-                    onClick={() =>
-                      builder.saveSlots(
-                        course,
-                        selected.filter((item) => item.slotId !== slot.slotId),
-                        selectedIds.filter((id) => id !== slot.slotId),
-                      )
-                    }
-                  >
+                  <Button size="sm" variant="ghost" disabled={disabled} onClick={() => keep(selected.filter((item) => item.slotId !== slot.slotId))}>
                     Remove
                   </Button>
                 </span>
@@ -190,6 +246,6 @@ export default function SlotPicker({ course, builder, onClose, readOnlyReason })
           </ul>
         )}
       </section>
-    </Modal>
+    </section>
   )
 }
