@@ -1,6 +1,6 @@
 import Joi from 'joi';
 import mongoose from 'mongoose';
-import GraduationPlan from '../models/graduationPlanModel.js';
+import GraduationPlan, { OPEN_PLAN_STATUSES } from '../models/graduationPlanModel.js';
 import ExitExamRequest from '../models/exitExamRequestModel.js';
 import User from '../models/userModel.js';
 import Course from '../models/courseModel.js';
@@ -12,6 +12,7 @@ import { notifyGraduationPlanDecision, notifyCoordinators } from '../config/noti
 import { calculateElectiveProgress } from '../config/electiveProgress.js';
 import {
   creditHours, evaluatePlan, extraHoursNeeded, placementSeasons, planningTerms, planRequirements, seasonOfPlanTerm, termCreditLimits,
+  withBachelorTerm,
 } from '../config/graduationPlanning.js';
 
 const objectId = (name) => Joi.string().trim().hex().length(24)
@@ -20,8 +21,12 @@ const entriesSchema = Joi.array().max(100).items(Joi.object({
   courseId: objectId('courseId').required(),
   term: Joi.string().trim().max(30).required(),
 }));
-const createSchema = Joi.object({ studentId: objectId('studentId').required(), entries: entriesSchema.default([]) });
-const updateSchema = Joi.object({ entries: entriesSchema.required() });
+// #60 The plan's term for the bachelor project; null for none
+const bachelorTermSchema = Joi.string().trim().max(30).allow(null);
+const createSchema = Joi.object({ studentId: objectId('studentId').required(), entries: entriesSchema.default([]),
+  bachelorTerm: bachelorTermSchema.default(null) });
+// Leaving bachelorTerm out keeps the draft's current one
+const updateSchema = Joi.object({ entries: entriesSchema.required(), bachelorTerm: bachelorTermSchema });
 const decisionSchema = Joi.object({
   decision: Joi.string().valid('ACCEPTED', 'REJECTED').required(),
   responseNote: Joi.string().trim().max(1000).required(),
@@ -95,6 +100,7 @@ async function loadPlanningContext(student, planTermNames = null) {
   const electiveProgress = calculateElectiveProgress({ student, major, courses, records, terms: [] });
   return {
     terms: termCreditLimits(terms, student),
+    academicStanding: student.academicStanding,
     requirements: planRequirements({ student, courses, records,
       electivesToRegister: electiveProgress.configured ? electiveProgress.remainingToRegister : 0 }),
     catalogue: new Map(courses.map((course) => [idOf(course), course])),
@@ -104,7 +110,9 @@ async function loadPlanningContext(student, planTermNames = null) {
 }
 
 const toEntries = (entries) => entries.map((entry) => ({ course: entry.courseId, term: entry.term }));
-const evaluate = (context, entries) => evaluatePlan({ ...context, entries });
+const planTerms = (context, bachelorTerm) => withBachelorTerm(context.terms, bachelorTerm, context.academicStanding);
+const evaluate = (context, entries, bachelorTerm = null) => evaluatePlan({ ...context, terms: planTerms(context, bachelorTerm),
+  entries, bachelorTerm });
 
 function serializeCourse(course, context) {
   const code = (id) => context.catalogue.get(idOf(id))?.code ?? null;
@@ -118,7 +126,7 @@ function serializeCourse(course, context) {
 
 // The plan's terms exactly as planned, without checking them again
 function plannedTerms(plan, context) {
-  return context.terms.map((term) => {
+  return planTerms(context, plan.bachelorTerm).map((term) => {
     const courses = plan.entries.filter((entry) => entry.term === term.name)
       .map((entry) => context.catalogue.get(idOf(entry.course))).filter(Boolean);
     const planned = { ...term, plannedHours: courses.reduce((sum, course) => sum + creditHours(course), 0), courses: courses.map((course) => course.code) };
@@ -126,7 +134,7 @@ function plannedTerms(plan, context) {
   });
 }
 
-function serializePlan(plan, student, context, evaluation = evaluate(context, plan.entries)) {
+function serializePlan(plan, student, context, evaluation = evaluate(context, plan.entries, plan.bachelorTerm)) {
   // An accepted plan records what was agreed, so it is not checked against the student's later results
   const accepted = plan.status === 'ACCEPTED';
   return {
@@ -135,6 +143,7 @@ function serializePlan(plan, student, context, evaluation = evaluate(context, pl
     advisor: plan.advisor?.fullName ? serializePerson(plan.advisor) : { id: plan.advisor },
     status: plan.status,
     terms: accepted ? plannedTerms(plan, context) : evaluation.terms,
+    bachelorTerm: plan.bachelorTerm ?? null,
     entries: plan.entries.map((entry) => {
       const course = context.catalogue.get(idOf(entry.course));
       return { term: entry.term, course: course ? { id: idOf(course), code: course.code, name: course.name, creditHours: creditHours(course) } : { id: idOf(entry.course) } };
@@ -176,12 +185,20 @@ function serializePlanSummary(plan) {
   };
 }
 
-// A plan the caller created. Drafts are private, so anyone else's plan is treated as not found (#106).
+// A plan that is mine. Drafts are private, so anyone else's plan is treated as not found (#106).
+// A draft belongs to the student's current advisor, as all advising work does: when the Coordinator reassigns the
+// student (#14), the new advisor continues the draft, and a plan rejected after that returns to them (#113)
+// (TA clarification, 25 November 2026). A submitted plan stays with the advisor who submitted it (#110).
 async function findOwnPlan(planId, advisorId) {
   const plan = mongoose.isValidObjectId(planId) ? await GraduationPlan.findById(planId) : null;
-  if (!plan || idOf(plan.advisor) !== idOf(advisorId)) throw httpError(404, 'Graduation plan not found');
+  const owner = plan?.status === 'DRAFT'
+    ? (await User.findById(plan.student).select('assignedAdvisor').lean())?.assignedAdvisor
+    : plan?.advisor;
+  if (!owner || idOf(owner) !== idOf(advisorId)) throw httpError(404, 'Graduation plan not found');
   return plan;
 }
+
+const OPEN_STATUS = { $in: OPEN_PLAN_STATUSES };
 
 // A plan the Coordinator may see: anything except a private draft (#106, #110)
 async function findSubmittedPlan(planId) {
@@ -199,7 +216,11 @@ async function findPlanStudent(plan) {
 // #103 - What a plan for one of my advising students has to cover, and where each course may go
 export async function getPlanningOptions(req, res) {
   const student = await findAssignedStudent(req.params.studentId, req.user._id);
-  const existing = await GraduationPlan.findOne({ student: student._id }).select('advisor status').lean();
+  const existing = await GraduationPlan.findOne({ student: student._id, status: OPEN_STATUS }).select('advisor status').lean();
+  const accepted = await GraduationPlan.findOne({ student: student._id, status: 'ACCEPTED' }).sort({ updatedAt: -1 })
+    .select('reviews').lean();
+  // The open draft is always mine, since only the assigned advisor gets here; a submitted plan is mine if I submitted it
+  const mine = existing && (existing.status === 'DRAFT' || idOf(existing.advisor) === idOf(req.user._id));
   const context = await loadPlanningContext(student);
   res.json({
     student: { id: student._id, fullName: student.fullName, studentId: student.studentId, currentSemester: student.currentSemester,
@@ -209,39 +230,47 @@ export async function getPlanningOptions(req, res) {
     electiveOptions: context.requirements.electiveOptions.map((course) => serializeCourse(course, context)),
     electiveSlots: context.requirements.electiveSlots,
     exitExamCourse: context.exitExamCourseId ? serializeCourse(context.catalogue.get(context.exitExamCourseId) ?? { _id: context.exitExamCourseId }, context) : null,
-    existingPlan: existing ? { id: idOf(existing.advisor) === idOf(req.user._id) ? existing._id : null, status: existing.status,
-      createdByMe: idOf(existing.advisor) === idOf(req.user._id) } : null,
+    // The student's open (draft or submitted) plan. createdByMe: whether it is mine to open.
+    existingPlan: existing ? { id: mine ? existing._id : null, status: existing.status, createdByMe: Boolean(mine) } : null,
+    // The latest accepted plan; a new plan can be made after it, and replaces it for the student once accepted
+    acceptedPlan: accepted ? { id: accepted._id, acceptedAt: accepted.reviews?.at(-1)?.decidedAt ?? null } : null,
   });
 }
 
+const OPEN_PLAN_EXISTS = 'This student already has a graduation plan in progress';
+
 // #103, #106 - Create a graduation plan as a private draft. It may be unfinished, but every placement must be valid.
+// A student has one open plan at a time; after an accepted one, a new plan can be made.
 export async function createGraduationPlan(req, res) {
   const { error, value } = createSchema.validate(req.body);
   if (error) return res.status(400).json({ error: error.details[0].message });
 
   const student = await findAssignedStudent(value.studentId, req.user._id);
-  if (await GraduationPlan.exists({ student: student._id })) {
-    return res.status(409).json({ error: 'This student already has a graduation plan' });
+  if (await GraduationPlan.exists({ student: student._id, status: OPEN_STATUS })) {
+    return res.status(409).json({ error: OPEN_PLAN_EXISTS });
   }
   const context = await loadPlanningContext(student);
   const entries = toEntries(value.entries);
-  const evaluation = evaluate(context, entries);
+  const evaluation = evaluate(context, entries, value.bachelorTerm);
   if (evaluation.problems.length) return rejectProblems(res, evaluation);
 
   let plan;
   try {
-    plan = await GraduationPlan.create({ student: student._id, advisor: req.user._id, terms: context.terms.map((term) => term.name), entries });
+    plan = await GraduationPlan.create({ student: student._id, advisor: req.user._id, terms: context.terms.map((term) => term.name),
+      entries, bachelorTerm: value.bachelorTerm });
   } catch (err) {
-    // The unique student index rejects a concurrent second plan
-    if (err?.code === 11000) return res.status(409).json({ error: 'This student already has a graduation plan' });
+    // The unique open-plan index rejects a concurrent second plan
+    if (err?.code === 11000) return res.status(409).json({ error: OPEN_PLAN_EXISTS });
     throw err;
   }
   res.status(201).json(serializePlan(plan, student, context, evaluation));
 }
 
-// #106 - My private drafts, newest first. A rejected plan is back here with the Coordinator's note (#113).
+// #106 - My private drafts: those of the students assigned to me, newest first. A rejected plan is back here with the
+// Coordinator's note (#113).
 export async function listMyDraftPlans(req, res) {
-  const plans = await GraduationPlan.find({ advisor: req.user._id, status: 'DRAFT' }).sort({ updatedAt: -1 })
+  const myStudents = await User.find({ role: 'advising_student', assignedAdvisor: req.user._id }).distinct('_id');
+  const plans = await GraduationPlan.find({ student: { $in: myStudents }, status: 'DRAFT' }).sort({ updatedAt: -1 })
     .populate('student', 'fullName email studentId').lean();
   res.json({ plans: plans.map(serializePlanSummary) });
 }
@@ -276,7 +305,7 @@ export async function listSubmittedPlans(req, res) {
   res.json({ plans: plans.filter(inRange).map(serializePlanSummary) });
 }
 
-// #103, #106, #110 - A plan. Its creating Advisor sees it in any state; the Coordinator sees it once submitted.
+// #103, #106, #110 - A plan. Its Advisor sees it in any state; the Coordinator sees it once submitted.
 export async function getGraduationPlan(req, res) {
   const plan = req.user.role === 'coordinator'
     ? await findSubmittedPlan(req.params.id)
@@ -295,12 +324,13 @@ export async function updateGraduationPlan(req, res) {
   const student = await findAssignedStudent(plan.student, req.user._id);
   const context = await loadPlanningContext(student, plan.terms);
   const entries = toEntries(value.entries);
-  const evaluation = evaluate(context, entries);
+  const bachelorTerm = value.bachelorTerm === undefined ? plan.bachelorTerm ?? null : value.bachelorTerm;
+  const evaluation = evaluate(context, entries, bachelorTerm);
   if (evaluation.problems.length) return rejectProblems(res, evaluation);
 
   // Matching DRAFT makes an update fail if the plan was submitted meanwhile
-  const updated = await GraduationPlan.findOneAndUpdate({ _id: plan._id, advisor: req.user._id, status: 'DRAFT' },
-    { $set: { entries } }, { returnDocument: 'after', runValidators: true });
+  const updated = await GraduationPlan.findOneAndUpdate({ _id: plan._id, status: 'DRAFT' },
+    { $set: { entries, bachelorTerm, advisor: req.user._id } }, { returnDocument: 'after', runValidators: true });
   if (!updated) return res.status(409).json({ error: 'Only a draft plan can be updated' });
   res.json(serializePlan(updated, student, context, evaluation));
 }
@@ -309,7 +339,7 @@ export async function updateGraduationPlan(req, res) {
 export async function deleteGraduationPlan(req, res) {
   const plan = await findOwnPlan(req.params.id, req.user._id);
   if (plan.status !== 'DRAFT') return res.status(409).json({ error: 'Only a draft plan can be deleted' });
-  const result = await GraduationPlan.deleteOne({ _id: plan._id, advisor: req.user._id, status: 'DRAFT' });
+  const result = await GraduationPlan.deleteOne({ _id: plan._id, status: 'DRAFT' });
   if (!result.deletedCount) return res.status(409).json({ error: 'Only a draft plan can be deleted' });
   res.status(204).end();
 }
@@ -321,22 +351,22 @@ export async function submitGraduationPlan(req, res) {
   if (plan.status !== 'DRAFT') return res.status(409).json({ error: 'Only a draft plan can be submitted' });
   const student = await findAssignedStudent(plan.student, req.user._id);
   const context = await loadPlanningContext(student, plan.terms);
-  const evaluation = evaluate(context, plan.entries);
+  const evaluation = evaluate(context, plan.entries, plan.bachelorTerm);
   if (evaluation.problems.length) return rejectProblems(res, evaluation);
   if (!evaluation.complete) {
     return res.status(409).json({ error: incompleteMessage(evaluation), missing: evaluation.missing, electives: evaluation.electives });
   }
 
   // Matching DRAFT makes a second submit fail instead of resetting the submission date
-  const submitted = await GraduationPlan.findOneAndUpdate({ _id: plan._id, advisor: req.user._id, status: 'DRAFT' },
-    { $set: { status: 'SUBMITTED', submittedAt: new Date() } }, { returnDocument: 'after', runValidators: true });
+  const submitted = await GraduationPlan.findOneAndUpdate({ _id: plan._id, status: 'DRAFT' },
+    { $set: { status: 'SUBMITTED', submittedAt: new Date(), advisor: req.user._id } }, { returnDocument: 'after', runValidators: true });
   if (!submitted) return res.status(409).json({ error: 'Only a draft plan can be submitted' });
   // #120 - after the submission is saved, so a failed notification never undoes it.
   await notifyCoordinators('GRADUATION_PLAN_SUBMITTED', { requestId: submitted._id, studentId: student._id, advisor: req.user });
   res.json(serializePlan(submitted, student, context, evaluation));
 }
 
-// #113 - Accept or reject a submitted plan with a response note. A rejected plan returns to its creating Advisor
+// #113 - Accept or reject a submitted plan with a response note. A rejected plan returns to the student's advisor
 // as a private draft that can be corrected and submitted again; the note stays in the plan's reviews.
 // Acceptance confirms the student graduates within one year, which the extra-hours limit reads (#83).
 export async function decideGraduationPlan(req, res) {
@@ -374,9 +404,11 @@ export async function decideGraduationPlan(req, res) {
   res.json(serializePlan(decided, student, context));
 }
 
-// #114 - Advising student: my graduation plan, once the Coordinator has accepted it
+// #114 - Advising student: my graduation plan, once the Coordinator has accepted it. After a newer plan is accepted,
+// that one is shown.
 export async function getMyGraduationPlan(req, res) {
-  const plan = await GraduationPlan.findOne({ student: req.user._id, status: 'ACCEPTED' }).populate('advisor', 'fullName email');
+  const plan = await GraduationPlan.findOne({ student: req.user._id, status: 'ACCEPTED' }).sort({ updatedAt: -1 })
+    .populate('advisor', 'fullName email');
   if (!plan) return res.status(404).json({ error: 'You do not have an accepted graduation plan yet' });
   const student = await findPlanStudent(plan);
   const serialized = serializePlan(plan, student, await loadPlanningContext(student, plan.terms));

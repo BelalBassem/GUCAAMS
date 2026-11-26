@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 import ExtraHoursCharge, { SETTLEMENT_OPTIONS, SETTLEMENT_STATUSES } from '../models/extraHoursChargeModel.js';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import User from '../models/userModel.js';
-import { paymentError, toChargeView } from './extraHoursPaymentService.js';
+import { cancelDeferredCharge, paymentError, refundCharge, toChargeView } from './extraHoursPaymentService.js';
 
 // Extra-hours financial records for Coordinators and Administrators (Mariam, #98-#101,
 // and the data behind #127's export). A record is the charge of one approved request on
@@ -91,6 +91,12 @@ export function toRecordDetail(request, charge) {
     ...toRecordSummary(request, charge),
     courses: quote.courses,
     approval: quote.approval,
+    // Mazen's cancellation of the request; refund/cancel (#102) needs status APPROVED.
+    cancellation: request.cancellation ? {
+      status: request.cancellation.status, reason: request.cancellation.reason ?? null,
+      requestedAt: request.cancellation.requestedAt ?? null, responseNote: request.cancellation.responseNote ?? null,
+      decidedAt: request.cancellation.decidedAt ?? null,
+    } : null,
     receipt: charge.receipt ? { number: charge.receipt.number, kind: charge.receipt.kind, issuedAt: charge.receipt.issuedAt } : null,
     attempts: (charge.attempts ?? []).map((row) => ({
       method: row.method, status: row.status, reference: row.reference ?? null,
@@ -157,11 +163,44 @@ export const listFinancialRecords = endpoint(async (req, res) => {
 // GET /api/financial-records/:recordId - #101 (recordId is the extra-hours request id)
 // { record } with the student, courses, approval, receipt, every attempt and every reversal.
 // 400 INVALID_ID, 404 RECORD_NOT_FOUND.
-export const getFinancialRecord = endpoint(async (req, res) => {
-  if (!mongoose.isObjectIdOrHexString(req.params.recordId)) throw paymentError(400, 'INVALID_ID', 'Invalid financial record ID');
-  const charge = await ExtraHoursCharge.findOne({ request: req.params.recordId, settlementStatus: { $ne: 'AWAITING_PAYMENT_CHOICE' } })
+function checkRecordId(recordId) {
+  if (!mongoose.isObjectIdOrHexString(recordId)) throw paymentError(400, 'INVALID_ID', 'Invalid financial record ID');
+}
+
+async function readRecord(recordId) {
+  const charge = await ExtraHoursCharge.findOne({ request: recordId, settlementStatus: { $ne: 'AWAITING_PAYMENT_CHOICE' } })
     .populate('student', 'fullName studentId email').lean();
   const request = charge && await ExtraHoursRequest.findOne({ _id: charge.request }).populate('academicTerm', 'name').lean();
   if (!request) throw paymentError(404, 'RECORD_NOT_FOUND', 'Financial record not found');
-  res.json({ record: toRecordDetail(request, charge) });
+  return toRecordDetail(request, charge);
+}
+
+export const getFinancialRecord = endpoint(async (req, res) => {
+  checkRecordId(req.params.recordId);
+  res.json({ record: await readRecord(req.params.recordId) });
 });
+
+// #102: the staff note is required, as for every other Coordinator decision (Mariam, 26 Nov 2026).
+const reversalBody = Joi.object({ note: Joi.string().trim().min(1).max(1000).required() }).unknown(false);
+
+const reversal = (reverse) => endpoint(async (req, res) => {
+  checkRecordId(req.params.recordId);
+  const { error, value } = reversalBody.validate(req.body ?? {});
+  if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
+  await reverse(req.params.recordId, req.user, value.note);
+  res.json({ record: await readRecord(req.params.recordId) });
+});
+
+// POST /api/financial-records/:recordId/refund { note } - #102
+// Refunds a PAID charge of a request whose cancellation the Coordinator approved, to the
+// student's wallet, once. 200 { record } with status REFUNDED and the REFUND reversal.
+// 400 INVALID_ID / INVALID_REQUEST; 404 RECORD_NOT_FOUND;
+// 409 CANCELLATION_NOT_APPROVED, ALREADY_REFUNDED, NOT_REFUNDABLE.
+export const refundFinancialRecord = reversal(refundCharge);
+
+// POST /api/financial-records/:recordId/cancel { note } - #102
+// Cancels an unpaid deferred charge of a request whose cancellation the Coordinator
+// approved; no money moves. 200 { record } with status CANCELLED and the CANCELLATION reversal.
+// 400 INVALID_ID / INVALID_REQUEST; 404 RECORD_NOT_FOUND;
+// 409 CANCELLATION_NOT_APPROVED, ALREADY_CANCELLED, NOT_CANCELLABLE.
+export const cancelFinancialRecord = reversal(cancelDeferredCharge);

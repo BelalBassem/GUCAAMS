@@ -118,7 +118,9 @@ function setup(t) {
     const pending = state.requests.find((row) => row._id === filter._id && row.status === filter.status);
     return query(pending ? { ...pending, ...update.$set } : null);
   });
-  t.mock.method(ExitExamRequest, 'exists', async (filter) => state.requests.some((row) => row._id === filter._id));
+  t.mock.method(ExitExamRequest, 'exists', async (filter) => state.requests.some((row) => (filter._id
+    ? row._id === filter._id
+    : String(row.student) === String(filter.student) && String(row.course) === String(filter.course) && row.status === filter.status)));
 
   const app = express();
   app.use(express.json());
@@ -181,6 +183,22 @@ test('#108 an exit exam is refused unless every condition holds', async (t) => {
   state.openRequest = { status: 'APPROVED' };
   await refused(ADVISOR, validBody, 409, /approved exit-exam request/);
   assert.equal(state.created.length, 0);
+});
+
+test('#109 after a rejection the same course cannot be requested again; another course can', async (t) => {
+  const { state, call } = setup(t);
+  state.requests.push({ _id: REQUEST, student: STUDENT, course: id(101), status: 'REJECTED' });
+  const eligibility = await call(ADVISOR, 'GET', `/eligibility/${STUDENT}`);
+  assert.equal(eligibility.body.eligible, false);
+  assert.equal(eligibility.body.reason, 'An exit exam for CSEN 1 was already rejected, so it cannot be requested again');
+  const again = await call(ADVISOR, 'POST', '/', validBody);
+  assert.equal(again.status, 409);
+  assert.equal(again.body.error, 'An exit exam for CSEN 1 was already rejected, so it cannot be requested again');
+  assert.equal(state.created.length, 0);
+
+  // CSEN 1 is passed later and CSEN 2 becomes the only failed course
+  state.records = [record(state.courses[0], 'completed', 'C'), record(state.courses[1], 'completed', 'F')];
+  assert.equal((await call(ADVISOR, 'POST', '/', { ...validBody, courseId: id(102) })).status, 201);
 });
 
 test('#109 the Coordinator approves or rejects a pending request with a response note, once', async (t) => {

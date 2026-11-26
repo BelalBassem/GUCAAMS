@@ -13,7 +13,7 @@ import AcademicRecord from '../models/academicRecordModel.js';
 import AcademicTerm from '../models/termModel.js';
 import CourseOffering from '../models/courseOfferingModel.js';
 import {
-  evaluatePlan, placementSeasons, planningTerms, planRequirements, standardCreditLimit, termCreditLimits,
+  evaluatePlan, placementSeasons, planningTerms, planRequirements, standardCreditLimit, termCreditLimits, withBachelorTerm,
 } from '../config/graduationPlanning.js';
 
 // Run with: node --import ./test/noDatabase.js --test test/graduationPlanDrafts.test.js
@@ -80,6 +80,40 @@ test('#103 a semester-12 student needing 20 hours in Winter and 33 in Spring has
   const probation = { ...fixture, terms: termCreditLimits(planningTerms('Summer Makeup 2027'), { currentSemester: 12, academicStanding: 'Probation' }) };
   assert.deepEqual(evaluatePlan({ ...probation, entries: winter.map((row) => ({ course: row._id, term: 'Winter 2027' })) })
     .problems.map((row) => row.message), ['Winter 2027 has 20 credit hours; the limit is 18']);
+});
+
+test('#60 a bachelor-project term holds at most two core courses and two humanities, all as extra hours', () => {
+  const [core1, core2, core3] = [1, 2, 3].map((n) => course(n, 9));
+  const german = course(4, 9, { code: 'DE101', name: 'German I', courseType: 'HUMA' });
+  const elective = course(5, 9, { courseType: 'ELECTIVE' });
+  const courses = [core1, core2, core3, german, elective];
+  const fixture = (academicStanding, bachelorTerm) => ({
+    terms: withBachelorTerm(termCreditLimits(planningTerms('Spring 2027'), { currentSemester: 8, academicStanding }), bachelorTerm, academicStanding),
+    bachelorTerm,
+    catalogue: new Map(courses.map((row) => [row._id, row])),
+    requirements: planRequirements({ student: { major: MAJOR }, courses, records: [], electivesToRegister: 1 }),
+    seasonsByCourse: new Map(courses.map((row) => [row._id, ['Winter']])),
+  });
+  const inWinter = (...rows) => rows.map((row) => ({ course: row._id, term: 'Winter 2027' }));
+
+  const plan = evaluatePlan({ ...fixture('Good Standing', 'Winter 2027'), entries: inWinter(core1, core2, german) });
+  assert.deepEqual(plan.problems, []);
+  assert.deepEqual(plan.terms.map((term) => [term.name, term.bachelorProject, term.plannedHours, term.standardLimit, term.creditLimit, term.extraHoursNeeded]), [
+    ['Summer Round 1 2027', false, 0, 10, 10, 0], ['Summer Round 2 2027', false, 0, 10, 10, 0],
+    ['Winter 2027', true, 12, 0, 24, 12], ['Spring 2028', false, 0, 24, 34, 0]]);
+
+  const issue = (standing, bachelorTerm, rows) => evaluatePlan({ ...fixture(standing, bachelorTerm), entries: inWinter(...rows) })
+    .problems.map((row) => [row.code, row.message]);
+  assert.deepEqual(issue('Good Standing', 'Winter 2027', [core1, core2, core3]),
+    [['BACHELOR_COURSES', 'Winter 2027: Choose at most two core courses and two humanities with the bachelor project.']]);
+  assert.deepEqual(issue('Good Standing', 'Winter 2027', [core1, elective]),
+    [['BACHELOR_COURSES', 'Winter 2027: Choose core courses or the specified bachelor-project humanities.']]);
+  assert.deepEqual(issue('Good Standing', 'Summer Round 1 2027', [core1]),
+    [['BACHELOR_TERM', 'The bachelor project can only be planned in a Winter or Spring term']]);
+  assert.equal(issue('Good Standing', 'Spring 2026', [core1])[0][0], 'BACHELOR_TERM');
+  // The courses with the project are extra hours, which a probation student cannot receive (#83)
+  assert.deepEqual(issue('Probation', 'Winter 2027', [core1]), [['CREDIT_LIMIT', 'Winter 2027 has 4 credit hours; the limit is 0']]);
+  assert.deepEqual(issue('Probation', 'Winter 2027', []), []);
 });
 
 test('#27 a course can be placed only in the seasons of its published offerings', () => {
@@ -240,9 +274,10 @@ function setup(t) {
     return { distinct: async () => (filter.role === 'advisor' ? [ADVISOR] : [STUDENT]) };
   });
   const planById = (planId) => state.plans.find((plan) => plan._id === String(planId)) ?? null;
-  t.mock.method(GraduationPlan, 'exists', async (filter) => state.plans.some((plan) => plan.student === String(filter.student)));
-  t.mock.method(GraduationPlan, 'findOne', (filter) => query(state.plans.find((plan) => plan.student === String(filter.student)
-    && (!filter.status || plan.status === filter.status)) ?? null));
+  const statusMatches = (status, wanted) => !wanted || (wanted.$in ? wanted.$in.includes(status) : status === wanted);
+  const studentPlans = (filter) => state.plans.filter((plan) => plan.student === String(filter.student) && statusMatches(plan.status, filter.status));
+  t.mock.method(GraduationPlan, 'exists', async (filter) => studentPlans(filter).length > 0);
+  t.mock.method(GraduationPlan, 'findOne', (filter) => query(studentPlans(filter)[0] ?? null));
   t.mock.method(GraduationPlan, 'findById', (planId) => query(planById(planId)));
   t.mock.method(GraduationPlan, 'create', async (doc) => {
     state.created.push(doc);
@@ -330,7 +365,8 @@ test('#103 #106 the assigned advisor creates a private draft, finished or not', 
   assert.equal(body.complete, false);
   assert.deepEqual(body.missing.map((row) => row.code), ['CSEN 2', 'CSEN 4']);
   assert.deepEqual(state.created, [{ student: STUDENT, advisor: ADVISOR,
-    terms: ['Spring 2027', 'Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027'], entries: [{ course: id(101), term: 'Winter 2027' }] }]);
+    terms: ['Spring 2027', 'Summer Round 1 2027', 'Summer Round 2 2027', 'Winter 2027'], entries: [{ course: id(101), term: 'Winter 2027' }],
+    bachelorTerm: null }]);
 
   const full = await call(ADVISOR, 'POST', '/', { studentId: STUDENT, entries: COMPLETE });
   assert.equal(full.status, 201);
@@ -359,7 +395,8 @@ test('#104 the creating advisor updates a draft; a submitted plan cannot be upda
   const { status, body } = await call(ADVISOR, 'PUT', `/${PLAN}`, { entries: COMPLETE });
   assert.equal(status, 200);
   assert.equal(body.complete, true);
-  assert.deepEqual(state.updates[0].filter, { _id: PLAN, advisor: ADVISOR, status: 'DRAFT' });
+  assert.deepEqual(state.updates[0].filter, { _id: PLAN, status: 'DRAFT' });
+  assert.equal(state.updates[0].update.$set.advisor, ADVISOR);
   assert.equal((await call(ADVISOR, 'PUT', `/${PLAN}`, { entries: entries([[2, 'Winter 2027']]) })).status, 400);
   assert.equal((await call(ADVISOR, 'PUT', `/${PLAN}`, {})).status, 400);
   // Drafts are private: another advisor cannot find it
@@ -378,7 +415,7 @@ test('#105 the creating advisor deletes a draft; a submitted plan cannot be dele
   assert.equal((await call(OTHER_ADVISOR, 'DELETE', `/${PLAN}`)).status, 404);
   state.plans[0].status = 'DRAFT';
   assert.equal((await call(ADVISOR, 'DELETE', `/${PLAN}`)).status, 204);
-  assert.deepEqual(state.deleted.at(-1), { _id: PLAN, advisor: ADVISOR, status: 'DRAFT' });
+  assert.deepEqual(state.deleted.at(-1), { _id: PLAN, status: 'DRAFT' });
 });
 
 test('#106 a draft is visible only to the advisor who created it', async (t) => {
@@ -391,7 +428,8 @@ test('#106 a draft is visible only to the advisor who created it', async (t) => 
   assert.equal((await call(COORDINATOR, 'GET', `/${PLAN}`)).status, 404);
   assert.equal((await call(STUDENT, 'GET', `/${PLAN}`)).status, 403);
   assert.equal((await call(ADVISOR, 'GET', '/drafts')).status, 200);
-  assert.deepEqual(state.listFilter, { advisor: ADVISOR, status: 'DRAFT' });
+  assert.deepEqual(state.listFilter, { student: { $in: [STUDENT] }, status: 'DRAFT' });
+  assert.deepEqual(state.userSearches.at(-1), { role: 'advising_student', assignedAdvisor: ADVISOR });
 });
 
 // The complete plan as it is stored
@@ -406,8 +444,9 @@ test('#107 the creating advisor submits a complete draft, which then becomes rea
   assert.equal(status, 200);
   assert.equal(body.status, 'SUBMITTED');
   assert.ok(body.submittedAt);
-  assert.deepEqual(state.updates[0].filter, { _id: PLAN, advisor: ADVISOR, status: 'DRAFT' });
+  assert.deepEqual(state.updates[0].filter, { _id: PLAN, status: 'DRAFT' });
   assert.equal(state.updates[0].update.$set.status, 'SUBMITTED');
+  assert.equal(state.updates[0].update.$set.advisor, ADVISOR);
   for (const [method, path, body] of [['POST', `/${PLAN}/submit`], ['PUT', `/${PLAN}`, { entries: COMPLETE }], ['DELETE', `/${PLAN}`]]) {
     assert.equal((await call(ADVISOR, method, path, body)).status, 409);
   }
@@ -529,4 +568,70 @@ test('#114 the student sees their plan only once it is accepted', async (t) => {
   assert.equal(body.problems, null);
   assert.deepEqual(body.reviews.map((review) => review.note), ['Good luck']);
   assert.equal((await call(ADVISOR, 'GET', '/me')).status, 403);
+});
+
+test('#14 #106 a reassigned student\'s draft moves to the new advisor; a rejected plan returns to the current advisor', async (t) => {
+  const { state, call } = setup(t);
+  state.plans.push(draft({ entries: STORED_COMPLETE }));
+  // The Coordinator reassigns the student
+  state.users[STUDENT].assignedAdvisor = OTHER_ADVISOR;
+  assert.equal((await call(ADVISOR, 'GET', `/${PLAN}`)).status, 404);
+  assert.equal((await call(ADVISOR, 'PUT', `/${PLAN}`, { entries: COMPLETE })).status, 404);
+  const options = await call(OTHER_ADVISOR, 'GET', `/options/${STUDENT}`);
+  assert.deepEqual(options.body.existingPlan, { id: PLAN, status: 'DRAFT', createdByMe: true });
+  assert.equal((await call(OTHER_ADVISOR, 'GET', `/${PLAN}`)).status, 200);
+  assert.equal((await call(OTHER_ADVISOR, 'PUT', `/${PLAN}`, { entries: COMPLETE })).status, 200);
+  assert.equal(state.plans[0].advisor, OTHER_ADVISOR);
+
+  // Submitted by the new advisor, then reassigned back: it stays with the advisor who submitted it (#110)
+  assert.equal((await call(OTHER_ADVISOR, 'POST', `/${PLAN}/submit`)).status, 200);
+  state.users[STUDENT].assignedAdvisor = ADVISOR;
+  assert.equal((await call(OTHER_ADVISOR, 'GET', `/${PLAN}`)).status, 200);
+  assert.equal((await call(ADVISOR, 'GET', `/${PLAN}`)).status, 404);
+  assert.deepEqual((await call(ADVISOR, 'GET', `/options/${STUDENT}`)).body.existingPlan, { id: null, status: 'SUBMITTED', createdByMe: false });
+  // Rejected: back as a draft with the student's current advisor
+  assert.equal((await call(COORDINATOR, 'PATCH', `/${PLAN}/decision`, { decision: 'REJECTED', responseNote: 'Fix it' })).status, 200);
+  assert.equal((await call(ADVISOR, 'PUT', `/${PLAN}`, { entries: COMPLETE })).status, 200);
+  assert.equal((await call(OTHER_ADVISOR, 'GET', `/${PLAN}`)).status, 404);
+  // An unassigned student's draft waits for the next advisor
+  state.users[STUDENT].assignedAdvisor = undefined;
+  assert.equal((await call(ADVISOR, 'GET', `/${PLAN}`)).status, 404);
+});
+
+test('#113 after a plan is accepted the advisor can make a new one; only one plan is open at a time', async (t) => {
+  const { state, call } = setup(t);
+  const decidedAt = new Date('2026-11-20T10:00:00Z');
+  state.plans.push(draft({ status: 'ACCEPTED', entries: STORED_COMPLETE, submittedAt: new Date(),
+    reviews: [{ decision: 'ACCEPTED', note: 'ok', decidedAt }] }));
+  const options = await call(ADVISOR, 'GET', `/options/${STUDENT}`);
+  assert.equal(options.body.existingPlan, null);
+  assert.deepEqual(options.body.acceptedPlan, { id: PLAN, acceptedAt: decidedAt.toISOString() });
+  assert.equal((await call(ADVISOR, 'POST', '/', { studentId: STUDENT, entries: entries([[1, 'Winter 2027']]) })).status, 201);
+
+  state.plans.push(draft({ _id: id(7), status: 'SUBMITTED' }));
+  const second = await call(ADVISOR, 'POST', '/', { studentId: STUDENT });
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error, 'This student already has a graduation plan in progress');
+});
+
+test('#60 the advisor plans the bachelor project in a Winter or Spring term of the plan', async (t) => {
+  const { state, call } = setup(t);
+  const created = await call(ADVISOR, 'POST', '/', { studentId: STUDENT, entries: entries([[1, 'Winter 2027'], [4, 'Winter 2027']]),
+    bachelorTerm: 'Winter 2027' });
+  assert.equal(created.status, 201);
+  assert.equal(state.created[0].bachelorTerm, 'Winter 2027');
+  assert.equal(created.body.bachelorTerm, 'Winter 2027');
+  assert.deepEqual(created.body.terms.at(-1), { ...created.body.terms.at(-1), bachelorProject: true, plannedHours: 8, extraHoursNeeded: 8 });
+  const summer = await call(ADVISOR, 'POST', '/', { studentId: STUDENT, bachelorTerm: 'Summer Round 1 2027' });
+  assert.equal(summer.status, 400);
+  assert.equal(summer.body.problems[0].code, 'BACHELOR_TERM');
+
+  // Updating without bachelorTerm keeps it; null removes it
+  state.plans.push(draft({ bachelorTerm: 'Winter 2027' }));
+  assert.equal((await call(ADVISOR, 'PUT', `/${PLAN}`, { entries: COMPLETE.slice(0, 1) })).status, 200);
+  assert.equal(state.plans[0].bachelorTerm, 'Winter 2027');
+  const removed = await call(ADVISOR, 'PUT', `/${PLAN}`, { entries: COMPLETE, bachelorTerm: null });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.body.bachelorTerm, null);
+  assert.equal(removed.body.terms.some((term) => term.bachelorProject), false);
 });
