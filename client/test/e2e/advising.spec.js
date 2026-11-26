@@ -349,7 +349,8 @@ async function fixture(page, settings = {}) {
 
 const openMath = async (page) => {
   await page.getByRole('button', { name: /MATH 202 · Mathematics II/ }).click()
-  return page.getByRole('dialog')
+  // Meetings are chosen right on the builder's timetable, not in a dialog.
+  return page.getByRole('region', { name: 'Choose meetings for MATH 202' })
 }
 const meetingButton = (dialog, type, group) =>
   dialog
@@ -379,6 +380,8 @@ test('creates an empty draft, autosaves mixed groups, resumes, shares and remain
   await expect(page.getByText('Avoid late labs.')).toBeVisible()
   await page.reload()
   await expect(page.getByRole('button', { name: /MATH 202 ·/ })).toContainText('Lab 1/1')
+  // With the mandatory course complete, the optional courses unlock.
+  await expect(page.getByRole('button', { name: /CSEN 602 ·/ })).toBeEnabled()
   await page.getByRole('button', { name: 'Ready for student review' }).click()
   await expect(page.getByText('Visible to the student for review. Advisor editing remains available.')).toBeVisible()
   const again = await openMath(page)
@@ -396,9 +399,9 @@ test('unpublished meetings, physical capacity and atomic failure restore the sav
   const state = await fixture(page, { selected: ['TUTORIAL:L-A:opaque'], preferences: false })
   await page.goto(builderPath)
   await expect(page.getByText('No scheduling preferences submitted.')).toBeVisible()
-  await page.getByRole('button', { name: /CSEN 602 ·/ }).click()
-  await expect(page.getByRole('dialog').getByText('No schedule published yet.')).toBeVisible()
-  await page.getByRole('button', { name: 'Done' }).click()
+  // Mandatory courses come first: optional courses stay locked until MATH 202 has every meeting.
+  await expect(page.getByRole('button', { name: /CSEN 602 ·/ })).toBeDisabled()
+  await expect(page.getByLabel('Other eligible courses').getByText('Finish the mandatory courses first: MATH 202.')).toBeVisible()
   const dialog = await openMath(page)
   await expect(meetingButton(dialog, 'Tutorial', 5)).toBeDisabled()
   await expect(dialog.getByRole('table').getByText('10 / 10 occupied · 0 available')).toBeVisible()
@@ -442,6 +445,31 @@ test('multiple required meetings have explicit Change targets and weekly/alterna
   await meetingButton(dialog, 'Lecture', 6).click()
   await expect.poll(() => state.selected.includes('TUTORIAL:L-E:opaque')).toBe(true)
   expect(state.selected).toEqual(['TUTORIAL:L-D:opaque', 'TUTORIAL:L-E:opaque'])
+})
+
+test('meetings are picked on the timetable; a component, the course or the whole schedule can be removed', async ({ page }) => {
+  const all = ['TUTORIAL:L-A:opaque', 'TUTORIAL:T-B:opaque', 'TUTORIAL:P-C:opaque']
+  const state = await fixture(page, { selected: all })
+  await page.goto(builderPath)
+  const picker = await openMath(page)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(picker.getByRole('table', { name: 'Meeting alternatives for MATH 202' })).toBeVisible()
+  await picker.getByRole('button', { name: 'Remove lab' }).click()
+  await expect.poll(() => state.selected).toEqual(['TUTORIAL:L-A:opaque', 'TUTORIAL:T-B:opaque'])
+  await expect(picker.getByText('Lab 0/1')).toBeVisible()
+  await picker.getByRole('button', { name: 'Remove course' }).click()
+  await expect.poll(() => state.selected).toEqual([])
+  await meetingButton(picker, 'Lecture', 1).click()
+  await expect.poll(() => state.selected).toEqual(['TUTORIAL:L-A:opaque'])
+  await picker.getByRole('button', { name: 'Done' }).click()
+  await expect(page.getByRole('button', { name: /MATH 202 · Mathematics II/ })).toBeFocused()
+  await page.getByRole('button', { name: 'Start over' }).click()
+  const confirm = page.getByRole('dialog')
+  await expect(confirm).toContainText('Clear this schedule and start over?')
+  await confirm.getByRole('button', { name: 'Clear schedule' }).click()
+  await expect.poll(() => state.selected).toEqual([])
+  await expect(page.getByRole('button', { name: /MATH 202 ·/ })).toContainText('Not selected')
+  expect(state.unknown).toEqual([])
 })
 
 test('term exemption reason is required, statuses persist after reload and duplicate requests are disabled', async ({ page }) => {
@@ -534,7 +562,7 @@ test('mobile timetable scrolls locally, meeting list supports keyboard and modal
   const opener = page.getByRole('button', { name: /MATH 202 · Mathematics II/ })
   await opener.focus()
   await page.keyboard.press('Enter')
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('region', { name: 'Choose meetings for MATH 202' })
   await dialog.getByText('Meeting list', { exact: true }).click()
   const lecture = dialog.getByRole('list').first().getByRole('button').filter({ hasText: 'Lecture' }).first()
   await lecture.focus()
@@ -555,7 +583,7 @@ test('Ready does not add a Pending-request blocker; remove-all releases server c
   await expect(page.getByRole('button', { name: 'Ready for student review' })).toBeEnabled()
   await page.getByRole('button', { name: 'Ready for student review' }).click()
   await expect(page.getByText('Visible to the student for review. Advisor editing remains available.')).toBeVisible()
-  await page.getByRole('button', { name: 'Remove all slots' }).click()
+  await page.getByRole('button', { name: 'Remove all slots for MATH 202' }).click()
   await expect.poll(() => state.selected.length).toBe(0)
   await expect(page.getByRole('button', { name: /MATH 202 ·/ })).toContainText('Not selected')
   await expect(page.getByLabel('Schedule summary').getByText('24', { exact: true })).toHaveCount(2)
@@ -604,7 +632,10 @@ test('explicit draft links skip active-term lookup and unavailable selections ca
   await expect(page.getByText('Selected courses requiring attention')).toBeVisible()
   await expect(page.getByText('Spring 2027', { exact: true })).toBeVisible()
   expect(state.activeReads).toBe(0)
-  await page.getByRole('button', { name: 'Remove all slots' }).click()
+  await page.getByRole('button', { name: /MATH 202 ·/ }).click()
+  await expect(page.getByRole('region', { name: 'Choose meetings for MATH 202' }).getByText('No schedule published yet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'Remove all slots for MATH 202' }).click()
   await expect.poll(() => state.selected.length).toBe(0)
   await expect(page.getByText('Selected courses requiring attention')).toHaveCount(0)
 })
@@ -666,7 +697,7 @@ test('processing lists every blocker with where to resolve it, then the processe
   await expect(page.getByText('Processed · final. The student sees this schedule and can download it.')).toBeVisible()
   // The locked banner (the disabled buttons carry the same reason for screen readers).
   await expect(page.getByText('This schedule is processed and final. Reopen it to make changes.').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Remove all slots' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Remove all slots for MATH 202' })).toBeDisabled()
   await expect(page.getByRole('button', { name: /^Request extra hours/ })).toBeDisabled()
   const picker = await openMath(page)
   await expect(picker.getByText('This schedule is processed and final. Reopen it to make changes.').first()).toBeVisible()
@@ -688,7 +719,7 @@ test('processing lists every blocker with where to resolve it, then the processe
   expect(state.lifecycle[2]).toEqual({ action: 'reopen', body: { expectedRevision: 1, reason: 'A late grade changed the eligible courses.' } })
   await expect(page.getByText('Draft · hidden from the student.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Ready for student review' })).toBeEnabled()
-  await expect(page.getByRole('button', { name: 'Remove all slots' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Remove all slots for MATH 202' })).toBeEnabled()
   expect(state.unknown).toEqual([])
 })
 
