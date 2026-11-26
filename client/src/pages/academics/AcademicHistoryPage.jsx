@@ -10,7 +10,7 @@ import Skeleton from '../../components/ui/Skeleton.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { getAcademicHistory } from '../../services/academicHistoryService.js'
-import { majorCode, plural } from '../../utils/formatters.js'
+import { formatGpa, majorCode, plural } from '../../utils/formatters.js'
 import { ROLES, STUDENT_TYPES } from '../../utils/roles.js'
 import { SEASONS } from '../../utils/statuses.js'
 
@@ -76,7 +76,7 @@ export default function AcademicHistoryPage({ student }) {
               <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <Detail label="Advisor">{ready ? (history.advisor?.fullName ?? 'Not assigned') : '—'}{ready && history.advisor?.email ? <p className="break-words text-caption text-ink-muted">{history.advisor.email}</p> : null}</Detail>
                 <Detail label="Major">{subject.major ? majorCode(subject.major) : '—'}</Detail>
-                <Detail label="GPA" mono={ready && history.gpa != null}>{ready ? (history.gpa ?? 'Not available yet') : '—'}</Detail>
+                <Detail label="GPA" mono={ready && history.gpa != null}>{ready ? (history.gpa == null ? 'Not available yet' : formatGpa(history.gpa)) : '—'}</Detail>
                 <Detail label="Completed credit hours" mono>{ready ? (history.completedHours ?? '—') : '—'}</Detail>
                 <Detail label="Current semester" mono>{ready ? (history.currentSemester ?? '—') : '—'}</Detail>
               </dl>

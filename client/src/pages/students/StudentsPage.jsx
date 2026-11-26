@@ -136,20 +136,22 @@ export default function StudentsPage() {
     { key: 'fullName', header: 'Student', sortable: true, render: (row) => (
       <span className="flex items-center gap-3 py-2">
         <Avatar name={row.fullName} />
-        <span className="flex min-w-0 max-w-44 flex-col">
-          <span className="truncate font-medium text-ink-strong" title={row.fullName}>{row.fullName}</span>
+        <span className="flex min-w-0 max-w-56 flex-col">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-medium text-ink-strong" title={row.fullName}>{row.fullName}</span>
+            <Badge dot={false} tone={row.studentType === STUDENT_TYPES.ADVISING ? 'review' : 'outline'} className="shrink-0">{STUDENT_TYPE_LABELS[row.studentType] ?? 'Type not set'}</Badge>
+          </span>
           <span className="truncate text-caption text-ink-muted" title={row.email}>{row.email}</span>
         </span>
       </span>
     ) },
     { key: 'studentId', header: 'ID', mono: true, sortable: true, hideBelow: 'md', copy: 'student ID' },
-    { key: 'studentType', header: 'Type', hideBelow: '2xl', render: (row) => <Badge dot={false} tone={row.studentType === STUDENT_TYPES.ADVISING ? 'review' : 'outline'}>{STUDENT_TYPE_LABELS[row.studentType] ?? 'Not set'}</Badge> },
     { key: 'major', header: 'Major', hideBelow: '2xl' },
     { key: 'currentSemester', header: 'Sem', mono: true, sortable: true, hideBelow: '2xl' },
     { key: 'academicStanding', header: 'Academic standing', hideBelow: 'xl', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
     { key: 'advisor', header: 'Advisor', hideBelow: 'xl', render: (row) => row.studentType === STUDENT_TYPES.NORMAL ? 'Not applicable' : row.assignedAdvisor?.fullName ?? 'Not assigned' },
-    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <WorkflowBadges values={row.workflowStatuses} /> },
-    { key: 'blockingStep', header: 'Blocking step', hideBelow: 'md', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" /> },
+    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <WorkflowBadges values={row.workflowStatuses} limit={1} /> },
+    { key: 'blockingStep', header: 'Blocking step', hideBelow: 'md', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" limit={1} /> },
     { key: 'updatedAt', header: 'Last update', sortable: true, hideBelow: '2xl', render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
   ]
 

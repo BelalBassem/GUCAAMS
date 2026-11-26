@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import Avatar from '../../components/ui/Avatar.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import Spinner from '../../components/ui/Spinner.jsx'
+import { setSimpleView, useSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
 import { cn } from '../../utils/cn.js'
@@ -12,8 +13,8 @@ const ITEM =
   'flex h-control w-full items-center gap-2.5 rounded-md px-2.5 text-left text-body no-underline outline-none ' +
   'transition-colors duration-150 ease-out hover:bg-surface-muted focus-visible:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50'
 
-// User menu in the top bar (req 3): the signed-in user, a link to Profile, and
-// Log out. Logging out clears the auth state and every cached query (done by
+// User menu in the top bar (req 3): the signed-in user, a link to Profile, the
+// Simple view switch (context/simpleView.js), and Log out. Logging out clears the auth state and every cached query (done by
 // AuthProvider), then goes to /login.
 export default function UserMenu() {
   const { user, logout } = useAuth()
@@ -25,8 +26,15 @@ export default function UserMenu() {
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
   const menuId = useId()
+  const simple = useSimpleView()
 
-  const items = () => [...(menuRef.current?.querySelectorAll('[role="menuitem"]') ?? [])]
+  const items = () => [...(menuRef.current?.querySelectorAll('[role^="menuitem"]') ?? [])]
+
+  const toggleSimple = () => {
+    const next = !simple
+    setSimpleView(next)
+    toast.info(next ? 'Simple view is on. Animations and campus extras are off.' : 'Simple view is off. Animations and campus extras are back.')
+  }
 
   const close = ({ restoreFocus = true } = {}) => {
     setOpen(false)
@@ -122,6 +130,19 @@ export default function UserMenu() {
             <Icon name="user" className="text-ink-muted" />
             Profile
           </Link>
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={simple}
+            tabIndex={-1}
+            title="Turns off animations and the campus extras (the gate at sign-in, the 404 signpost)"
+            onClick={toggleSimple}
+            className={cn(ITEM, 'text-ink-strong')}
+          >
+            <Icon name="eye" className="text-ink-muted" />
+            <span className="flex-1">Simple view</span>
+            <span className={cn('rounded-sm px-1.5 text-caption font-medium', simple ? 'bg-graphite-900 text-white' : 'bg-surface-muted text-ink-muted')}>{simple ? 'On' : 'Off'}</span>
+          </button>
           <div aria-hidden="true" className="-mx-1.5 my-1.5 h-px bg-line" />
           <button type="button" role="menuitem" tabIndex={-1} disabled={signingOut} aria-busy={signingOut || undefined} onClick={signOut} className={cn(ITEM, 'text-crimson-ink')}>
             {signingOut ? <Spinner size={16} label="Signing out" /> : <Icon name="logout" />}

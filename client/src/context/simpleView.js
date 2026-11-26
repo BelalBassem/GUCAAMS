@@ -12,8 +12,8 @@ import { useSyncExternalStore } from 'react'
 // Nothing about the data, the forms or the rules changes.
 //
 // It is a choice of the device, not of the account, so the sign-in page can
-// follow it too. Anyone can switch it (components/SimpleViewToggle.jsx), in the
-// top bar or on the sign-in page. New effects must check it: useSimpleView() in
+// follow it too. Anyone can switch it: in the user menu once signed in, and
+// with components/SimpleViewToggle.jsx on the sign-in pages. New effects must check it: useSimpleView() in
 // components, isSimpleView() elsewhere, or :root[data-simple] in CSS.
 
 const KEY = 'guc-simple-view'

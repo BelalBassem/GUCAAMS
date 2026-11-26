@@ -223,6 +223,15 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  /* No elastic bounce past the top or bottom of the page where the sidebar
+     shows: the bounce dragged the sticky sidebar up with the page. Phones keep
+     pull-to-refresh. */
+  @media (min-width: 64rem) {
+    html {
+      overscroll-behavior-y: none;
+    }
+  }
+
   body {
     margin: 0;
     background: var(--color-canvas);
@@ -280,25 +289,44 @@
      sign-in and the Not Found page. Signs alternate around the post, --step
      apart (tighter when there are many); on phones they all point right. Each
      sign is turned by --turn and faces the user on hover or focus; nothing
-     moves on its own. .signpost-arrow is also the sidebar's sign shape (--point smaller). */
+     moves on its own. Only the link inside a sign turns: the sign (li) keeps
+     its place, so the hover area doesn't move under the pointer as it turns.
+     Each sign has its own perspective() rather than one shared 3D scene, so
+     signs, their shadows and the post are layered in order and never
+     depth-sorted against each other (which flickered as signs turned flat);
+     the sign being pointed at is lifted above its neighbours.
+     .signpost-arrow is also the sidebar's sign shape (--point smaller). */
   .signpost-post {
     --step: 58px;
   }
   .signpost-post[data-dense] {
     --step: 30px;
   }
+  .signpost-post[data-scene] {
+    /* On the hub the post stands on the street: bare post below the signs. */
+    --post-extra: clamp(48px, 14vh, 150px);
+  }
+  .signpost-post[data-scene]:not([data-dense]) {
+    --step: 66px;
+  }
   .signpost-sign {
     top: calc(18px + var(--i, 0) * var(--step));
-    transform-origin: 0 50%;
-    transform: rotateY(var(--turn));
-    transition: transform 280ms cubic-bezier(0.3, 1.4, 0.5, 1);
-  }
-  .signpost-sign[data-side="left"] {
-    transform-origin: 100% 50%;
   }
   .signpost-sign:hover,
   .signpost-sign:focus-within {
-    transform: rotateY(0deg);
+    z-index: 1;
+  }
+  .signpost-sign > a {
+    transform-origin: 0 50%;
+    transform: perspective(900px) rotateY(var(--turn));
+    transition: transform 280ms cubic-bezier(0.3, 1.4, 0.5, 1);
+  }
+  .signpost-sign[data-side="left"] > a {
+    transform-origin: 100% 50%;
+  }
+  .signpost-sign:hover > a,
+  .signpost-sign:focus-within > a {
+    transform: perspective(900px) rotateY(0deg);
   }
   .signpost-arrow {
     clip-path: polygon(0 0, calc(100% - var(--point, 18px)) 0, 100% 50%, calc(100% - var(--point, 18px)) 100%, 0 100%);
@@ -311,11 +339,24 @@
     .signpost-post[data-dense] {
       --step: 58px;
     }
-    .signpost-sign[data-side="left"] {
+    .signpost-sign[data-side="left"] > a {
       transform-origin: 0 50%;
     }
     .signpost-sign[data-side="left"] .signpost-arrow {
       clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 50%, calc(100% - 18px) 100%, 0 100%);
+    }
+    /* The hub's signs are wider and closer to the viewer on phones: turned
+       fully, their far ends would overlap the next sign. */
+    .signpost-post[data-scene],
+    .signpost-post[data-scene][data-dense] {
+      --step: 66px;
+    }
+    .signpost-post[data-scene] .signpost-sign > a {
+      transform: perspective(900px) rotateY(calc(var(--turn) * 0.5));
+    }
+    .signpost-post[data-scene] .signpost-sign:hover > a,
+    .signpost-post[data-scene] .signpost-sign:focus-within > a {
+      transform: perspective(900px) rotateY(0deg);
     }
   }
 
@@ -365,6 +406,22 @@
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     .id-card:hover {
       transform: perspective(900px) rotateX(calc(var(--tilt-y, 0) * -10deg)) rotateY(calc(var(--tilt-x, 0) * 12deg));
+    }
+  }
+
+  /* Loading states that appear only when loading is slow (LoadingSection.jsx,
+     SlowNetworkNotice.jsx, the splash in index.html): hidden for --after
+     (300 ms unless set), then shown at once, without a fade. A fast load never
+     flashes them. */
+  .after-delay {
+    animation: reveal-late 1ms linear var(--after, 300ms) both;
+  }
+  @keyframes reveal-late {
+    from {
+      visibility: hidden;
+    }
+    to {
+      visibility: visible;
     }
   }
 
@@ -483,15 +540,16 @@
 }
 
 /* Simple view (context/simpleView.js): no page or tab transitions and no
-   animations, like reduced motion, except spinners and loading placeholders,
-   which still show that something is loading. Durations become 1 ms rather
+   animations, like reduced motion, except spinners, loading placeholders and
+   the delay before a loading state shows (.after-delay), which still show
+   that something is loading. Durations become 1 ms rather
    than none, so code waiting for animationend or transitionend still runs. */
 :root[data-simple]::view-transition-group(*),
 :root[data-simple]::view-transition-old(*),
 :root[data-simple]::view-transition-new(*) {
   animation: none !important;
 }
-:root[data-simple] *:not(.animate-spin, .skeleton),
+:root[data-simple] *:not(.animate-spin, .skeleton, .after-delay),
 :root[data-simple] *::before,
 :root[data-simple] *::after {
   animation-duration: 1ms !important;

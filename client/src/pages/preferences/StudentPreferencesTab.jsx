@@ -44,7 +44,7 @@ export default function StudentPreferencesTab({ student }) {
 
   if (isPending) {
     return (
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]" aria-busy="true" aria-label={`Loading ${firstName}'s preferences`}>
+      <div className="grid gap-5" aria-busy="true" aria-label={`Loading ${firstName}'s preferences`}>
         <Skeleton className="h-90 w-full rounded-lg" />
         <Skeleton className="h-60 w-full rounded-lg" />
       </div>
@@ -94,15 +94,18 @@ export default function StudentPreferencesTab({ student }) {
         </span>
       </div>
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      <div className="grid gap-5">
         <Card>
-          <Card.Header title="Priority order" actions={<span className="text-small text-ink-muted">1 matters most</span>} />
-          <Card.Body className="flex flex-col gap-3">
-            <p className="text-small text-ink-muted">Preferences are a request, not a guarantee. When they can't all be met, follow this order from the top.</p>
+          <Card.Header
+            title="Priority order"
+            description="Preferences are a request, not a guarantee. When they can't all be met, follow this order, 1 first."
+          />
+          <Card.Body>
             {items.length ? (
-              <ol className="flex flex-col gap-2">
+              // Two columns on wider screens, read down the first column and then the second.
+              <ol className="grid gap-2 md:grid-flow-col md:grid-cols-2" style={{ gridTemplateRows: `repeat(${Math.ceil(items.length / 2)}, auto)` }}>
                 {items.map((item, index) => (
-                  <li key={item.key} className="flex items-center gap-3 rounded-md border border-line px-3 py-2">
+                  <li key={item.key} className="flex min-w-0 items-center gap-3 rounded-md border border-line px-3 py-2">
                     <span className={cn('grid size-6 shrink-0 place-items-center rounded-full font-mono text-caption font-semibold', index === 0 ? 'bg-graphite-900 text-white' : 'bg-surface-muted text-ink')}>
                       {index + 1}
                     </span>

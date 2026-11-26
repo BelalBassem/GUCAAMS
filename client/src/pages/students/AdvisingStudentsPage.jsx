@@ -152,8 +152,8 @@ export default function AdvisingStudentsPage() {
     { key: 'academicStanding', header: 'Academic standing', hideBelow: '2xl', render: (row) => row.academicStanding ? <StatusBadge status={row.academicStanding} /> : 'Not available' },
     { key: 'advisor', header: 'Assigned advisor', hideBelow: '2xl', render: (row) => row.assignedAdvisor?.fullName ?? 'Not assigned' },
     { key: 'advisingReasons', header: 'Advising reason', render: (row) => <AdvisingReasons values={row.advisingReasons ?? []} meta={reasonMeta} /> },
-    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <WorkflowBadges values={row.workflowStatuses} /> },
-    { key: 'blockingStep', header: 'Blocking step', hideBelow: 'xl', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" /> },
+    { key: 'workflowStatus', header: 'Workflow status', render: (row) => <WorkflowBadges values={row.workflowStatuses} limit={1} /> },
+    { key: 'blockingStep', header: 'Blocking step', hideBelow: 'xl', render: (row) => <WorkflowBadges values={row.blockingSteps} empty="None" limit={1} /> },
     { key: 'updatedAt', header: 'Last update', sortable: true, hideBelow: '2xl', render: (row) => row.updatedAt ? <time dateTime={row.updatedAt} title={formatDateTime(row.updatedAt)}>{formatRelative(row.updatedAt)}</time> : 'Not available' },
   ]
 

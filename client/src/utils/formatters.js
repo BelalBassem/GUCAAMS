@@ -88,6 +88,13 @@ export function initials(name = '') {
     .join('')
 }
 
+// A GPA to two decimal places: 3.6957 -> "3.70". Standing is decided by the server on
+// the unrounded value.
+export function formatGpa(value) {
+  const gpa = Number(value)
+  return Number.isFinite(gpa) ? gpa.toFixed(2) : String(value)
+}
+
 // "1 student", "3 students"
 export function plural(count, singular, pluralForm = `${singular}s`) {
   return `${count.toLocaleString('en-US')} ${count === 1 ? singular : pluralForm}`

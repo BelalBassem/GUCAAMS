@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import EmptyState from '../../components/EmptyState.jsx'
+import JourneyLine from '../../components/JourneyLine.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import ScheduleSlotCard from '../../components/ScheduleSlotCard.jsx'
@@ -10,11 +11,11 @@ import Card from '../../components/ui/Card.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import CalendarSyncCard from './CalendarSyncCard.jsx'
+import { useSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useMySchedule } from '../../hooks/useMySchedule.js'
 import { useToast } from '../../hooks/useToast.js'
 import { downloadMySchedulePdf } from '../../services/scheduleService.js'
-import { cn } from '../../utils/cn.js'
 import { formatDate, formatDateTime, formatTimeRange, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { ADVISING_STATUS } from '../../utils/statuses.js'
@@ -22,15 +23,6 @@ import { SESSION_TYPE_LABELS, nextSession, slotTimes, totalCreditHours, weekSumm
 
 const BREADCRUMBS = [{ label: 'Schedule' }, { label: 'My Schedule' }]
 const NOT_PROCESSED = 'Available once your advising schedule is processed'
-
-function Fact({ label, mono = false, children }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-2">
-      <dt className="text-small text-ink-muted">{label}</dt>
-      <dd className={cn('text-right text-small font-medium text-ink-strong', mono && 'font-mono')}>{children}</dd>
-    </div>
-  )
-}
 
 function NextClassCard({ sessions }) {
   const next = nextSession(sessions)
@@ -57,40 +49,23 @@ function NextClassCard({ sessions }) {
   )
 }
 
-function WeekCard({ sessions }) {
+// "This week", as facts on the timetable's legend line.
+function weekFacts(sessions) {
   const week = weekSummary(sessions)
-  return (
-    <Card>
-      <Card.Header title="This week" />
-      <Card.Body dense className="py-2">
-        <dl className="divide-y divide-line">
-          <Fact label="Sessions" mono>
-            {week.sessions}
-          </Fact>
-          <Fact label="Contact hours" mono>
-            {week.contactHours} h
-          </Fact>
-          <Fact label={week.daysOff.length > 1 ? 'Days off' : 'Day off'}>{week.daysOff.join(', ') || 'None'}</Fact>
-          <Fact label="Earliest start" mono>
-            {week.earliestStart}
-          </Fact>
-          <Fact label="Latest finish" mono>
-            {week.latestFinish}
-          </Fact>
-        </dl>
-      </Card.Body>
-    </Card>
-  )
+  return [
+    { label: 'Sessions', value: week.sessions, mono: true },
+    { label: 'Contact hours', value: `${week.contactHours} h`, mono: true },
+    { label: week.daysOff.length > 1 ? 'Days off' : 'Day off', value: week.daysOff.join(', ') || 'None' },
+    { label: 'Earliest start', value: week.earliestStart, mono: true },
+    { label: 'Latest finish', value: week.latestFinish, mono: true },
+  ]
 }
 
 function Loading() {
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_280px]" aria-busy="true" aria-label="Loading your schedule">
+    <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading your schedule">
       <Skeleton className="h-130 w-full rounded-lg" />
-      <div className="flex flex-col gap-5">
-        <Skeleton className="h-44 w-full rounded-lg" />
-        <Skeleton className="h-60 w-full rounded-lg" />
-      </div>
+      <Skeleton className="h-44 w-full rounded-lg" />
     </div>
   )
 }
@@ -105,6 +80,9 @@ export default function MySchedulePage() {
   const [downloading, setDownloading] = useState(false)
 
   const isAdvising = user.role === ROLES.ADVISING_STUDENT
+  const simple = useSimpleView()
+  // Idea 7: where the advising schedule stands and who acts next (not in Simple view).
+  const journey = isAdvising && !simple && user.workflowStatuses?.length > 0
   const term = schedule?.term?.name ?? ''
   const termText = term || 'this term'
   const shown = Boolean(schedule?.available)
@@ -179,6 +157,15 @@ export default function MySchedulePage() {
           }
         />
 
+        {journey ? (
+          <Card>
+            <Card.Header title="Your schedule's journey" />
+            <Card.Body>
+              <JourneyLine statuses={user.workflowStatuses} blocking={user.blockingSteps} viewer="student" />
+            </Card.Body>
+          </Card>
+        ) : null}
+
         {isPending ? (
           <Loading />
         ) : error ? (
@@ -209,33 +196,30 @@ export default function MySchedulePage() {
             />
           </Card>
         ) : (
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="flex min-w-0 flex-col gap-5">
             <div className="flex min-w-0 flex-col gap-3">
               {schedule.status === ADVISING_STATUS.READY_FOR_STUDENT_REVIEW ? (
                 <Alert tone="info" icon="eye" title="Ready for your review.">
                   This is the schedule your advisor prepared. It is not final until it is processed, so download and print are not available yet.
                 </Alert>
               ) : null}
-              <WeeklyTimetable sessions={schedule.sessions} slots={schedule.slots} label={`My schedule for ${term}`} />
+              <WeeklyTimetable sessions={schedule.sessions} slots={schedule.slots} summary={weekFacts(schedule.sessions)} label={`My schedule for ${term}`} />
             </div>
-            <aside className="flex flex-col gap-5">
-              <NextClassCard sessions={schedule.sessions} />
-              <WeekCard sessions={schedule.sessions} />
-              <CalendarSyncCard />
-              {user.role === ROLES.NORMAL_STUDENT ? (
-                <Alert
-                  icon="swap"
-                  title="Prefer other days?"
-                  action={
-                    <Button size="sm" to="/swap">
-                      Compare
-                    </Button>
-                  }
-                >
-                  See the groups that take your exact courses.
-                </Alert>
-              ) : null}
-            </aside>
+            <NextClassCard sessions={schedule.sessions} />
+            <CalendarSyncCard />
+            {user.role === ROLES.NORMAL_STUDENT ? (
+              <Alert
+                icon="swap"
+                title="Prefer other days?"
+                action={
+                  <Button size="sm" to="/swap">
+                    Compare
+                  </Button>
+                }
+              >
+                See the groups that take your exact courses.
+              </Alert>
+            ) : null}
           </div>
         )}
       </div>

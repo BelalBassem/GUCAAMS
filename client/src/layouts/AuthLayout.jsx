@@ -1,7 +1,7 @@
 import { Suspense } from 'react'
 import { Outlet } from 'react-router-dom'
 import SimpleViewToggle from '../components/SimpleViewToggle.jsx'
-import Spinner from '../components/ui/Spinner.jsx'
+import LoadingSection from '../components/LoadingSection.jsx'
 import { useCampus } from '../context/campusTransition.js'
 import { useSimpleView } from '../context/simpleView.js'
 import { cn } from '../utils/cn.js'
@@ -47,7 +47,7 @@ export default function AuthLayout() {
           <span className="h-2 w-10 rounded-full bg-canvas" />
         </div>
         <main className="flex flex-1 justify-center px-6 py-8 md:px-9 md:py-9">
-          <Suspense fallback={<Spinner size={20} label="Loading page" />}>
+          <Suspense fallback={<LoadingSection label="Loading page…" className="w-full max-w-sm" />}>
             <Outlet />
           </Suspense>
         </main>
@@ -68,7 +68,7 @@ function PlainAuthLayout() {
         </div>
       </header>
       <main className="flex w-full max-w-[440px] justify-center rounded-xl border border-line bg-surface px-6 py-8 shadow-sm md:px-9 md:py-9">
-        <Suspense fallback={<Spinner size={20} label="Loading page" />}>
+        <Suspense fallback={<LoadingSection label="Loading page…" className="w-full max-w-sm" />}>
           <Outlet />
         </Suspense>
       </main>

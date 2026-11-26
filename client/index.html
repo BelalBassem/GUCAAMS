@@ -6,9 +6,39 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#18191B" />
     <title>GUC Schedules</title>
+    <style>
+      /* The splash while the app's code downloads. React replaces it as soon as
+         the app starts, so on a normal connection it is never seen: it only
+         shows after 400 ms, and adds a note about the connection after 4 s.
+         No fades; the spinner is the only thing that moves. Colours are the
+         theme's (styles/main.css), written out because the theme is not loaded yet. */
+      body { margin: 0; background: #f3f4f6; }
+      .boot {
+        min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        font: 14px/20px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #5f636b;
+        animation: boot-reveal 1ms linear 400ms both;
+      }
+      .boot-mark { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; width: 44px; height: 44px; box-sizing: border-box; padding: 7px; border-radius: 11px; background: #2e2f33; }
+      .boot-mark i { border-radius: 1.5px; background: #55565b; }
+      .boot-mark i:nth-child(3) { background: #e0622a; }
+      .boot-name { margin: 0; font-size: 15px; font-weight: 600; color: #18191b; }
+      .boot-status { margin: 0; display: flex; align-items: center; gap: 8px; }
+      .boot-spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: boot-spin 0.7s linear infinite; }
+      .boot-slow { margin: 0; max-width: 32ch; text-align: center; animation: boot-reveal 1ms linear 4s both; }
+      @keyframes boot-reveal { from { visibility: hidden; } to { visibility: visible; } }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .boot-spin { animation-duration: 2s; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot" role="status">
+        <span class="boot-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <p class="boot-name">GUC Schedules</p>
+        <p class="boot-status"><span class="boot-spin" aria-hidden="true"></span>Loading…</p>
+        <p class="boot-slow">This is taking longer than usual. The connection may be slow.</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

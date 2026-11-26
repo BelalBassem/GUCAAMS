@@ -16,6 +16,7 @@ import { ROLES } from '../../utils/roles.js'
 import { GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
 import GraduationStaircase from './GraduationStaircase.jsx'
 import PlanViewSwitch from './PlanViewSwitch.jsx'
+import LoadingSection from '../../components/LoadingSection.jsx'
 
 function GraduationTerm({ term }) {
   const hours = term.courses.reduce((total, course) => total + course.creditHours, 0)
@@ -126,7 +127,7 @@ export default function MyGraduationPlanPage() {
             </Card>
           )}
           {examsQuery.error ? <ErrorState compact title="Couldn't load your exit-exam request" error={examsQuery.error} onRetry={examsQuery.refetch} />
-            : examsQuery.isPending ? null : <ExitExamSummary exam={latestExam} />}
+            : examsQuery.isPending ? <LoadingSection rows={2} label="Loading your exit-exam request…" /> : <ExitExamSummary exam={latestExam} />}
         </div>
       )}
     </>

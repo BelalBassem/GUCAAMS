@@ -1,18 +1,23 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
-import { Outlet, useMatches } from 'react-router-dom'
+import { Outlet, useLocation, useMatches } from 'react-router-dom'
+import LoadingSection from '../components/LoadingSection.jsx'
 import Skeleton from '../components/ui/Skeleton.jsx'
 import { useSimpleView } from '../context/simpleView.js'
+import { SIGNPOST_PATH } from '../routes/routeConfig.js'
+import { cn } from '../utils/cn.js'
 import Sidebar from './Sidebar.jsx'
 import TopBar from './TopBar.jsx'
 
+// While a page's code downloads: its header and body as skeletons. Shown only
+// when the download is slow (LoadingSection).
 function PageLoading() {
   return (
-    <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading page">
-      <div className="flex flex-col gap-2.5">
+    <div className="after-delay flex flex-col gap-5">
+      <div aria-hidden="true" className="flex flex-col gap-2.5">
         <Skeleton className="h-3 w-40" />
         <Skeleton className="h-6 w-64" />
       </div>
-      <Skeleton className="h-64 w-full rounded-lg" />
+      <LoadingSection shape="timetable" label="Loading page…" />
     </div>
   )
 }
@@ -64,16 +69,23 @@ function NavDrawer({ open, onDismiss }) {
 // Frame of every signed-in page: sidebar by role, top bar, then the page,
 // which starts with its own <PageHeader>. The campus signpost pages (the hub
 // and Not Found, `handle.signpost` in the router) have no sidebar outside
-// Simple view: their signs move into it when one is chosen.
+// Simple view: their signs move into it when one is chosen. Behind the hub
+// is the campus scene (layouts/campus/CampusStage.jsx), so the shell is
+// see-through there and sits above it.
 export default function AppShell() {
   const [navOpen, setNavOpen] = useState(false)
   const simple = useSimpleView()
   const signpost = useMatches().some((match) => match.handle?.signpost)
+  const hub = useLocation().pathname === SIGNPOST_PATH && !simple
   return (
-    <div className="flex min-h-screen flex-col bg-canvas lg:flex-row print:bg-white">
+    <div className={cn('flex min-h-screen flex-col lg:flex-row print:bg-white', hub ? 'relative z-10' : 'bg-canvas')}>
       {signpost && !simple ? null : (
-        <aside className="no-print hidden shrink-0 lg:sticky lg:top-0 lg:block lg:h-screen lg:w-sidebar">
-          <Sidebar />
+        // The dark column runs the full height of the page; the menu inside it
+        // stays in view while the page scrolls.
+        <aside className="no-print hidden shrink-0 bg-graphite-900 lg:block lg:w-sidebar">
+          <div className="lg:sticky lg:top-0 lg:h-screen">
+            <Sidebar />
+          </div>
         </aside>
       )}
       <NavDrawer open={navOpen} onDismiss={() => setNavOpen(false)} />

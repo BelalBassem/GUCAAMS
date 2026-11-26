@@ -10,6 +10,7 @@ import Card from '../../components/ui/Card.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { appLinkFor } from '../../routes/routeConfig.js'
+import { cn } from '../../utils/cn.js'
 import { getPendingWork } from '../../services/dashboardService.js'
 import { formatDateTime, formatRelative, plural } from '../../utils/formatters.js'
 import { STUDENT_TYPE_LABELS } from '../../utils/roles.js'
@@ -33,7 +34,6 @@ const GROUPINGS = [
   { key: BY_ADVISOR, label: 'By Advisor' },
 ]
 const NONE = '~none'
-const COORDINATOR_ACTION = ['COORDINATOR', 'ADVISOR_OR_COORDINATOR']
 const UNLINKED_REASONS = {
   STUDENT_NOT_FOUND: 'The student account no longer exists.',
   NOT_A_STUDENT_ACCOUNT: 'The account is not a student account.',
@@ -81,6 +81,64 @@ function Statuses({ statuses }) {
       <StatusBadge status={first} />
       {rest.length ? <span className="whitespace-normal text-caption text-ink-muted"><LabelList statuses={rest} /></span> : null}
     </span>
+  )
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const WAITING_ON_STUDENTS = ['STUDENT', 'OTHER_STUDENTS']
+
+// How long the oldest request has waited, in whole days.
+function oldestWait(items, now = Date.now()) {
+  const times = items.map((item) => Date.parse(item.submittedAt)).filter(Number.isFinite)
+  if (!times.length) return null
+  const days = Math.floor((now - Math.min(...times)) / DAY_MS)
+  return days < 1 ? 'Oldest submitted today' : `Oldest waiting ${plural(days, 'day')}`
+}
+
+// What the blocked students are stuck on: one step, the most common one, or how many differ.
+function commonBlocker(students) {
+  const counts = new Map()
+  for (const student of students) for (const step of student.blockingSteps) counts.set(step, (counts.get(step) ?? 0) + 1)
+  const [top] = [...counts].sort((a, b) => b[1] - a[1])
+  if (!top) return null
+  if (counts.size === 1) return `All: ${statusLabel(top[0])}`
+  return top[1] > 1 ? `Most often: ${statusLabel(top[0])}` : `${counts.size} different blocking steps`
+}
+
+function SummaryCell({ label, value, total, note, accent = false }) {
+  return (
+    <div className="flex flex-col gap-1 bg-surface px-5 py-4">
+      <dt className="text-small font-medium text-ink">{label}</dt>
+      <dd className="flex items-baseline gap-1.5">
+        <span className={cn('font-mono text-title font-semibold tabular-nums', accent ? 'text-ember-ink' : 'text-ink-strong')}>{value}</span>
+        {total != null ? <span className="text-small text-ink-muted">of {total}</span> : null}
+      </dd>
+      <dd className="text-caption text-ink-muted">{note}</dd>
+    </div>
+  )
+}
+
+// The four counts a Coordinator checks first, above the grouped tables.
+function PendingSummary({ items, students }) {
+  const onlyCoordinator = items.filter((item) => item.actionBy === 'COORDINATOR').length
+  const shared = items.filter((item) => item.actionBy === 'ADVISOR_OR_COORDINATOR').length
+  const onStudents = items.filter((item) => WAITING_ON_STUDENTS.includes(item.actionBy))
+  const studentTypes = [...new Set(onStudents.map((item) => pendingRequestTypeLabel(item.type)))]
+  const blocked = students.filter((student) => student.blockingSteps.length > 0)
+  return (
+    <Card flush>
+      <dl className="grid grid-cols-2 gap-px bg-line xl:grid-cols-4" aria-label="Pending work summary">
+        <SummaryCell label="Requests awaiting action" value={items.length} note={oldestWait(items) ?? 'Nothing is waiting'} />
+        <SummaryCell
+          label="For a Coordinator"
+          value={onlyCoordinator + shared}
+          accent={onlyCoordinator + shared > 0}
+          note={onlyCoordinator + shared ? `${onlyCoordinator} Coordinator only · ${shared} shared with Advisors` : 'Nothing for you to decide'}
+        />
+        <SummaryCell label="Waiting on students" value={onStudents.length} note={studentTypes.length ? studentTypes.join(', ') : 'No student has to act'} />
+        <SummaryCell label="Students blocked" value={blocked.length} total={students.length} note={commonBlocker(blocked) ?? 'No student is blocked'} />
+      </dl>
+    </Card>
   )
 }
 
@@ -198,10 +256,8 @@ export default function PendingWorkPage() {
 
   const data = query.data
   const items = data?.items ?? []
-  const blocked = (data?.students ?? []).filter((student) => student.blockingSteps.length > 0)
   const students = data?.students ?? []
   const unlinked = data?.unlinkedItems ?? []
-  const forCoordinator = items.filter((item) => COORDINATOR_ACTION.includes(item.actionBy)).length
 
   let body
   if (query.isPending) {
@@ -217,6 +273,8 @@ export default function PendingWorkPage() {
     const studentCols = studentColumns(role)
     body = (
       <div className="flex flex-col gap-6">
+        <PendingSummary items={items} students={students} />
+
         <Tabs
           label="Group pending work"
           tabs={GROUPINGS}
@@ -301,9 +359,6 @@ export default function PendingWorkPage() {
         title="Pending work"
         meta={[
           data?.academicTerm?.name,
-          query.isSuccess ? `${plural(items.length, 'request')} awaiting action` : null,
-          query.isSuccess ? `${forCoordinator} for a Coordinator` : null,
-          query.isSuccess ? `${plural(blocked.length, 'student')} blocked` : null,
           data?.generatedAt ? `Updated ${formatRelative(data.generatedAt)}` : null,
           'Statuses are set by the system',
         ]}

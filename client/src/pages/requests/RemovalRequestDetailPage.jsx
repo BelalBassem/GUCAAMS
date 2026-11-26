@@ -12,6 +12,7 @@ import { getRemovalRequest, approveRemovalRequest, rejectRemovalRequest } from '
 import { getTerms } from '../../services/offeringService.js'
 import { REQUEST_STATUS, DECISIONS } from '../../utils/statuses.js'
 import { formatDateTime } from '../../utils/formatters.js'
+import LoadingSection from '../../components/LoadingSection.jsx'
 
 export default function RemovalRequestDetailPage() {
   const { requestId } = useParams()
@@ -68,7 +69,7 @@ export default function RemovalRequestDetailPage() {
         }
       />
       {query.isPending ? (
-        <p role="status">Loading request…</p>
+        <LoadingSection shape="card" label="Loading request…" />
       ) : query.error ? (
         <ErrorState title="Couldn't load removal request" error={query.error} onRetry={query.refetch} />
       ) : (
