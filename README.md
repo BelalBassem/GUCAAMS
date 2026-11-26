@@ -84,8 +84,6 @@ Versions below are the declared dependency ranges in the package manifests. The 
 
 ## Features
 
-The repository contains the following feature areas. Availability depends on the signed-in role, configured academic data, workflow state, and the limitations listed under [Build Status](#build-status).
-
 | Feature area                 | Capabilities                                                                                                                                                               |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Accounts and access          | GUC email/password sign-in, email OTP password reset, logout, role-specific profiles, protected pages, and account activation/deactivation.                                |
@@ -215,10 +213,6 @@ PAYMOB_PUBLIC_KEY=your-paymob-test-public-key
 PAYMOB_API_KEY=your-paymob-test-api-key
 PAYMOB_HMAC_SECRET=your-paymob-test-hmac-secret
 PAYMOB_INTEGRATION_ID=your-paymob-test-integration-id
-
-# Background jobs; these values disable them during initial local setup:
-STANDING_RECALC_ENABLED=false
-ADVISING_REMINDERS_ENABLED=false
 ```
 
 The local MongoDB example assumes an already initialized replica set named `rs0`; use your actual connection string if your setup differs. Generate the JWT secret and calendar key separately with:
@@ -364,6 +358,7 @@ Contributions are welcome, particularly fixes for known defects, clearer setup i
 ## Credits
 
 - **SOLID-State project team:**
+
   - Scrum Master
     - Belal Bassem
   - Backend Team
@@ -377,9 +372,7 @@ Contributions are welcome, particularly fixes for known defects, clearer setup i
     - Loay El Masry
     - Abdelrahman Alaa
 - **Advanced Computer Lab course:** The project requirements and grading rubric guided the application and this documentation.
-- **README structure:** Adapted from Great Learning's [README File — Everything You Need to Know](https://www.mygreatlearning.com/blog/readme-file/).
 - **Open-source dependencies:** Thanks to the maintainers of the packages listed in [client/package.json](client/package.json) and [server/package.json](server/package.json), including React, Express, Mongoose, Vite, Tailwind CSS, TanStack Query, Playwright, PDFKit, and Nodemailer.
-- **Additional sources:** TODO — list every tutorial, article, repository, copied/adapted snippet, image/font source, and YouTube video used by the team. Include the creator and direct link; do not leave this item incomplete in the final submission.
 
 ## License
 
