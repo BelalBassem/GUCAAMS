@@ -4,7 +4,10 @@ import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
 import { getAdvisingSchedule, getAdvisingScheduleById } from '../../services/builderService.js'
-import { getDraftExtraHoursRequests, withdrawExtraHoursRequest } from '../../services/extraHoursService.js'
+import {
+  getDraftExtraHoursRequests, refreshExtraHoursAfterCancellation, reverseExtraHoursCharge, withdrawExtraHoursRequest,
+} from '../../services/extraHoursService.js'
+import DecisionDialog from '../../components/DecisionDialog.jsx'
 import ExtraHoursRequestDialog from '../../components/ExtraHoursRequestDialog.jsx'
 import ExtraHoursRequestSummary from '../../components/ExtraHoursRequestSummary.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
@@ -83,6 +86,74 @@ function WithdrawControl({ request, historyKey, onWithdrawn }) {
   )
 }
 
+const REVERSAL_ACTIONS = {
+  refund: {
+    label: 'Refund to wallet',
+    description: 'Credit the paid amount to the student’s wallet.',
+    unavailable: 'Only a paid charge can be refunded.',
+    success: 'Payment refunded to the student’s wallet.',
+    icon: 'wallet',
+  },
+  'cancel-deferred-charge': {
+    label: 'Cancel deferred charge',
+    description: 'Remove the unpaid charge from the student’s next installment.',
+    unavailable: 'Only an unpaid deferred charge can be cancelled.',
+    success: 'Deferred charge cancelled.',
+    icon: 'x-circle',
+  },
+}
+
+function ChargeReversalControls({ request, historyKey }) {
+  const toast = useToast()
+  const client = useQueryClient()
+  const [choice, setChoice] = useState(null)
+  const mutation = useMutation({
+    mutationFn: ({ note }) => reverseExtraHoursCharge(request.id, choice, note),
+    onSuccess: ({ settlementStatus }) => {
+      client.setQueryData(historyKey, (rows) => rows?.map((row) => row.id === request.id
+        ? { ...row, settlementStatus, financialReversalAction: null }
+        : row))
+      toast.success(REVERSAL_ACTIONS[choice].success)
+      setChoice(null)
+      void refreshExtraHoursAfterCancellation(client)
+    },
+    onError: (error) => {
+      toast.error('The charge could not be reversed', { description: error.message })
+      void client.invalidateQueries({ queryKey: historyKey })
+    },
+  })
+  const available = request.financialReversalAction
+  if (!available) return null
+
+  const action = REVERSAL_ACTIONS[choice]
+  return (
+    <div className="mt-4 rounded-md border border-line bg-surface-sunken p-3">
+      <p className="text-small font-semibold">Financial action required</p>
+      <p className="mt-1 text-small text-ink-muted">
+        The Coordinator approved the cancellation. {REVERSAL_ACTIONS[available].description}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {Object.entries(REVERSAL_ACTIONS).map(([key, item]) => (
+          <Button key={key} size="sm" variant="danger-quiet" icon={item.icon}
+            disabledReason={available === key ? null : item.unavailable}
+            onClick={() => { mutation.reset(); setChoice(key) }}>
+            {item.label}
+          </Button>
+        ))}
+      </div>
+      {action ? <DecisionDialog open fixed
+        title={`${action.label} · ${formatMoney(request.totalCost)}`}
+        description={action.description}
+        approve={{ action: action.label }}
+        noteRequired noteMinLength={1} noteMaxLength={1000}
+        noteLabel="Note" noteHelp="Kept in the reversal history."
+        notePlaceholder={{ approve: 'Explain the reason for this action' }}
+        loading={mutation.isPending} error={mutation.error?.message}
+        onCancel={() => setChoice(null)} onSubmit={mutation.mutate} /> : null}
+    </div>
+  )
+}
+
 export default function ExtraHoursTab({ student }) {
   const { user } = useAuth()
   const [params] = useSearchParams()
@@ -96,7 +167,8 @@ export default function ExtraHoursTab({ student }) {
     return schedule
   }, enabled: allowed, retry: false })
   const schedule = builder.data
-  const requests = useQuery({ queryKey: ['extra-hours-history', schedule?.id], queryFn: () => getDraftExtraHoursRequests(schedule.id), enabled: Boolean(schedule?.id && allowed), retry: false })
+  const historyKey = ['extra-hours-history', schedule?.id]
+  const requests = useQuery({ queryKey: historyKey, queryFn: () => getDraftExtraHoursRequests(schedule.id), enabled: Boolean(schedule?.id && allowed), retry: false })
   if (!allowed) return <Alert tone="locked">Only the currently assigned Advisor or a Coordinator can view this student’s extra-hours requests.</Alert>
   if (builder.isPending) return <LoadingSection shape="card" label="Loading the student’s draft…" />
   if (builder.error) return <ErrorState error={builder.error} onRetry={builder.refetch} />
@@ -105,7 +177,23 @@ export default function ExtraHoursTab({ student }) {
     <header className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-section font-semibold">Extra-hours requests</h2><p className="mt-1 text-small text-ink-muted">Approval alone adds no usable hours. Paid hours fund only their named courses.</p></div>
       <div className="flex flex-wrap gap-2"><Button onClick={() => { requests.refetch(); builder.refetch() }} disabled={requests.isFetching}>Refresh</Button>{user.role === ROLES.ADVISOR ? <Button variant="primary" onClick={() => setOpen(true)}>Request extra hours</Button> : null}</div></header>
     {notice ? <Alert tone="success">{notice}</Alert> : null}
-    {requests.isPending ? <LoadingSection shape="list" label="Loading request history…" /> : requests.error ? <ErrorState error={requests.error} onRetry={requests.refetch} /> : requests.data.length ? <ul className="divide-y divide-line">{requests.data.map((request) => <li key={request.id} className="py-5"><ExtraHoursRequestSummary request={request} />{user.role === ROLES.COORDINATOR ? <Button className="mt-3" size="sm" to={`/extra-hours-requests/${request.id}`}>Open request</Button> : null}{user.role === ROLES.ADVISOR ? <WithdrawControl request={request} historyKey={['extra-hours-history', schedule.id]} onWithdrawn={setNotice} /> : null}</li>)}</ul> : <p className="py-5 text-ink-muted">No extra-hours requests for this draft’s term.</p>}
+    {requests.isPending ? <LoadingSection shape="list" label="Loading request history…" /> : requests.error ? <ErrorState error={requests.error} onRetry={requests.refetch} /> : requests.data.length ? (
+      <ul className="divide-y divide-line">
+        {requests.data.map((request) => (
+          <li key={request.id} className="py-5">
+            <ExtraHoursRequestSummary request={request} />
+            {user.role === ROLES.COORDINATOR ? (
+              <Button className="mt-3" size="sm" to={`/extra-hours-requests/${request.id}`}>Open request</Button>
+            ) : (
+              <>
+                {request.cancellation?.status === 'APPROVED' ? null : <WithdrawControl request={request} historyKey={historyKey} onWithdrawn={setNotice} />}
+                <ChargeReversalControls request={request} historyKey={historyKey} />
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    ) : <p className="py-5 text-ink-muted">No extra-hours requests for this draft’s term.</p>}
     {open ? <ExtraHoursRequestDialog draftId={schedule.id} onClose={() => setOpen(false)} onCreated={() => setNotice('Request sent to the Coordinator.')} /> : null}
   </section>
 }

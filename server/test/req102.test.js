@@ -6,14 +6,19 @@ import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import Wallet from '../models/walletModel.js';
 import WalletTransaction from '../models/walletTransactionModel.js';
 import OfferingTermLock from '../models/offeringTermLockModel.js';
+import User from '../models/userModel.js';
+import Notification from '../models/notificationModel.js';
 import { cancelFinancialRecord, refundFinancialRecord } from '../controllers/financialRecordController.js';
+import { cancelExtraHoursDeferredCharge, refundExtraHoursCharge } from '../controllers/extraHoursRequestController.js';
 import router from '../routes/financialRecordRoutes.js';
+import extraHoursRoutes from '../routes/extraHoursRequestRoutes.js';
 
 // Run with: node --import ./test/noDatabase.js --test test/req102.test.js
 // #102 refund a paid extra-hours charge, or cancel an unpaid deferred charge, for a
 // request whose cancellation the Coordinator approved (Mazen's cancellation flow).
 const oid = (n) => new mongoose.Types.ObjectId(String(n).padStart(24, '0'));
 const COORDINATOR = { _id: oid(9), role: 'coordinator', fullName: 'The Coordinator', email: 'coordinator@guc.edu.eg' };
+const ADVISOR = { _id: oid(10), role: 'advisor', fullName: 'Assigned Advisor', email: 'advisor@guc.edu.eg' };
 const RECORD_ID = String(oid(50));
 const NOW = new Date('2026-11-26T10:00:00Z');
 
@@ -79,7 +84,7 @@ function setup(t, { req = request(), charge = paid(), balance = 100, concurrent 
 async function call(handler, { body = { note: '  Request cancelled  ' }, recordId = RECORD_ID, user = COORDINATOR } = {}) {
   const res = response();
   let nextError;
-  await handler({ user, params: { recordId }, body }, res, (error) => { nextError = error; });
+  await handler({ user, params: { recordId, id: recordId }, body }, res, (error) => { nextError = error; });
   if (nextError) throw nextError;
   return res;
 }
@@ -98,6 +103,59 @@ test('#102 - refund and cancel are POST routes for signed-in Coordinators and Ad
       roleCheck({ user: { role } }, response(), () => { passed = true; });
       assert.equal(passed, allowed, `${layer.route.path} ${role}`);
     }
+  }
+});
+
+test('Advisor reversal endpoints are restricted to the Advisor role', () => {
+  for (const path of ['/:id/refund', '/:id/cancel-deferred-charge']) {
+    const route = extraHoursRoutes.stack.find((layer) => layer.route.path === path).route;
+    assert.equal(route.methods.post, true);
+    assert.equal(route.stack.length, 3);
+    for (const role of ['advisor', 'coordinator', 'administrator', 'advising_student']) {
+      let passed = false;
+      route.stack[1].handle({ user: { role } }, response(), () => { passed = true; });
+      assert.equal(passed, role === 'advisor', `${path} ${role}`);
+    }
+  }
+});
+
+test('only the currently assigned Advisor can reverse an approved cancellation', async (t) => {
+  for (const [handler, charge, expected, type, balance] of [
+    [refundExtraHoursCharge, paid({ paymentMethod: 'GATEWAY' }), 'REFUNDED', 'EXTRA_HOURS_REFUNDED', 1600],
+    [cancelExtraHoursDeferredCharge, deferred(), 'CANCELLED', 'EXTRA_HOURS_DEFERRED_CANCELLED', 0],
+  ]) {
+    await t.test(expected, async (t2) => {
+      const state = setup(t2, { charge, balance: 0, req: request({ cancellation: { status: 'PENDING' } }) });
+      const currentAdvisor = oid(11);
+      const studentLock = t2.mock.method(User, 'findOneAndUpdate', (filter, update, options) => {
+        assert.deepEqual(filter, { _id: state.request.student, role: 'advising_student', isActive: true, assignedAdvisor: filter.assignedAdvisor });
+        assert.deepEqual(update, { $inc: { __v: 1 } });
+        assert.equal(options.session.id, 'session');
+        return query(currentAdvisor.equals(filter.assignedAdvisor) ? { _id: filter._id } : null);
+      });
+      const notify = t2.mock.method(Notification, 'create', async () => ({}));
+      const assigned = { ...ADVISOR, _id: currentAdvisor };
+      const waiting = await call(handler, { user: assigned });
+      assert.equal(waiting.body.code, 'CANCELLATION_NOT_APPROVED');
+      state.request.cancellation = approvedCancellation;
+      const forbidden = await call(handler, { user: ADVISOR });
+      assert.equal(forbidden.statusCode, 404);
+      assert.equal(steps(state, 'charge').length, 0);
+      assert.equal(state.balance, 0);
+      const invalid = await call(handler, { user: assigned, body: { note: '  ' } });
+      assert.equal(invalid.statusCode, 400);
+      assert.equal(studentLock.mock.callCount(), 2);
+
+      const result = await call(handler, { user: assigned });
+      assert.deepEqual(result.body, { settlementStatus: expected });
+      assert.equal(state.balance, balance);
+      assert.equal(state.charge.reversals[0].by.role, 'advisor');
+      assert.equal(state.charge.reversals[0].note, 'Request cancelled');
+      assert.equal(notify.mock.calls[0].arguments[0].type, type);
+      assert.equal((await call(handler, { user: assigned })).statusCode, 409);
+      assert.equal(state.balance, balance);
+      assert.equal(notify.mock.callCount(), 1);
+    });
   }
 });
 

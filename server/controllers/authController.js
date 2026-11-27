@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import User, { STAFF_EMAIL_DOMAIN, STUDENT_EMAIL_DOMAIN } from '../models/userModel.js';
 import { sendMail } from '../config/mailer.js';
+import { notifyAdvisingDeadlineOnLogin } from './advisingReminderService.js';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
@@ -62,8 +63,10 @@ export async function login(req, res) {
     return res.status(403).json({ error: 'Account is deactivated' });
   }
 
+  const token = signToken(user);
+  await notifyAdvisingDeadlineOnLogin(user);
   res.json({
-    token: signToken(user),
+    token,
     user: {
       id: user._id,
       fullName: user.fullName,

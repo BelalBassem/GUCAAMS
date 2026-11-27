@@ -4,6 +4,7 @@ import {
   listExtraHoursRequests, listMyExtraHoursRequests, getExtraHoursRequest,
   decideExtraHoursRequest, withdrawExtraHoursRequest,
   requestExtraHoursCancellation, decideExtraHoursCancellation,
+  refundExtraHoursCharge, cancelExtraHoursDeferredCharge,
 } from '../controllers/extraHoursRequestController.js';
 const router = Router();
 router.get('/', requireAuth, requireRole('coordinator'), listExtraHoursRequests);
@@ -15,4 +16,6 @@ router.post('/:id/withdraw', requireAuth, requireRole('advisor'), withdrawExtraH
 router.post('/:id/cancel-request', requireAuth, requireRole('advising_student'), requestExtraHoursCancellation);
 router.post('/:id/cancel-request/approve', requireAuth, requireRole('coordinator'), decideExtraHoursCancellation('APPROVED'));
 router.post('/:id/cancel-request/reject', requireAuth, requireRole('coordinator'), decideExtraHoursCancellation('REJECTED'));
+router.post('/:id/refund', requireAuth, requireRole('advisor'), refundExtraHoursCharge);
+router.post('/:id/cancel-deferred-charge', requireAuth, requireRole('advisor'), cancelExtraHoursDeferredCharge);
 export default router;

@@ -19,7 +19,8 @@ export async function getDraftExtraHoursRequests(draftId) {
 //                    settlementOption (PAY_NOW | NEXT_INSTALLMENT), settlementStatus (SETTLEMENT_STATUS),
 //                    page, limit (<= 100) }   all optional
 // Server:   { requests: [request + { settlementOption | null, settlementStatus | null }], total, page, limit }
-//           newest first. Settlement comes from the charge record, with fallbacks for
+//           Pending cancellations first, newest cancellation first, then newest submissions.
+//           Settlement comes from the charge record, with fallbacks for
 //           approved requests awaiting their first choice and legacy paid requests.
 // Errors:   400 INVALID_REQUEST
 // Contract: agreed, implemented by Omar 12 Nov 2026 (server/controllers/extraHoursRequestController.js).
@@ -72,13 +73,21 @@ export async function decideExtraHoursCancellation(id, decision, note) {
   return toExtraHoursRequest(data.request)
 }
 
+export async function reverseExtraHoursCharge(id, action, note) {
+  const { data } = await apiClient.post(`/extra-hours-requests/${id}/${action}`, { note })
+  return data
+}
+
 export function refreshExtraHoursAfterCancellation(queryClient) {
   return Promise.all([
     MY_EXTRA_HOURS_REQUESTS_KEY,
     ['payments'],
     ['extra-hours-requests'],
+    ['extra-hours-request'],
     ['extra-hours-history'],
     ['extra-hours-options'],
+    ['financial-records'],
+    ['wallet'],
     ['advising-builder'],
     ['dashboard', 'pending-work'],
     ['schedule'],

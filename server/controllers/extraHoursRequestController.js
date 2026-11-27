@@ -12,10 +12,13 @@ import { creditSummary } from '../config/advisingEligibility.js';
 import { bachelorEligibility } from '../config/bachelorEligibility.js';
 import { BACHELOR_HOUR_LIMIT, bachelorCourseCategory, bachelorCourseIssue } from '../config/bachelorProject.js';
 import { EXTRA_PRICES, isActivated, isCancelledExtraHours } from '../config/extraHours.js';
-import { openCheckout } from './extraHoursPaymentService.js';
+import { cancelDeferredCharge, openCheckout, refundCharge } from './extraHoursPaymentService.js';
 import { idOf } from '../config/generatedTimetable.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
-import { notifyExtraHoursCancellationDecision, notifyExtraHoursDecision, notifyCoordinators } from '../config/notifications.js';
+import {
+  notifyCoordinators, notifyExtraHoursCancellationDecision, notifyExtraHoursDecision,
+  notifyExtraHoursDeferredCancelled, notifyExtraHoursRefunded,
+} from '../config/notifications.js';
 
 const objectId = Joi.string().hex().length(24);
 const createSchema = Joi.object({ courses: Joi.array().min(1).max(30).unique('courseId').items(Joi.object({
@@ -186,11 +189,15 @@ const serializeCancellation = (entry) => (entry ? {
 } : null);
 function serialize(row, charge = null) {
   const person = (value) => value && { id: value._id, fullName: value.fullName, email: value.email, studentId: value.studentId };
+  const canReverse = row.status === 'APPROVED' && row.cancellation?.status === 'APPROVED';
   return { id: row._id, draftId: row.draft, student: person(row.student), advisor: person(row.requestedBy),
     academicTerm: row.academicTerm && { id: row.academicTerm._id, name: row.academicTerm.name },
     semesterNumber: row.semesterNumber, courses: row.courses, totalHours: row.totalHours, totalCost: row.totalCost,
     status: row.status, note: row.note, isPaid: row.isPaid === true, paidAt: row.paidAt ?? null, paymentReference: row.paymentReference ?? null,
     ...settlementOf(row, charge),
+    financialReversalAction: canReverse
+      ? { PAID: 'refund', DEFERRED_TO_NEXT_INSTALLMENT: 'cancel-deferred-charge' }[charge?.settlementStatus] ?? null
+      : null,
     settlementBlock: settlementBlockOf(row, charge),
     financialReviewAttempts: (charge?.attempts ?? []).filter((attempt) => attempt.requiresFinancialReview === true)
       .map(({ reference, gatewayTransactionId, completedAt }) => ({ reference, gatewayTransactionId, completedAt })),
@@ -267,13 +274,39 @@ export const listDraftExtraHoursRequests = endpoint(async (req, res) => {
 export const listExtraHoursRequests = endpoint(async (req, res) => {
   const { page, limit, ...filters } = validate(listSchema, req.query);
   const filter = await listFilter(filters);
-  const [rows, total] = await Promise.all([Extra.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).populate(references).lean(), Extra.countDocuments(filter)]);
+  const cancellationPending = { $eq: ['$cancellation.status', 'PENDING'] };
+  const [rows, total] = await Promise.all([
+    Extra.aggregate([
+      { $match: filter },
+      { $set: {
+        cancellationPriority: { $cond: [cancellationPending, 1, 0] },
+        priorityDate: { $cond: [cancellationPending, '$cancellation.requestedAt', '$createdAt'] },
+      } },
+      { $sort: { cancellationPriority: -1, priorityDate: -1, createdAt: -1, _id: -1 } },
+      { $skip: (page - 1) * limit },
+      { $limit: limit },
+    ]),
+    Extra.countDocuments(filter),
+  ]);
+  await Extra.populate(rows, references);
   const charges = await chargesFor(rows);
   res.json({ requests: rows.map((row) => serialize(row, charges.get(idOf(row)))), total, page, limit });
 });
 export const getExtraHoursRequest = endpoint(async (req, res) => {
   validId(req.params.id); res.json({ request: await readDetail(req.params.id, req.user) });
 });
+
+const reverseAdvisorCharge = (reverse, notify) => endpoint(async (req, res) => {
+  const { id } = req.params;
+  validId(id);
+  const { note } = validate(noteSchema, req.body);
+  const charge = await reverse(id, req.user, note);
+  await notify(charge.student, charge);
+  res.json({ settlementStatus: charge.settlementStatus });
+});
+
+export const refundExtraHoursCharge = reverseAdvisorCharge(refundCharge, notifyExtraHoursRefunded);
+export const cancelExtraHoursDeferredCharge = reverseAdvisorCharge(cancelDeferredCharge, notifyExtraHoursDeferredCancelled);
 export const withdrawExtraHoursRequest = endpoint(async (req, res) => {
   const { id } = req.params;
   validId(id);

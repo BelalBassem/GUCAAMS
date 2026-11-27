@@ -4,8 +4,10 @@ import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
+import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Field from '../../components/ui/Field.jsx'
+import Icon from '../../components/ui/Icon.jsx'
 import Select from '../../components/ui/Select.jsx'
 import { getAdvisors } from '../../services/advisorService.js'
 import { getExtraHoursRequests } from '../../services/extraHoursService.js'
@@ -113,8 +115,18 @@ export default function ExtraHoursRequestsPage() {
     {
       key: 'status', header: 'Decision', render: (row) => (
         <span className="flex flex-col items-start gap-1">
+          {row.cancellation?.status === 'PENDING' ? (
+            <>
+              <Badge tone="warning" className="h-auto whitespace-normal py-1 font-semibold">
+                <Icon name="alert-circle" size={16} className="shrink-0" />
+                Cancellation needs review
+              </Badge>
+              <span className="text-caption text-ink-muted">Requested {formatDateTime(row.cancellation.requestedAt, '—')}</span>
+            </>
+          ) : row.cancellation?.status ? (
+            <span className="text-caption">Cancellation {label(row.cancellation.status).toLowerCase()}</span>
+          ) : null}
           <StatusBadge status={row.status} />
-          {row.cancellation?.status ? <span className="text-caption">Cancellation {label(row.cancellation.status).toLowerCase()}</span> : null}
           {row.financialReviewAttempts?.length ? <span className="text-caption">Card payment needs financial review</span> : null}
         </span>
       ),
@@ -169,7 +181,7 @@ export default function ExtraHoursRequestsPage() {
         }
       />
       <DataTable
-        caption="Extra-hours requests, newest first"
+        caption="Extra-hours requests, pending cancellations first"
         columns={columns}
         rows={query.data?.requests ?? []}
         rowKey={(row) => row.id}

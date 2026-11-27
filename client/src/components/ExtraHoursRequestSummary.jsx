@@ -14,6 +14,10 @@ const SETTLEMENT_NOTES = {
 
 function usableHoursNote(request) {
   if (request.cancellation?.status === 'APPROVED') {
+    if (request.settlementStatus === SETTLEMENT_STATUS.REFUNDED) return 'The payment was refunded to the student’s wallet.'
+    if (request.settlementStatus === SETTLEMENT_STATUS.CANCELLED && request.settlementOption === 'NEXT_INSTALLMENT') {
+      return 'The deferred charge was removed from the next installment.'
+    }
     if ([SETTLEMENT_STATUS.PAID, SETTLEMENT_STATUS.DEFERRED_TO_NEXT_INSTALLMENT].includes(request.settlementStatus)) {
       return 'The extra hours were revoked. The charge still needs a financial reversal.'
     }

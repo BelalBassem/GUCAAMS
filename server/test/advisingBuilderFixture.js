@@ -33,6 +33,15 @@ function valuesAt(row, path) {
   if (Array.isArray(row) && /^\d+$/.test(path[0])) return valuesAt(row[Number(path[0])], path.slice(1));
   return Array.isArray(row) ? row.flatMap((value) => valuesAt(value, path)) : valuesAt(row?.[path[0]], path.slice(1));
 }
+function compareRows(a, b, order) {
+  for (const [field, direction] of Object.entries(order)) {
+    const [left] = valuesAt(a, field.split('.'));
+    const [right] = valuesAt(b, field.split('.'));
+    if (left < right) return -direction;
+    if (left > right) return direction;
+  }
+  return 0;
+}
 export function matches(row, filter = {}) {
   return Object.entries(filter).every(([key, wanted]) => {
     if (key === '$and') return wanted.every((entry) => matches(row, entry));
@@ -119,9 +128,7 @@ export function builderFixture(t) {
         skip(value) { skip = value; return this; }, limit(value) { limit = value; return this; },
         populate(value) { populations.push(value); return this; }, lean() { lean = true; return this; },
         then(resolve, reject) { return Promise.resolve().then(() => { let rows = [...read()];
-          if (order) rows.sort((a, b) => { for (const [field, direction] of Object.entries(order)) {
-            if (a[field] < b[field]) return -direction; if (a[field] > b[field]) return direction;
-          } return 0; });
+          if (order) rows.sort((a, b) => compareRows(a, b, order));
           rows = rows.slice(skip, skip + limit); return one ? materialize(rows[0]) : rows.map(materialize);
         }).then(resolve, reject); } };
     };
@@ -129,6 +136,29 @@ export function builderFixture(t) {
     t.mock.method(Model, 'find', (filter = {}) => query(() => store.get(Model).filter((row) => matches(row, filter))));
     t.mock.method(Model, 'findById', (key) => query(() => store.get(Model).filter((row) => idOf(row) === idOf(key)), true));
     t.mock.method(Model, 'findOne', (filter) => query(() => store.get(Model).filter((row) => matches(row, filter)), true));
+    if (Model === ExtraHours) {
+      t.mock.method(Model, 'aggregate', async ([match, set, sort, skip, limit]) => {
+        const evaluate = (row, expression) => {
+          if (typeof expression === 'string' && expression.startsWith('$')) return valuesAt(row, expression.slice(1).split('.'))[0];
+          if (expression?.$eq) return evaluate(row, expression.$eq[0]) === evaluate(row, expression.$eq[1]);
+          if (expression?.$cond) {
+            const [condition, whenTrue, whenFalse] = expression.$cond;
+            return evaluate(row, evaluate(row, condition) ? whenTrue : whenFalse);
+          }
+          return expression;
+        };
+        return store.get(Model).filter((row) => matches(row, match.$match))
+          .map((row) => ({ ...row, ...Object.fromEntries(Object.entries(set.$set)
+            .map(([field, expression]) => [field, evaluate(row, expression)])) }))
+          .sort((a, b) => compareRows(a, b, sort.$sort))
+          .slice(skip.$skip, skip.$skip + limit.$limit);
+      });
+      t.mock.method(Model, 'populate', async (rows, references) => {
+        const populated = await query(() => rows).populate(references).lean();
+        populated.forEach((row, index) => Object.assign(rows[index], row));
+        return rows;
+      });
+    }
     t.mock.method(Model, 'exists', (filter) => query(() => store.get(Model).filter((row) => matches(row, filter)), true));
     t.mock.method(Model, 'distinct', (field, filter = {}) => {
       const value = { session() { return this; }, then(resolve, reject) { return Promise.resolve([...new Set(store.get(Model)

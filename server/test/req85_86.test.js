@@ -84,12 +84,37 @@ test('#84 detail and draft history show identical deferred references, installme
   assert.equal(detail.hoursActivated, true);
 });
 
+test('the queue prioritizes pending cancellations by cancellation date before paging', async (t) => {
+  const f = fixture(t);
+  const recentCancellation = f.addRequest(120, 'APPROVED', {
+    cancellation: { status: 'PENDING', requestedAt: '2026-11-22T10:00:00Z' },
+  });
+  const olderCancellation = f.addRequest(121, 'APPROVED', {
+    cancellation: { status: 'PENDING', requestedAt: '2026-11-21T10:00:00Z' },
+  });
+  const ordinary = f.addRequest(122, 'APPROVED', { cancellation: { status: 'REJECTED', requestedAt: '2026-11-23T10:00:00Z' } });
+  const earlier = f.addRequest(123, 'PENDING', { createdAt: '2026-11-09T10:00:00Z' });
+
+  for (const [page, row] of [recentCancellation, olderCancellation, ordinary, earlier].entries()) {
+    const { body } = await list(f, { page: page + 1, limit: 1 });
+    assert.equal(body.total, 4);
+    assert.deepEqual(body.requests.map(({ id }) => id), [row._id]);
+  }
+  const mixed = (await list(f, { page: 1, limit: 3 })).body;
+  assert.deepEqual(mixed.requests.map(({ id }) => id), [recentCancellation._id, olderCancellation._id, ordinary._id]);
+  const filtered = (await list(f, { cancellationStatus: 'PENDING', limit: 3 })).body;
+  assert.equal(filtered.total, 2);
+  assert.deepEqual(filtered.requests.map(({ id }) => id), [recentCancellation._id, olderCancellation._id]);
+});
+
 test('#86 malformed filters are refused without reading requests', async (t) => {
   const f = fixture(t);
   const find = t.mock.method(Extra, 'find', () => { throw new Error('No reads expected'); });
+  const aggregate = t.mock.method(Extra, 'aggregate', () => { throw new Error('No reads expected'); });
   for (const query of [{ advisorId: 'nope' }, { settlementOption: 'CASH' }, { settlementStatus: 'LATE' }, { search: 'x'.repeat(51) }, { sort: 'name' }]) {
     const res = await list(f, query);
     assert.equal(res.statusCode, 400);
   }
   assert.equal(find.mock.callCount(), 0);
+  assert.equal(aggregate.mock.callCount(), 0);
 });

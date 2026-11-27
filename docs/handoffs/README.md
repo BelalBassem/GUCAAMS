@@ -30,39 +30,35 @@ React pages call feature service modules, which share an Axios API client. Backe
 
 ## Screenshots
 
-**TODO: Add at least five actual screenshots before submission.** No screenshot images are currently included. Create `docs/screenshots/` and save your captures using the filenames below, or update the image paths to match your own files. The image links will render once those files exist.
-
 ### 1. Sign-in page
 
 GUC email and password sign-in, with access to password recovery.
 
-![Sign-in page — screenshot pending](docs/screenshots/01-login.png)
+![Sign-in page — screenshot pending](docs/screenshots/login.png)
 
 ### 2. Student directory
 
 Student search, filters, academic standing, and scheduling progress as seen by authorized staff.
 
-![Student directory — screenshot pending](docs/screenshots/02-student-directory.png)
+![Student directory — screenshot pending](docs/screenshots/directory.png)
 
 ### 3. Weekly schedule
 
 A student's lecture, tutorial, and lab meetings in the weekly timetable.
 
-![Student weekly schedule — screenshot pending](docs/screenshots/03-weekly-schedule.png)
+![Student weekly schedule — screenshot pending](docs/screenshots/schedule.png)
 
 ### 4. Advising schedule builder
 
 Course options, meeting selections, available seats, credit totals, and validation feedback.
 
-![Advising schedule builder — screenshot pending](docs/screenshots/04-advising-builder.png)
+![Advising schedule builder — screenshot pending](docs/screenshots/builder.png)
 
-### 5. Extra-hours request review
+### 5. Student's Wallet View
 
-A Coordinator's view of an extra-hours request, including the quote and decision controls.
+A students wallet showcasing their transactions as well as wallet balance
 
-![Extra-hours request review — screenshot pending](docs/screenshots/05-extra-hours-review.png)
-
-Use demonstration accounts and data for your captures. If you also record a walkthrough, add its link here: **TODO: optional demo video link**.
+![Wallet View](docs/screenshots/wallet.png)
 
 ## Tech and Frameworks Used
 

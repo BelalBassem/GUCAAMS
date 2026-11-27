@@ -59,6 +59,18 @@ export default function ExtraHoursRequestDetailPage() {
     actions={request?.draftId && request.student ? <Button to={`/students/${request.student.id}/builder?${new URLSearchParams({ draftId: request.draftId, from: location.pathname + location.search })}`}>Open matching schedule</Button> : null} />
     {query.isPending ? <LoadingSection shape="card" label="Loading request…" /> : query.error ? <ErrorState error={query.error} onRetry={query.refetch} /> : <section className="flex flex-col gap-5">
       {notice ? <Alert tone="info">{notice}</Alert> : null}
+      {request.cancellation?.status === 'PENDING' ? (
+        <Alert tone="warning" icon="alert-circle" title="Cancellation needs review">
+          The student requested a cancellation and is waiting for a Coordinator decision.
+        </Alert>
+      ) : null}
+      {request.financialReversalAction ? (
+        <Alert tone="warning" title="Cancellation approved. Financial action required.">
+          {request.financialReversalAction === 'refund'
+            ? 'The paid amount still needs to be refunded to the student’s wallet.'
+            : 'The deferred charge still needs to be removed from the student’s next installment.'}
+        </Alert>
+      ) : null}
       <p className="text-small text-ink-muted">Requested by {request.advisor?.fullName ?? 'Unavailable Advisor'} · {request.advisor?.email}. {request.graduatingWithinOneYear ? 'Graduating-within-one-year flag was recorded at submission.' : 'Standard three-hour increase limit applies.'}</p>
       <ExtraHoursRequestSummary request={request} showStatus={false} />
       {request.financialReviewAttempts?.length ? (

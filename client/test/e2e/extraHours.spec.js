@@ -10,7 +10,7 @@ async function fixture(page, { coordinator = false, pending = false, probation =
   const student = { id: studentId, fullName: 'Salma Hassan', studentId: '64-12345', email: 'salma@student.guc.edu.eg', studentType: 'ADVISING', major: 'Computer Science and Engineering', currentSemester: 6,
     assignedAdvisor: { id: id(1), fullName: 'Belal Advisor' }, academicStanding: 'Good Standing', accountStatus: 'ACTIVE' }
   if (studentSession) user = { ...student, role: 'advising_student' }
-  const state = { requests: [], creations: [], decisions: [], queueCalls: [], unknown: [], cancellations: [], cancellationDecisions: [] }
+  const state = { requests: [], creations: [], decisions: [], queueCalls: [], unknown: [], cancellations: [], cancellationDecisions: [], reversals: [] }
   const request = () => ({ id: requestId, draftId, student: { ...student }, advisor: { id: id(1), fullName: 'Belal Advisor' }, academicTerm: { id: termId, name: 'Winter 2026' },
     courses: [{ ...course, hours: 2, subtotal: 1600 }], totalHours: 2, totalCost: 1600, status: 'PENDING', isPaid: false, note: '', decision: null, canApprove: true,
     eligibility: { eligible: true, probation: false, standardAllowance: 30, maximumIncrease: 3, approvedHours: 0, remainingRequestableHours: 3 },
@@ -76,7 +76,15 @@ async function fixture(page, { coordinator = false, pending = false, probation =
       current.cancellation = { ...current.cancellation, status: approve ? 'APPROVED' : 'REJECTED',
         responseNote: body.note, decidedBy: user, decidedAt: '2026-11-12T10:30:00Z' }
       current.cancellationHistory = [current.cancellation]
+      current.financialReversalAction = approve && current.settlementStatus === 'PAID' ? 'refund' : null
       return json({ request: current })
+    }
+    if (path === `/extra-hours-requests/${requestId}/refund` || path === `/extra-hours-requests/${requestId}/cancel-deferred-charge`) {
+      const action = path.split('/').at(-1)
+      state.reversals.push({ action, ...req.postDataJSON() })
+      const settlementStatus = action === 'refund' ? 'REFUNDED' : 'CANCELLED'
+      Object.assign(state.requests[0], { settlementStatus, financialReversalAction: null })
+      return json({ settlementStatus })
     }
     if (path === `/extra-hours-requests/${requestId}`) return json({ request: state.requests[0] })
     if (path === `/extra-hours-requests/${requestId}/approve` || path === `/extra-hours-requests/${requestId}/reject`) {
@@ -255,11 +263,14 @@ test('Coordinator filters cancellations and approves a paid request with a requi
     cancellation: { status: 'PENDING', reason: 'I no longer need this course.', requestedAt: '2026-11-12T10:00:00Z' },
   })
   await page.goto('/extra-hours-requests')
+  const row = page.getByRole('link', { name: "Open Salma Hassan's extra-hours request" })
+  await expect(row).toContainText('Cancellation needs review')
   await page.getByRole('button', { name: /^Filters/ }).click()
   await page.getByRole('combobox', { name: 'Cancellation status' }).selectOption('PENDING')
   await page.getByRole('button', { name: 'Done', exact: true }).click()
   await expect.poll(() => state.queueCalls.at(-1)).toMatchObject({ cancellationStatus: 'PENDING' })
-  await page.getByRole('link', { name: "Open Salma Hassan's extra-hours request" }).click()
+  await row.click()
+  await expect(page.getByText('Cancellation needs review', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Approve cancellation' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Approve cancellation' }).click()
@@ -267,8 +278,44 @@ test('Coordinator filters cancellations and approves a paid request with a requi
   expect(state.cancellationDecisions).toEqual([])
   await dialog.getByRole('textbox', { name: 'Response note' }).fill('Cancellation approved by the Coordinator.')
   await dialog.getByRole('button', { name: 'Approve cancellation' }).click()
+  await expect(page.getByText('Cancellation approved. Financial action required.', { exact: true })).toBeVisible()
   await expect(page.getByText('The extra hours were revoked. The charge still needs a financial reversal.')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Cancellation history' })).toContainText('Cancellation approved by the Coordinator.')
   expect(state.cancellationDecisions).toEqual([{ approve: true, note: 'Cancellation approved by the Coordinator.' }])
   expect(state.unknown).toEqual([])
 })
+
+for (const { action, label, alternate, settlementStatus, settlementOption, confirmation } of [
+  { action: 'refund', label: 'Refund to wallet', alternate: 'Cancel deferred charge', settlementStatus: 'PAID',
+    settlementOption: 'PAY_NOW', confirmation: 'The payment was refunded to the student’s wallet.' },
+  { action: 'cancel-deferred-charge', label: 'Cancel deferred charge', alternate: 'Refund to wallet',
+    settlementStatus: 'DEFERRED_TO_NEXT_INSTALLMENT', settlementOption: 'NEXT_INSTALLMENT',
+    confirmation: 'The deferred charge was removed from the next installment.' },
+]) {
+  test(`Advisor can ${label.toLowerCase()} from the student’s Extra Hours tab after approval`, async ({ page }) => {
+    const state = await fixture(page, { pending: true })
+    const cancellation = { status: 'PENDING', reason: 'I no longer need this course.', requestedAt: '2026-11-12T10:00:00Z' }
+    Object.assign(state.requests[0], { status: 'APPROVED', settlementStatus, settlementOption, cancellation })
+    await page.goto(`/students/${studentId}/extra-hours`)
+    await expect(page.getByText('The Coordinator is reviewing the cancellation request.')).toBeVisible()
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toHaveCount(0)
+
+    Object.assign(state.requests[0], { cancellation: { ...cancellation, status: 'APPROVED' }, financialReversalAction: action })
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByText('Financial action required', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: new RegExp(`^${alternate}`) })).toBeDisabled()
+    await button.click()
+    const dialog = page.getByRole('dialog')
+    const submit = dialog.getByRole('button', { name: label, exact: true })
+    await submit.click()
+    await expect(dialog.getByText('Add a note so the requester knows why.')).toBeVisible()
+    expect(state.reversals).toEqual([])
+    await dialog.getByRole('textbox', { name: 'Note' }).fill('  Student cancellation approved.  ')
+    await submit.click()
+    await expect(page.getByText(confirmation, { exact: true })).toBeVisible()
+    await expect(button).toHaveCount(0)
+    expect(state.reversals).toEqual([{ action, note: 'Student cancellation approved.' }])
+    expect(state.unknown).toEqual([])
+  })
+}

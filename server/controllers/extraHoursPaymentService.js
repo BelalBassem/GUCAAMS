@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import ExtraHoursCharge from '../models/extraHoursChargeModel.js';
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import AcademicTerm from '../models/termModel.js';
+import User from '../models/userModel.js';
 import { withOfferingTermTransaction } from '../config/offeringTransactions.js';
 import { deriveTermDetails } from '../config/termDetails.js';
 import { createCheckout, findTransactionByReference, getTransaction } from '../config/paymentGateway.js';
@@ -523,12 +524,22 @@ export async function deferToNextInstallment(requestId, student, now = new Date(
 const staffSnapshot = (user) => ({ user: user._id, fullName: user.fullName, email: user.email, role: user.role });
 const recordNotFound = () => paymentError(404, 'RECORD_NOT_FOUND', 'Financial record not found');
 
-async function reverseUnderTermLock(recordId, work) {
+async function reverseUnderTermLock(recordId, staff, work) {
   const initial = await ExtraHoursRequest.findOne({ _id: recordId }).select('academicTerm').lean();
   if (!initial) throw recordNotFound();
   return withOfferingTermTransaction(idOf(initial.academicTerm), async (session) => {
     const request = await ExtraHoursRequest.findOne({ _id: recordId }).session(session).lean();
-    const charge = request && await ExtraHoursCharge.findOne({ request: request._id }).session(session).lean();
+    if (!request) throw recordNotFound();
+    if (staff.role === 'advisor') {
+      // Lock the student's document so a concurrent Advisor reassignment is serialized with the reversal.
+      const student = await User.findOneAndUpdate(
+        { _id: request.student, role: 'advising_student', isActive: true, assignedAdvisor: staff._id },
+        { $inc: { __v: 1 } },
+        { session, timestamps: false },
+      ).select('_id');
+      if (!student) throw recordNotFound();
+    }
+    const charge = await ExtraHoursCharge.findOne({ request: request._id }).session(session).lean();
     // As in #101, a request with no payment choice has no financial record.
     if (!charge || charge.settlementStatus === 'AWAITING_PAYMENT_CHOICE') throw recordNotFound();
     if (request.status !== 'APPROVED' || request.cancellation?.status !== 'APPROVED') {
@@ -545,7 +556,7 @@ async function reverseUnderTermLock(recordId, work) {
 // POST /api/financial-records/:recordId/refund. The wallet credit, the REFUNDED status
 // and the reversal commit together; the compare-and-set on PAID lets only one refund win.
 export async function refundCharge(recordId, staff, note, now = new Date()) {
-  return reverseUnderTermLock(recordId, async ({ charge, session }) => {
+  return reverseUnderTermLock(recordId, staff, async ({ charge, session }) => {
     if (charge.settlementStatus === 'REFUNDED') throw paymentError(409, 'ALREADY_REFUNDED', 'This charge was already refunded.');
     if (charge.settlementStatus !== 'PAID') {
       throw paymentError(409, 'NOT_REFUNDABLE', 'Only a paid charge can be refunded.', { settlementStatus: charge.settlementStatus });
@@ -567,7 +578,7 @@ export async function refundCharge(recordId, staff, note, now = new Date()) {
 // POST /api/financial-records/:recordId/cancel. The deferred amount is no longer owed:
 // the charge becomes CANCELLED (option stays NEXT_INSTALLMENT) and the wallet is not touched.
 export async function cancelDeferredCharge(recordId, staff, note, now = new Date()) {
-  return reverseUnderTermLock(recordId, async ({ charge, session }) => {
+  return reverseUnderTermLock(recordId, staff, async ({ charge, session }) => {
     if (charge.settlementStatus === 'CANCELLED' && charge.settlementOption === 'NEXT_INSTALLMENT') {
       throw paymentError(409, 'ALREADY_CANCELLED', 'This deferred charge was already cancelled.');
     }
