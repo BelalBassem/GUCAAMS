@@ -10,6 +10,7 @@ import Room from '../models/roomModel.js';
 import Major from '../models/majorModel.js';
 import { flattenTemplate, idOf } from '../config/generatedTimetable.js';
 import { TEACHING_SLOTS } from '../config/teachingTimetable.js';
+import { slotIdFor } from '../config/advisingSeats.js';
 
 export const readError = (status, message) => { throw Object.assign(new Error(message), { status }); };
 export const scheduleSlots = TEACHING_SLOTS.map(({ slot, startTime, endTime }) => ({ slot, start: startTime, end: endTime }));
@@ -20,14 +21,18 @@ export function serializeTemplateSessions(templates, offerings, rooms = [], majo
   const offeringById = new Map(offerings.map((row) => [idOf(row), row]));
   const roomById = new Map(rooms.map((row) => [idOf(row), row]));
   const majorById = new Map(majors.map((row) => [idOf(row), row]));
+  const templateById = new Map(templates.map((row) => [idOf(row), row]));
   return (suppliedMeetings ?? templates.flatMap(flattenTemplate)).filter((meeting) => !offeringId || idOf(meeting.courseOffering) === idOf(offeringId)).map((meeting) => {
     const offering = offeringById.get(idOf(meeting.courseOffering));
     if (!offering?.course) readError(409, 'A scheduled course offering is missing; contact the coordinator');
     const room = roomById.get(idOf(meeting.room));
     const times = TEACHING_SLOTS.find((entry) => entry.slot === meeting.slot);
+    const template = templateById.get(meeting.source);
+    const kind = meeting.blockNumber != null ? 'ELECTIVE' : template?.tutorialNumber == null ? 'LECTURE' : 'TUTORIAL';
     const subgroup = meeting.componentType === 'LECTURE' && meeting.audience !== 'TUTORIAL' ? null : meeting.tutorialNumber ?? null;
     return {
       id: `${meeting.source}:${meeting.day}:${meeting.slot}:${meeting.weekPattern}:${idOf(meeting.courseOffering)}`,
+      slotId: slotIdFor(kind, meeting),
       sourceTemplateId: meeting.source,
       electiveBlock: meeting.blockNumber ?? null,
       courseId: idOf(offering.course), courseOfferingId: idOf(offering),
@@ -41,7 +46,7 @@ export function serializeTemplateSessions(templates, offerings, rooms = [], majo
       majorId: meeting.major, majorName: majorById.get(meeting.major)?.name ?? null,
       semesterNumber: meeting.semesterNumber, groupNumber: meeting.groupNumber,
       tutorialNumber: subgroup, labNumber: meeting.componentType === 'LAB' ? subgroup : null,
-      publicationStatus: templates.find((entry) => idOf(entry) === meeting.source)?.publicationStatus ?? 'draft',
+      publicationStatus: template?.publicationStatus ?? 'draft',
     };
   });
 }
@@ -63,6 +68,17 @@ export async function readTemplateSessions(templates, { offeringId = null, selec
     .filter((row) => selections === null || selections.some((choice) => choice.blockNumber === row.blockNumber
       && idOf(choice.courseOffering) === idOf(row.courseOffering)))];
   return serializeTemplateSessions(templates, offerings, rooms, majors, { offeringId, meetings });
+}
+
+export async function readPublishedOfferingSessions(termId, offeringId) {
+  if (!offeringId || !await CourseOffering.exists({ _id: offeringId, term: termId, publicationStatus: 'published' })) return [];
+  const filter = { academicTerm: termId, publicationStatus: 'published' };
+  const [lectures, tutorials, electives] = await Promise.all([
+    LectureTemplate.find(filter).lean(),
+    TutorialTemplate.find(filter).lean(),
+    ElectiveSchedule.find(filter).lean(),
+  ]);
+  return readTemplateSessions([...lectures, ...tutorials, ...electives], { offeringId });
 }
 
 export function coursesFromSessions(sessions) {

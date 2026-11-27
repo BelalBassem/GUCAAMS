@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth, requireRole } from '../middleware/authMiddleware.js';
 import {
   getMyRegisteredCourses,
+  getMyCourseTimetable,
   getSwapEligibleGroups,
   getStudentSchedule,
   downloadMySchedule
@@ -19,6 +20,7 @@ router.get('/my-courses', requireAuth, (req, res, next) => {
   }
   return next();
 }, getMyRegisteredCourses);
+router.get('/my-courses/:courseId/timetable', requireAuth, requireRole('normal_student', 'advising_student'), getMyCourseTimetable);
 
 // Eligible groups for whole-schedule swap (#34)
 router.get('/swap-eligible-groups', requireAuth, (req, res, next) => {

@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
+import ErrorState from '../../components/ErrorState.jsx'
+import LoadingSection from '../../components/LoadingSection.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
-import ScheduleSlotCard from '../../components/ScheduleSlotCard.jsx'
+import WeeklyTimetable from '../../components/WeeklyTimetable.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
@@ -10,11 +12,11 @@ import Detail from '../../components/ui/Detail.jsx'
 import Icon from '../../components/ui/Icon.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
-import { useMyCourses } from '../../hooks/useMySchedule.js'
-import { formatTimeRange, plural } from '../../utils/formatters.js'
+import { useMyCourses, useMyCourseTimetable } from '../../hooks/useMySchedule.js'
+import { plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
 import { COURSE_TYPES } from '../../utils/statuses.js'
-import { SESSION_TYPES, SESSION_TYPE_LABELS, dayLabel, slotTimes, totalCreditHours } from '../../utils/timetable.js'
+import { SESSION_TYPES, SESSION_TYPE_LABELS, totalCreditHours } from '../../utils/timetable.js'
 
 const BREADCRUMBS = [{ label: 'Schedule', to: '/schedule' }, { label: 'My Courses' }]
 const TYPE_ORDER = [SESSION_TYPES.LECTURE, SESSION_TYPES.TUTORIAL, SESSION_TYPES.LAB]
@@ -31,8 +33,9 @@ function CourseTypeBadge({ type }) {
   )
 }
 
-// The selected course: its lecture, tutorial and lab (req 33).
 function CourseCard({ course }) {
+  const timetable = useMyCourseTimetable(course)
+  const sessions = timetable.data?.sessions ?? []
   return (
     <Card aria-live="polite" aria-label={`${course.code} ${course.name}`}>
       <Card.Header
@@ -60,16 +63,13 @@ function CourseCard({ course }) {
             <hr className="border-line" />
           </>
         ) : null}
-        {course.sessions.length ? (
-          course.sessions.map((session) => {
-            const times = slotTimes(session.slot)
-            return (
-              <ScheduleSlotCard key={session.id} session={session} time={`${dayLabel(session.day)}, ${formatTimeRange(times.start, times.end)}`} />
-            )
-          })
-        ) : (
-          <p className="text-small text-ink-muted">No lecture, tutorial or lab has been assigned for this course yet.</p>
-        )}
+        {timetable.isPending ? <LoadingSection shape="card" label="Loading the course timetable…" />
+          : timetable.error ? <ErrorState compact title="Couldn’t load the course timetable" error={timetable.error} onRetry={timetable.refetch} />
+          : sessions.length ? (
+            <WeeklyTimetable mode="course" sessions={sessions} slots={timetable.data.slots}
+              highlightIds={sessions.filter((session) => session.isAssigned).map((session) => session.id)}
+              label={`${course.code} course timetable`} />
+          ) : <p className="text-small text-ink-muted">No slots are available for this course yet.</p>}
       </Card.Body>
       <Card.Footer>
         <Button size="sm" icon="calendar" to="/schedule">
@@ -116,7 +116,7 @@ export default function MyCoursesPage() {
       <PageHeader
         breadcrumbs={BREADCRUMBS}
         title="My Courses"
-        meta={[term, courses.length ? (totalHours == null ? plural(courses.length, 'course') : `${plural(courses.length, 'course')}, ${plural(totalHours, 'credit hour')}`) : null, courses.length ? 'Select a course to see its lecture, tutorial and lab' : null]}
+        meta={[term, courses.length ? (totalHours == null ? plural(courses.length, 'course') : `${plural(courses.length, 'course')}, ${plural(totalHours, 'credit hour')}`) : null, courses.length ? 'Select a course to see its full timetable and your slots' : null]}
       />
 
       {unavailable ? (
@@ -162,7 +162,7 @@ export default function MyCoursesPage() {
               )
             }
           />
-          {isPending ? <Skeleton className="h-80 w-full rounded-lg" /> : selected ? <CourseCard course={selected} /> : courses.length ? <Card><EmptyState compact icon="book" title="Select a course" description="Click a course to view its assigned lecture, tutorial and lab details." /></Card> : null}
+          {isPending ? <Skeleton className="h-80 w-full rounded-lg" /> : selected ? <CourseCard course={selected} /> : courses.length ? <Card><EmptyState compact icon="book" title="Select a course" description="View the weekly timetable with your assigned slots highlighted." /></Card> : null}
         </div>
       )}
     </>

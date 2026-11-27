@@ -11,9 +11,17 @@ const student = { id: studentId, fullName: 'Salma Hassan', email: 'salma@student
   workflowStatuses: statuses, blockingSteps: blockers, academicTerm: term, advisingReasons: ['FAILED_COURSES'] }
 const meeting = { day: 'Saturday', slot: 1, roomLocation: 'C5.110', weekPattern: 'EVERY_WEEK', groupNumber: 1, instructors: [{ name: 'Dr Lecturer' }] }
 const course = { courseId, code: 'CSEN 602', name: 'Networks', creditHours: 2, details: { LECTURE: [{ meetings: [meeting] }] } }
+const timetablePath = `/schedule/my-courses/${courseId}/timetable`
+const courseTimetable = { sessions: [
+  { ...meeting, id: 'lecture-1', type: 'LECTURE', isAssigned: true, instructors: ['Dr Lecturer'] },
+  { ...meeting, id: 'lecture-2', type: 'LECTURE', isAssigned: false, groupNumber: 2, roomLocation: 'C5.120', instructors: ['Dr Alternate'] },
+  { ...meeting, id: 'lab-2', type: 'LAB', isAssigned: false, day: 'Sunday', slot: 2,
+    tutorialNumber: 2, roomLocation: 'C5.200', weekPattern: 'ODD_WEEKS', instructors: ['Lab Instructor'] },
+] }
 
 async function fixture(page, role = 'coordinator') {
-  const user = role === 'advising_student' ? { ...student, role, major: { name: student.major } }
+  const user = role === 'advising_student' || role === 'normal_student'
+    ? { ...student, role, studentType: role === 'normal_student' ? 'NORMAL' : 'ADVISING', major: { name: student.major } }
     : { id: id(1), fullName: 'Test Staff', role, email: 'staff@guc.edu.eg' }
   const state = { unknown: [], calls: [], courseStatus: 'READY_FOR_STUDENT_REVIEW' }
   await page.addInitScript((user) => sessionStorage.setItem('acl.session', JSON.stringify({ token: 'intercepted', user: { ...user, role: user.role.toUpperCase() } })), user)
@@ -38,6 +46,7 @@ async function fixture(page, role = 'coordinator') {
       timetable: [{ ...course, slots: [{ meetings: [{ ...meeting, type: 'LECTURE' }] }] }] })
     if (path === '/schedule/my-courses') return state.courseStatus === 'DRAFT' ? json({ error: 'Schedule not shared' }, 404)
       : json({ term: term.name, academicTerm: term, status: state.courseStatus, courses: [course], totalCreditHours: 2 })
+    if (path === timetablePath) return json(courseTimetable)
     state.unknown.push(path)
     return json({ error: `Unexpected endpoint: ${path}` }, 404)
   })
@@ -105,13 +114,34 @@ test('advising My Courses reads registrations and meeting details independently,
     await expect(row).toBeVisible()
     await row.click()
     await expect(page.getByRole('heading', { name: 'Networks', exact: true })).toBeVisible()
-    await expect(page.getByText('C5.110', { exact: true })).toBeVisible()
-    await expect(page.getByText('Instructor: Dr Lecturer', { exact: true })).toBeVisible()
+    const timetable = page.getByRole('table', { name: 'CSEN 602 course timetable' })
+    await expect(timetable.getByText('Your slot', { exact: true })).toHaveCount(1)
+    await expect(timetable.getByText('Your slot', { exact: true }).locator('..')).toContainText('C5.110')
+    await expect(timetable.getByText('Instructor: Dr Lecturer', { exact: true })).toBeVisible()
+    await expect(timetable.getByText('C5.120', { exact: true })).toBeVisible()
   }
   state.courseStatus = 'DRAFT'
   await page.reload()
   await expect(page.getByText('No registered courses to show yet', { exact: true })).toBeVisible()
   expect(state.calls).not.toContain(`/schedule/view/${studentId}`)
   expect(state.calls).not.toContain('/rooms')
+  expect(state.unknown).toEqual([])
+})
+
+test('normal student opens the full course timetable with a highlight for their own slot only', async ({ page }) => {
+  const state = await fixture(page, 'normal_student')
+  await page.goto('/courses')
+  const row = page.getByRole('link', { name: 'Show details of CSEN 602 Networks' })
+  await expect(row).toBeVisible()
+  expect(state.calls).not.toContain(timetablePath)
+  await row.click()
+
+  const timetable = page.getByRole('table', { name: 'CSEN 602 course timetable' })
+  const matchingCell = timetable.getByRole('cell').filter({ hasText: 'C5.110' })
+  await expect(matchingCell).toContainText('C5.120')
+  await expect(matchingCell.getByText('Your slot', { exact: true })).toHaveCount(1)
+  await expect(matchingCell.getByText('Your slot', { exact: true }).locator('..')).toContainText('C5.110')
+  await expect(timetable.getByText('Odd weeks', { exact: true })).toBeVisible()
+  await expect(timetable.getByText('Clash', { exact: true })).toHaveCount(0)
   expect(state.unknown).toEqual([])
 })

@@ -2,6 +2,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { emptyDays } from '../config/generatedTimetable.js';
+import { templateMeetings } from '../config/advisingSeats.js';
 import { serializeTemplateSessions, coursesFromSessions, eligibleSchedulePairs, studentScheduleResponse } from '../controllers/generatedScheduleReadService.js';
 import { addSessionCapacities, getCourseOfferingSchedule } from '../controllers/courseOfferingScheduleController.js';
 import { createSchedulePdf } from '../config/schedulePdf.js';
@@ -17,10 +18,11 @@ import Major from '../models/majorModel.js';
 import ElectiveSchedule from '../models/electiveScheduleModel.js';
 import ElectiveDeclaration from '../models/electiveDeclarationModel.js';
 import DraftSchedule from '../models/draftScheduleModel.js';
-import { getMyRegisteredCourses, downloadMySchedule, getStudentSchedule } from '../controllers/scheduleController.js';
+import { getMyCourseTimetable, getMyRegisteredCourses, downloadMySchedule, getStudentSchedule } from '../controllers/scheduleController.js';
 import { advisingScheduleReader } from '../config/slotChangeSchedule.js';
 import offeringRoutes from '../routes/courseOfferingRoutes.js';
 import scheduleRoutes from '../routes/scheduleRoutes.js';
+import { builderFixture, id } from './advisingBuilderFixture.js';
 
 const oid = (number) => new mongoose.Types.ObjectId(number.toString(16).padStart(24, '0'));
 const course = { _id: oid(1), code: 'CSEN 101', name: 'Introduction to Computer Science', lectureHours: 2, tutorialHours: 2, labHours: 1, courseType: 'CORE' };
@@ -104,7 +106,9 @@ test('notification plan covers all roles, chooses emails deterministically, and 
 });
 
 test('new read endpoints retain administrator-only offering and student-only download permissions', () => {
-  for (const [router, path, allowed] of [[offeringRoutes, '/:id/schedule', ['administrator']], [scheduleRoutes, '/download', ['normal_student', 'advising_student']]]) {
+  for (const [router, path, allowed] of [[offeringRoutes, '/:id/schedule', ['administrator']],
+    [scheduleRoutes, '/download', ['normal_student', 'advising_student']],
+    [scheduleRoutes, '/my-courses/:courseId/timetable', ['normal_student', 'advising_student']]]) {
     const guard = router.stack.find((layer) => layer.route?.path === path).route.stack[1].handle;
     for (const role of ROLES) {
       const res = response(); let passed = false;
@@ -113,6 +117,64 @@ test('new read endpoints retain administrator-only offering and student-only dow
       if (!passed) assert.equal(res.code, 403);
     }
   }
+});
+
+test('My Courses shows the full published timetable and marks exact assignments for both student types', async (t) => {
+  const f = builderFixture(t);
+  const { course, offering } = f.addCourse();
+  const other = f.addCourse();
+  f.addMeeting(offering);
+  f.addMeeting(offering, { group: 2 });
+  f.addMeeting(offering, { group: 3, published: false });
+  f.addMeeting(other.offering, { slot: 5, group: 2 });
+  f.addMeeting(offering, { type: 'TUTORIAL', slot: 2 });
+  f.addMeeting(offering, { type: 'TUTORIAL', slot: 2, tutorial: 2 });
+  f.addMeeting(offering, { type: 'LAB', slot: 3, pattern: 'oddWeeks' });
+  f.addMeeting(offering, { type: 'LAB', slot: 3, pattern: 'oddWeeks', tutorial: 2 });
+  f.addMeeting(offering, { type: 'LAB', slot: 3, pattern: 'evenWeeks', tutorial: 2 });
+  const lectures = f.store.get(Lecture);
+  lectures.push({ ...lectures[0], _id: id(2500), academicTerm: f.past._id, groupNumber: 4 });
+  const normal = { _id: id(100), role: 'normal_student' };
+  f.store.get(StudentSchedule).push({ student: normal._id, academicTerm: f.term._id,
+    major: f.major._id, semesterNumber: 6, groupNumber: 1, tutorialNumber: 1 });
+
+  const read = async (user, courseId = course._id) => {
+    const res = response();
+    await getMyCourseTimetable({ user, params: { courseId } }, res, (error) => { throw error; });
+    return res;
+  };
+  const normalView = await read(normal);
+  assert.equal(normalView.code, 200);
+  assert.equal(normalView.body.slots.length, 5);
+  const { sessions } = normalView.body;
+  assert.equal(sessions.length, 7);
+  assert.equal(new Set(sessions.map((meeting) => meeting.id)).size, 7);
+  assert.deepEqual(sessions.filter((meeting) => meeting.isAssigned).map((meeting) => meeting.type), ['LECTURE', 'TUTORIAL', 'LAB']);
+  assert.ok(sessions.filter((meeting) => meeting.isAssigned).every((meeting) => meeting.groupNumber === 1
+    && (meeting.type === 'LECTURE' || meeting.tutorialNumber === 1)));
+  assert.ok(sessions.every((meeting) => meeting.groupNumber <= 2 && meeting.roomLocation && meeting.instructors[0] === 'Teacher'));
+  assert.equal((await read(normal, other.course._id)).code, 404);
+  assert.equal((await read(normal, 'bad-id')).code, 400);
+
+  const references = templateMeetings({ lectures, tutorials: f.store.get(Tutorial) }).filter((meeting) =>
+    meeting.courseOffering === offering._id && (
+      (meeting.componentType === 'LECTURE' && meeting.groupNumber === 2)
+      || (meeting.componentType === 'TUTORIAL' && meeting.tutorialNumber === 1)
+      || (meeting.componentType === 'LAB' && meeting.tutorialNumber === 2 && meeting.weekPattern === 'EVEN_WEEKS')
+    )).map(({ slotId }) => ({ offeringId: offering._id, slotId }));
+  f.draft.selectedMeetings = references;
+  for (const status of ['READY_FOR_STUDENT_REVIEW', 'PROCESSED']) {
+    f.draft.status = status;
+    const advisingView = await read(f.student);
+    assert.equal(advisingView.code, 200);
+    assert.equal(advisingView.body.sessions.length, 7);
+    assert.deepEqual(advisingView.body.sessions.filter((meeting) => meeting.isAssigned).map((meeting) => meeting.id),
+      references.map((reference) => reference.slotId));
+    assert.equal((await read(f.student, other.course._id)).code, 404);
+  }
+  f.draft.status = 'DRAFT';
+  assert.equal((await read(f.student)).code, 404);
+  assert.deepEqual(f.writes, []);
 });
 
 test('registered-course and PDF controllers read the exact assigned pair without writes', async () => {

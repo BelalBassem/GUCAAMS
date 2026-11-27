@@ -5,7 +5,7 @@ import User from '../models/userModel.js';
 import LectureTemplate from '../models/lectureScheduleTemplateModel.js';
 import TutorialTemplate from '../models/tutorialScheduleTemplateModel.js';
 import { readAssignedSchedule, readTemplateSessions, studentScheduleResponse,
-  eligibleSchedulePairs, canExportSchedule, readError, scheduleSlots } from './generatedScheduleReadService.js';
+  eligibleSchedulePairs, canExportSchedule, readError, readPublishedOfferingSessions, scheduleSlots } from './generatedScheduleReadService.js';
 import { createSchedulePdf } from '../config/schedulePdf.js';
 import AcademicTerm from '../models/termModel.js';
 import { advisingScheduleReader, PROCESSED, READY_FOR_STUDENT_REVIEW } from '../config/slotChangeSchedule.js';
@@ -44,6 +44,44 @@ export async function getMyRegisteredCourses(req, res, next) {
     }
     const { term, courses } = await readAssignedSchedule(req.user._id);
     return res.json({ totalCreditHours: courses.reduce((total, course) => total + course.creditHours, 0), courses, term: term.name });
+  } catch (error) { return handle(error, res, next); }
+}
+
+export async function getMyCourseTimetable(req, res, next) {
+  const { courseId } = req.params;
+  if (!mongoose.isObjectIdOrHexString(courseId)) return res.status(400).json({ error: 'Invalid course ID' });
+  try {
+    const advising = req.user.role === 'advising_student';
+    const { term, courses } = advising
+      ? await advisingStudentView(req.user, req.user, req.query?.academicTermId)
+      : await readAssignedSchedule(req.user._id);
+    const course = courses.find((entry) => String(entry.courseId) === courseId.toLowerCase());
+    if (!course) readError(404, 'This course is not on your schedule for the term');
+
+    const assigned = Object.values(course.details).flatMap((groups) => groups.flatMap((group) => group.meetings));
+    const assignedIds = new Set(assigned.map((meeting) => meeting.slotId));
+    const offeringId = advising ? course.offeringId : assigned[0]?.courseOfferingId;
+    const published = await readPublishedOfferingSessions(term._id ?? term.id, offeringId);
+    const meetings = new Map(published.map((meeting) => [meeting.slotId, meeting]));
+    // Keep visible assignments even if their published timetable is no longer available.
+    for (const meeting of assigned) if (!meetings.has(meeting.slotId)) meetings.set(meeting.slotId, meeting);
+
+    const sessions = [...meetings.values()].map((meeting) => ({
+      id: meeting.slotId,
+      isAssigned: assignedIds.has(meeting.slotId),
+      type: meeting.type,
+      day: meeting.day,
+      slot: meeting.slot,
+      weekPattern: meeting.weekPattern,
+      roomLocation: meeting.roomLocation ?? meeting.room?.roomLocation ?? null,
+      instructors: (meeting.instructors ?? [meeting.instructor]).map((instructor) => instructor?.name).filter(Boolean),
+      majorName: meeting.majorName ?? null,
+      semesterNumber: meeting.semesterNumber ?? null,
+      groupNumber: meeting.groupNumber,
+      tutorialNumber: meeting.tutorialNumber,
+      labNumber: meeting.labNumber,
+    }));
+    return res.json({ slots: scheduleSlots, sessions });
   } catch (error) { return handle(error, res, next); }
 }
 

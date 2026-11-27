@@ -1,7 +1,7 @@
 import { ROLES, STUDENT_TYPES } from '../utils/roles.js'
 import { ADVISING_STATUS, NORMAL_STATUS } from '../utils/statuses.js'
 import { SLOTS } from '../utils/timetable.js'
-import { toScheduleSessions as toSessions } from '../utils/scheduleAdapters.js'
+import { toScheduleSession, toScheduleSessions as toSessions } from '../utils/scheduleAdapters.js'
 import apiClient, { ApiError, readSession } from './apiClient.js'
 import { toStatus } from './authService.js'
 import { getTerms } from './offeringService.js'
@@ -104,6 +104,11 @@ export async function getMyRegisteredCourses() {
   }))
   return toSchedule({ term: registered.academicTerm ?? { id: null, name: registered.term }, advising, courses,
     view: { timetable, status: registered.status, processed: registered.processed, updatedAt: registered.updatedAt } })
+}
+
+export async function getMyCourseTimetable(course) {
+  const { data } = await apiClient.get(`/schedule/my-courses/${course.id}/timetable`)
+  return { slots: data.slots, sessions: data.sessions.map((session) => toScheduleSession(session, course)) }
 }
 
 // GET /schedule/swap-eligible-groups   (normal students only)

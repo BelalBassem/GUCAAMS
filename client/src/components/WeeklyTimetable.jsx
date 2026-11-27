@@ -15,7 +15,7 @@ function CapacityPill({ remaining }) {
   return <span className={cn('inline-flex h-4.5 items-center rounded-full px-1.5 font-mono text-[10.5px] font-semibold', tone)}>{remaining <= 0 ? 'Full' : `${remaining} left`}</span>
 }
 
-function Legend({ showClash, showDifferent, showPreview }) {
+function Legend({ showClash, showDifferent, showPreview, courseTimetable }) {
   const item = 'inline-flex items-center gap-1.5'
   const swatch = 'size-3 rounded-[3px] border'
   return (
@@ -23,7 +23,9 @@ function Legend({ showClash, showDifferent, showPreview }) {
       <span className={item}><i className={cn(swatch, 'border-ember-300 bg-lec-bg')} />Lecture</span>
       <span className={item}><i className={cn(swatch, 'border-tut-ink/40 bg-tut-bg')} />Tutorial</span>
       <span className={item}><i className={cn(swatch, 'border-lab-ink/40 bg-lab-bg')} />Lab</span>
-      <span className={item}><i className={cn(swatch, 'hatch border-line-strong')} />Day off</span>
+      {courseTimetable
+        ? <span className={item}><i className={cn(swatch, 'border-2 border-ember-600 bg-surface')} />Your assigned slots</span>
+        : <span className={item}><i className={cn(swatch, 'hatch border-line-strong')} />Day off</span>}
       {showClash ? <span className={item}><i className={cn(swatch, 'border-crimson-600 bg-crimson-50')} />Clash</span> : null}
       {showDifferent ? <span className={item}><i className={cn(swatch, 'border-[1.5px] border-ember-600 bg-surface')} />Differs from the other schedule</span> : null}
       {showPreview ? <span className={item}><i className={cn(swatch, 'border-[1.5px] border-dashed border-ink-muted bg-surface')} />Preview, not saved</span> : null}
@@ -70,6 +72,7 @@ function Summary({ facts }) {
  *             remaining capacity is shown
  *   'options' read-only offering alternatives, stacked without clash warnings;
  *             shows publication, cohort, assigned students and remaining seats
+ *   'course'  published course timetable with assigned slots marked for the student
  * compareWith: the other schedule's sessions (compare mode)
  * previewSessions: sessions not saved yet (the group being picked in the
  *   schedule builder). Drawn dashed and labelled "Preview", and counted in
@@ -121,14 +124,15 @@ export default function WeeklyTimetable({
   const compact = density === 'compact'
   const editable = mode === 'edit'
   const selectable = mode === 'select'
-  const options = mode === 'options' || selectable
+  const courseTimetable = mode === 'course'
+  const options = mode === 'options' || selectable || courseTimetable
   const previews = previewSessions ?? []
   const sessions = previews.length ? [...savedSessions, ...previews.map((session) => ({ ...session, preview: true }))] : savedSessions
   const highlighted = new Set(highlightIds ?? [])
   const cells = groupByCell(sessions)
   const otherCells = mode === 'compare' && compareWith ? groupByCell(compareWith) : null
   const used = new Set(sessions.map((s) => s.day))
-  const off = new Set(daysOffProp ?? DAYS.filter((d) => !used.has(d.key)).map((d) => d.key))
+  const off = new Set(daysOffProp ?? (courseTimetable ? [] : DAYS.filter((d) => !used.has(d.key)).map((d) => d.key)))
   const hasClash = !options && [...cells.values()].some(cellClashes)
   const cueFor = (session) => {
     const index = session.preview || !cue ? -1 : cue.ids.indexOf(session.id)
@@ -249,6 +253,19 @@ export default function WeeklyTimetable({
                               <CapacityPill remaining={session.remainingCapacity} />
                             </div>
                           ) : null}
+                          {courseTimetable ? (
+                            <>
+                              {session.majorName ? <span>{session.majorName} · Semester {session.semesterNumber}</span> : null}
+                              {session.groupNumber != null && (session.type !== SESSION_TYPES.LECTURE || session.tutorialNumber != null)
+                                ? <span>Group {session.groupNumber}{session.type === SESSION_TYPES.LECTURE ? ` · Tutorial ${session.tutorialNumber}` : ''}</span> : null}
+                              {highlighted.has(session.id) ? (
+                                <span className="inline-flex items-center gap-1 self-start rounded-sm bg-ember-600 px-1.5 py-0.5 font-semibold text-white">
+                                  <Icon name="check" size={12} />
+                                  Your slot
+                                </span>
+                              ) : null}
+                            </>
+                          ) : null}
                         </ScheduleSlotCard>
                         )
                       })}
@@ -279,7 +296,7 @@ export default function WeeklyTimetable({
       </div>
       {!print && (showLegend || summary?.length) ? (
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-          {showLegend ? <Legend showClash={editable || hasClash} showDifferent={Boolean(otherCells)} showPreview={previews.length > 0} /> : <span />}
+          {showLegend ? <Legend showClash={editable || hasClash} showDifferent={Boolean(otherCells)} showPreview={previews.length > 0} courseTimetable={courseTimetable} /> : <span />}
           {summary?.length ? <Summary facts={summary} /> : null}
         </div>
       ) : null}
