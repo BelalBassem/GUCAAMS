@@ -84,6 +84,8 @@ function isOpen(charge) {
 function refreshStudentPayments(client) {
   void client.invalidateQueries({ queryKey: CHARGES_KEY })
   void client.invalidateQueries({ queryKey: MY_EXTRA_HOURS_REQUESTS_KEY })
+  // A wallet payment debits the Wallet page's balance and history (req 89).
+  void client.invalidateQueries({ queryKey: ['wallet'] })
 }
 
 function refusalMessage(error) {

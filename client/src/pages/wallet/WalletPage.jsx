@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Icon from '../../components/ui/Icon.jsx'
-import { createInitialWallet } from '../../mocks/wallet.js'
+import ErrorState from '../../components/ErrorState.jsx'
+import Skeleton from '../../components/ui/Skeleton.jsx'
+import { getWalletBalance, getWalletTransactions } from '../../services/walletService.js'
 import { cn } from '../../utils/cn.js'
 import { formatDate, formatMoney, formatTime } from '../../utils/formatters.js'
 import { useTablePageSize } from '../../hooks/useTablePageSize.js'
@@ -28,14 +30,17 @@ function Stat({ label, value, help, icon }) {
   )
 }
 
-// Wallet (req 89): fixed sample balance and transactions held in initial state.
-// Paging changes only the view; wallet data is never fetched or written.
+// Wallet (req 89): the signed-in student's balance and every refund credit and
+// payment debit, newest first, from GET /wallet/balance and /wallet/transactions.
+// The whole history is read once (walletService works out each resulting
+// balance); paging only changes the view.
 export default function WalletPage() {
   const [pageSize, tableRef] = useTablePageSize()
-  const [wallet] = useState(createInitialWallet)
+  const balanceQuery = useQuery({ queryKey: ['wallet', 'balance'], queryFn: getWalletBalance })
+  const historyQuery = useQuery({ queryKey: ['wallet', 'transactions'], queryFn: getWalletTransactions })
   // The page of the history lives in the URL, so a refresh keeps it.
   const [params, setParams] = useSearchParams()
-  const all = wallet.transactions
+  const all = historyQuery.data ?? []
   const requestedPage = Number(params.get('page'))
   const pageCount = Math.max(1, Math.ceil(all.length / pageSize))
   const page = Math.min(pageCount, Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1)
@@ -90,18 +95,30 @@ export default function WalletPage() {
 
   return (
     <>
-      <PageHeader breadcrumbs={BREADCRUMBS} title="Wallet" badge={<Badge tone="outline" dot={false}>Sample data</Badge>} meta={['Refunds are credited here; payments are debited from it']} />
+      <PageHeader breadcrumbs={BREADCRUMBS} title="Wallet" meta={['Refunds are credited here; payments are debited from it']} />
 
-      <div className="grid gap-5 md:grid-cols-3">
-        <Stat icon="wallet" label="Current balance" value={formatMoney(wallet.balance)} help="Available for your next payment." />
-        <Stat
-          icon="history"
-          label="Last movement"
-          value={lastTransaction ? formatMoney(lastTransaction.type === CREDIT ? lastTransaction.amount : -lastTransaction.amount, { sign: true }) : 'None'}
-          help={lastTransaction ? `${lastTransaction.description}, ${formatDate(lastTransaction.createdAt)}` : 'No transactions yet.'}
-        />
-        <Stat icon="receipt" label="Transactions" value={all.length.toLocaleString('en-US')} help="Refund credits and payment debits since your account opened." />
-      </div>
+      {balanceQuery.error ? (
+        <Card>
+          <ErrorState title="Couldn't load your wallet balance" error={balanceQuery.error} onRetry={balanceQuery.refetch} />
+        </Card>
+      ) : balanceQuery.isPending || historyQuery.isPending ? (
+        <div className="grid gap-5 md:grid-cols-3" aria-busy="true" aria-label="Loading your wallet">
+          <Skeleton className="h-28 w-full rounded-lg" />
+          <Skeleton className="h-28 w-full rounded-lg" />
+          <Skeleton className="h-28 w-full rounded-lg" />
+        </div>
+      ) : (
+        <div className="grid gap-5 md:grid-cols-3">
+          <Stat icon="wallet" label="Current balance" value={formatMoney(balanceQuery.data.balance)} help="Available for your next payment." />
+          <Stat
+            icon="history"
+            label="Last movement"
+            value={lastTransaction ? formatMoney(lastTransaction.type === CREDIT ? lastTransaction.amount : -lastTransaction.amount, { sign: true }) : 'None'}
+            help={lastTransaction ? `${lastTransaction.description}, ${formatDate(lastTransaction.createdAt)}` : 'No transactions yet.'}
+          />
+          <Stat icon="receipt" label="Transactions" value={historyQuery.error ? 'Unavailable' : all.length.toLocaleString('en-US')} help="Refund credits and payment debits since your account opened." />
+        </div>
+      )}
 
       <DataTable
         caption="Wallet transaction history, newest first"
@@ -114,6 +131,10 @@ export default function WalletPage() {
         pageSize={pageSize}
         total={all.length}
         onPageChange={(next) => setParams(next > 1 ? { page: String(next) } : {}, { replace: true })}
+        loading={historyQuery.isPending}
+        error={historyQuery.error}
+        onRetry={historyQuery.refetch}
+        errorTitle="Couldn't load your transactions"
         empty={{ icon: 'wallet', title: 'No transactions yet', description: 'Refunds credited to you and payments you make from your wallet will appear here.' }}
       />
     </>

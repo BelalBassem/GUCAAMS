@@ -1,16 +1,13 @@
-import * as fake from '../mocks/payments.js'
-import apiClient, { mockOr } from './apiClient.js'
+import apiClient from './apiClient.js'
 import { toCharge } from './paymentService.js'
 
 // Financial records of extra-hours charges, for Coordinators and Administrators:
 // list, search, filters, detail, export, refund or cancel.
 // /financial-records and /financial-records/:recordId (Loay, 98-102, 127).
 //
-// Contract status: list and detail agreed with Mariam, read from
-// server/controllers/financialRecordController.js (15 Nov 2026); they always call the server.
-// Refund and cancel (102) are still PROPOSED: the server has no route yet, so they answer
-// from mocks/payments.js while VITE_USE_MOCKS=true and fail otherwise. Keep their buttons
-// off until Mariam delivers 102.
+// Contract status: agreed with Mariam, read from server/controllers/financialRecordController.js
+// (list and detail 15 Nov 2026; refund and cancel, req 102, 26 Nov 2026). Every function
+// calls the server.
 //
 // A record is the charge of one approved request on which the student made a choice:
 // Paid, Deferred, Failed, Cancelled or Refunded (never Awaiting Payment Choice). Its id is
@@ -33,6 +30,9 @@ export function toRecord(record) {
     recordDate: record.recordDate ?? null,
     receipt: record.receipt ?? null,
     attempts: record.attempts ?? [],
+    // The student's cancellation of the request (Mazen): { status PENDING | APPROVED | REJECTED,
+    // reason, requestedAt, responseNote, decidedAt } or null. Refund and cancel need APPROVED.
+    cancellation: record.cancellation ?? null,
     updatedAt: record.updatedAt ?? null,
   }
 }
@@ -60,20 +60,26 @@ export async function getFinancialRecord(recordId) {
   return toRecord(data.record)
 }
 
-// POST /financial-records/:id/refund   (req 102)   PROPOSED, not on the server yet
-// Request:  { note }
+// POST /financial-records/:id/refund   (req 102)
+// Refunds a paid charge to the student's wallet, once, after the Coordinator approved the
+// student's cancellation of the request.
+// Request:  { note }   required, 1-1000 characters
 // Server:   { record }   status REFUNDED, a REFUND reversal added, the wallet credited
-// Errors:   409 ALREADY_REFUNDED, NOT_REFUNDABLE (not a paid charge)
+// Errors:   400 INVALID_REQUEST; 404 RECORD_NOT_FOUND;
+//           409 CANCELLATION_NOT_APPROVED, ALREADY_REFUNDED, NOT_REFUNDABLE (not a paid charge)
 export async function refundRecord(recordId, { note }) {
-  const data = await mockOr(() => fake.refundRecord(recordId, note), () => apiClient.post(`/financial-records/${recordId}/refund`, { note }))
+  const { data } = await apiClient.post(`/financial-records/${recordId}/refund`, { note })
   return toRecord(data.record)
 }
 
-// POST /financial-records/:id/cancel   (req 102)   PROPOSED, not on the server yet
-// Request:  { note }
+// POST /financial-records/:id/cancel   (req 102)
+// Cancels an unpaid deferred charge (no money moves) after the Coordinator approved the
+// student's cancellation of the request.
+// Request:  { note }   required, 1-1000 characters
 // Server:   { record }   status CANCELLED, a CANCELLATION reversal added, no wallet credit
-// Errors:   409 ALREADY_CANCELLED, NOT_CANCELLABLE (not an unpaid deferred charge)
+// Errors:   400 INVALID_REQUEST; 404 RECORD_NOT_FOUND;
+//           409 CANCELLATION_NOT_APPROVED, ALREADY_CANCELLED, NOT_CANCELLABLE (not an unpaid deferred charge)
 export async function cancelDeferredCharge(recordId, { note }) {
-  const data = await mockOr(() => fake.cancelRecord(recordId, note), () => apiClient.post(`/financial-records/${recordId}/cancel`, { note }))
+  const { data } = await apiClient.post(`/financial-records/${recordId}/cancel`, { note })
   return toRecord(data.record)
 }
