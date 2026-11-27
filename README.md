@@ -12,6 +12,8 @@ GUCAAMS aims to make this process easier by providing a shared workspace where s
 
 ## Build Status
 
+The application runs independently of GUC’s Summer registration and finance systems. Summer placements in graduation plans can remain provisional until offerings are confirmed. Card payments use a sandbox, and deferred charges and wallet refunds are tracked inside the application. Production use would require integration with those GUC systems.
+
 ## Code Style
 
 The project uses **JavaScript with ES modules** (`import` / `export`) in both the client and server.
@@ -66,11 +68,11 @@ Versions below are the declared dependency ranges in the package manifests. The 
 
 | Area                          | Technologies                                                    | Purpose                                                                                                                                  |
 | ----------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Frontend                      | React `^19.2.8`, React DOM                                    | Component-based application interface.                                                                                                   |
+| Frontend                      | React `^19.2.8`, React DOM, Claude Artifacts                  | Component-based application interface.                                                                                                   |
 | Routing and server data       | React Router DOM `^7.18.4`, TanStack React Query `^5.104.1` | Role-specific navigation, API data caching, and updates.                                                                                 |
 | Styling and assets            | Tailwind CSS `^4.3.3`, CSS, Geist fonts                       | Layout, reusable controls, and typography.                                                                                               |
 | Frontend tooling              | Vite `^8.3.0`, Oxlint `^1.81.0`                             | Development server, production bundling, and linting.                                                                                    |
-| Backend                       | Node.js, Express `^5.2.1`                                     | REST API and application logic.                                                                                                          |
+| Backend                       | Node.js, Express `^5.2.1`, Codex GPT 6.2-Sol                  | REST API and application logic.                                                                                                          |
 | Database                      | MongoDB, Mongoose `^9.10.3`                                   | Models, validation, persistence, and transactional writes.                                                                               |
 | Authentication and validation | JSON Web Token, bcryptjs, Joi                                   | Session authentication, password hashing, and input validation.                                                                          |
 | Supporting packages           | Axios, dotenv, CORS                                             | HTTP requests, environment configuration, and cross-origin API access.                                                                   |
