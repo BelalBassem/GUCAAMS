@@ -132,7 +132,16 @@ test('#99 - search matches a student ID, request ID, transaction or deferred-cha
 
   calls = setup(t);
   await call(listFinancialRecords, { query: { search: String(oid(50)) } });
-  assert.deepEqual(chargeFilter(calls).$or.at(-1), { request: oid(50) });
+  assert.deepEqual(chargeFilter(calls).$or.slice(-2), [{ request: oid(50) }, { _id: oid(50) }]);
+  t.mock.reset();
+
+  calls = setup(t);
+  await call(listFinancialRecords, { query: { search: ' A1B00F ', status: 'PAID' } });
+  const fragmentFilter = chargeFilter(calls);
+  assert.equal(fragmentFilter.settlementStatus, 'PAID');
+  assert.deepEqual(fragmentFilter.$or.slice(-2), ['$request', '$_id'].map((field) => ({
+    $expr: { $regexMatch: { input: { $ifNull: [{ $toString: field }, ''] }, regex: 'a1b00f' } },
+  })));
   t.mock.reset();
 
   calls = setup(t);

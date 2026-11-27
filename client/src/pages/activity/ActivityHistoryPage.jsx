@@ -6,7 +6,9 @@ import EmptyState from '../../components/EmptyState.jsx'
 import ExportCsvButton from '../../components/ExportCsvButton.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import ReportDataToggle from '../../components/ReportDataToggle.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
+import { demoScheduleActivity } from '../../mocks/reportData.js'
 import { getScheduleActivity } from '../../services/activityService.js'
 import { inDateRange, isValidDateRange } from '../../utils/dateRange.js'
 import { formatDateTime } from '../../utils/formatters.js'
@@ -26,10 +28,11 @@ const COLUMNS = [
 ]
 const TABLE_COLUMNS = COLUMNS.map(({ value, ...column }) => ({ ...column, render: value }))
 
-export function ScheduleActivityHistory({ studentId, studentLabel }) {
+export function ScheduleActivityHistory({ studentId, studentLabel, allowDemo = false }) {
   const { user } = useAuth()
   const permitted = [ROLES.COORDINATOR, ROLES.ADMINISTRATOR].includes(user?.role)
   const [params, setParams] = useSearchParams()
+  const demo = allowDemo && params.get('data') === 'demo'
   const search = params.get('search') ?? ''
   const action = params.get('action') ?? ''
   const range = { from: params.get('activityFrom') ?? '', to: params.get('activityTo') ?? '' }
@@ -38,13 +41,16 @@ export function ScheduleActivityHistory({ studentId, studentLabel }) {
   const query = useQuery({
     queryKey: ['schedule-activity', user?.id, user?.role, studentId ?? null],
     queryFn: () => getScheduleActivity({ studentId }),
-    enabled: permitted,
+    enabled: permitted && !demo,
     retry: false,
   })
 
   if (!permitted) return <EmptyState icon="lock" title="Schedule activity history is unavailable for your role" />
 
-  const rows = validRange && query.isSuccess ? query.data.filter((entry) => (
+  const entries = demo ? demoScheduleActivity : query.isSuccess ? query.data : []
+  const loading = !demo && query.isPending
+  const error = demo ? null : query.error
+  const rows = validRange ? entries.filter((entry) => (
     (!studentId || entry.student.id === String(studentId))
     && (!action || entry.action === action)
     && inDateRange(entry.at, range)
@@ -64,11 +70,11 @@ export function ScheduleActivityHistory({ studentId, studentLabel }) {
 
   const exportButton = (
     <ExportCsvButton
-      filename={studentLabel ? `schedule-activity-${studentLabel}` : 'schedule-activity'}
+      filename={demo ? 'demo-schedule-activity' : studentLabel ? `schedule-activity-${studentLabel}` : 'schedule-activity'}
       columns={COLUMNS}
       rows={rows}
       noun="entry"
-      disabledReason={query.isPending ? 'Activity is loading' : query.error ? 'Activity could not be loaded' : !validRange ? 'Correct the date range first' : undefined}
+      disabledReason={loading ? 'Activity is loading' : error ? 'Activity could not be loaded' : !validRange ? 'Correct the date range first' : undefined}
     />
   )
 
@@ -79,7 +85,14 @@ export function ScheduleActivityHistory({ studentId, studentLabel }) {
           <h2 className="text-section font-semibold text-ink-strong">Schedule activity history</h2>
           {exportButton}
         </div>
-      ) : <PageHeader title="Schedule activity history" back={{ label: 'Students', to: '/students' }} actions={exportButton} />}
+      ) : (
+        <PageHeader
+          title="Schedule activity history"
+          back={{ label: 'Students', to: '/students' }}
+          meta={[demo ? 'Demo data · Fictional activity' : null]}
+          actions={<>{allowDemo ? <ReportDataToggle demo={demo} onChange={setParams} /> : null}{exportButton}</>}
+        />
+      )}
       <FilterBar
         search={{ value: search, onChange: (value) => updateFilters({ search: value }), placeholder: 'Search student ID, staff name or GUC email' }}
         filters={[{ key: 'action', label: 'Action type', options: SCHEDULE_ACTIONS }]}
@@ -95,8 +108,8 @@ export function ScheduleActivityHistory({ studentId, studentLabel }) {
         columns={TABLE_COLUMNS}
         rows={rows}
         rowKey={(entry) => entry.id}
-        loading={query.isPending}
-        error={query.error}
+        loading={loading}
+        error={error}
         onRetry={query.refetch}
         errorTitle="Couldn't load schedule activity"
         empty={{ title: validRange ? 'No matching activity' : 'Correct the activity dates', description: validRange ? 'Activity appears here when it matches the selected search and filters.' : 'The start date must be on or before the end date.' }}
@@ -106,5 +119,5 @@ export function ScheduleActivityHistory({ studentId, studentLabel }) {
 }
 
 export default function ActivityHistoryPage() {
-  return <ScheduleActivityHistory />
+  return <ScheduleActivityHistory allowDemo />
 }

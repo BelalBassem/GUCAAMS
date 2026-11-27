@@ -11,8 +11,8 @@ import CourseOffering from '../models/courseOfferingModel.js';
 import { notifyGraduationPlanDecision, notifyCoordinators } from '../config/notifications.js';
 import { calculateElectiveProgress } from '../config/electiveProgress.js';
 import {
-  creditHours, evaluatePlan, extraHoursNeeded, placementSeasons, planningTerms, planRequirements, seasonOfPlanTerm, termCreditLimits,
-  withBachelorTerm,
+  creditHours, evaluatePlan, extraHoursNeeded, isSummerPlanSeason, planningTerms, planRequirements, seasonOfPlanTerm,
+  termCreditLimits, usualCourseSeason, withBachelorTerm,
 } from '../config/graduationPlanning.js';
 
 const objectId = (name) => Joi.string().trim().hex().length(24)
@@ -71,40 +71,61 @@ async function findAssignedStudent(studentId, advisorId) {
   return student;
 }
 
-// Everything a plan is checked against. A saved plan keeps its terms; a new one plans from the active term.
-async function loadPlanningContext(student, planTermNames = null) {
+async function confirmedSummerTerms(terms, courses) {
+  const names = terms.filter((term) => isSummerPlanSeason(term.season)).map((term) => term.name);
+  const termRows = await AcademicTerm.find({ name: { $in: names } }).select('name').lean();
+  const confirmed = new Map();
+  if (!termRows.length || !courses.length) return confirmed;
+
+  const nameById = new Map(termRows.map((term) => [idOf(term), term.name]));
+  const offerings = await CourseOffering.find({
+    course: { $in: courses.map((course) => course._id) },
+    term: { $in: termRows.map((term) => term._id) },
+    publicationStatus: 'published',
+  }).select('course term').lean();
+  for (const offering of offerings) {
+    const courseId = idOf(offering.course);
+    if (!confirmed.has(courseId)) confirmed.set(courseId, new Set());
+    confirmed.get(courseId).add(nameById.get(idOf(offering.term)));
+  }
+  return confirmed;
+}
+
+// Saved plans retain their four terms and their starting semester.
+async function loadPlanningContext(student, plan = null) {
   if (!mongoose.isValidObjectId(student.major)) throw httpError(409, 'Student major reference is missing or invalid');
   if (!Number.isInteger(student.currentSemester) || student.currentSemester < 1) {
     throw httpError(409, 'Student current semester is missing or invalid');
   }
-  let terms = planTermNames?.map((name) => ({ name, season: seasonOfPlanTerm(name) }));
+  let terms = plan?.terms.map((name) => ({ name, season: seasonOfPlanTerm(name) }));
+  let firstTermSemester = plan?.firstTermSemester;
+  let includedActiveTerm = plan?.includedActiveTerm;
   if (!terms) {
     const activeTerm = await AcademicTerm.findOne({ isActive: true, isArchived: false }).select('name').lean();
     terms = activeTerm && planningTerms(activeTerm.name);
     if (!terms) throw httpError(409, 'There is no active term to plan from');
+    const firstTermIsActive = terms[0].name === activeTerm.name;
+    includedActiveTerm = firstTermIsActive ? activeTerm._id : undefined;
+    firstTermSemester = student.currentSemester + Number(!firstTermIsActive && !isSummerPlanSeason(terms[0].season));
   }
   const courses = await Course.find({ majors: student.major }).select(COURSE_FIELDS).lean();
-  const records = await AcademicRecord.find({ student: student._id }).select('course status grade').lean();
+  const academicRecords = await AcademicRecord.find({ student: student._id }).select('course term status grade').lean();
+  // The plan starts before scheduling. Ignore current-term registrations for both prerequisites and elective progress.
+  const records = includedActiveTerm ? academicRecords.filter((row) =>
+    row.status !== 'in-progress' || idOf(row.term) !== idOf(includedActiveTerm)) : academicRecords;
   const major = await Major.findById(student.major).select('requiredElectivesBySemester').lean();
-  // Only published offerings count towards graduation planning (#27)
-  const offerings = await CourseOffering.find({ course: { $in: courses.map((course) => course._id) }, publicationStatus: 'published' })
-    .populate('term', 'name').lean();
   const approvedExitExam = await ExitExamRequest.findOne({ student: student._id, status: 'APPROVED' }).select('course').lean();
-
-  const offeringTerms = new Map();
-  for (const offering of offerings) {
-    if (!offering.term?.name) continue;
-    const key = idOf(offering.course);
-    offeringTerms.set(key, [...(offeringTerms.get(key) ?? []), offering.term.name]);
-  }
   const electiveProgress = calculateElectiveProgress({ student, major, courses, records, terms: [] });
   return {
-    terms: termCreditLimits(terms, student),
+    terms: termCreditLimits(terms, student, firstTermSemester),
+    firstTermSemester,
+    includedActiveTerm,
     academicStanding: student.academicStanding,
     requirements: planRequirements({ student, courses, records,
       electivesToRegister: electiveProgress.configured ? electiveProgress.remainingToRegister : 0 }),
     catalogue: new Map(courses.map((course) => [idOf(course), course])),
-    seasonsByCourse: new Map(courses.map((course) => [idOf(course), placementSeasons(offeringTerms.get(idOf(course)))])),
+    usualSeasonsByCourse: new Map(courses.map((course) => [idOf(course), usualCourseSeason(course, student.major)])),
+    confirmedSummerTermsByCourse: await confirmedSummerTerms(terms, courses),
     exitExamCourseId: approvedExitExam ? idOf(approvedExitExam.course) : null,
   };
 }
@@ -118,7 +139,8 @@ function serializeCourse(course, context) {
   const code = (id) => context.catalogue.get(idOf(id))?.code ?? null;
   return {
     id: idOf(course), code: course.code, name: course.name, courseType: course.courseType, creditHours: creditHours(course),
-    seasons: context.seasonsByCourse.get(idOf(course)) ?? [],
+    usualSeason: context.usualSeasonsByCourse.get(idOf(course)) ?? null,
+    confirmedSummerTerms: [...(context.confirmedSummerTermsByCourse.get(idOf(course)) ?? [])].sort(),
     prerequisites: (course.prerequisites ?? []).map(code).filter(Boolean),
     corequisites: (course.corequisites ?? []).map(code).filter(Boolean),
   };
@@ -146,7 +168,11 @@ function serializePlan(plan, student, context, evaluation = evaluate(context, pl
     bachelorTerm: plan.bachelorTerm ?? null,
     entries: plan.entries.map((entry) => {
       const course = context.catalogue.get(idOf(entry.course));
-      return { term: entry.term, course: course ? { id: idOf(course), code: course.code, name: course.name, creditHours: creditHours(course) } : { id: idOf(entry.course) } };
+      const summerOfferingConfirmed = isSummerPlanSeason(seasonOfPlanTerm(entry.term))
+        ? context.confirmedSummerTermsByCourse.get(idOf(entry.course))?.has(entry.term) ?? false
+        : null;
+      return { term: entry.term, summerOfferingConfirmed,
+        course: course ? { id: idOf(course), code: course.code, name: course.name, creditHours: creditHours(course) } : { id: idOf(entry.course) } };
     }),
     complete: accepted ? null : evaluation.complete,
     missing: accepted ? null : evaluation.missing,
@@ -216,12 +242,13 @@ async function findPlanStudent(plan) {
 // #103 - What a plan for one of my advising students has to cover, and where each course may go
 export async function getPlanningOptions(req, res) {
   const student = await findAssignedStudent(req.params.studentId, req.user._id);
-  const existing = await GraduationPlan.findOne({ student: student._id, status: OPEN_STATUS }).select('advisor status').lean();
+  const existing = await GraduationPlan.findOne({ student: student._id, status: OPEN_STATUS })
+    .select('advisor status terms firstTermSemester includedActiveTerm').lean();
   const accepted = await GraduationPlan.findOne({ student: student._id, status: 'ACCEPTED' }).sort({ updatedAt: -1 })
     .select('reviews').lean();
   // The open draft is always mine, since only the assigned advisor gets here; a submitted plan is mine if I submitted it
   const mine = existing && (existing.status === 'DRAFT' || idOf(existing.advisor) === idOf(req.user._id));
-  const context = await loadPlanningContext(student);
+  const context = await loadPlanningContext(student, mine ? existing : null);
   res.json({
     student: { id: student._id, fullName: student.fullName, studentId: student.studentId, currentSemester: student.currentSemester,
       academicStanding: student.academicStanding },
@@ -257,7 +284,7 @@ export async function createGraduationPlan(req, res) {
   let plan;
   try {
     plan = await GraduationPlan.create({ student: student._id, advisor: req.user._id, terms: context.terms.map((term) => term.name),
-      entries, bachelorTerm: value.bachelorTerm });
+      firstTermSemester: context.firstTermSemester, includedActiveTerm: context.includedActiveTerm, entries, bachelorTerm: value.bachelorTerm });
   } catch (err) {
     // The unique open-plan index rejects a concurrent second plan
     if (err?.code === 11000) return res.status(409).json({ error: OPEN_PLAN_EXISTS });
@@ -311,7 +338,7 @@ export async function getGraduationPlan(req, res) {
     ? await findSubmittedPlan(req.params.id)
     : await findOwnPlan(req.params.id, req.user._id);
   const student = await findPlanStudent(plan);
-  res.json(serializePlan(plan, student, await loadPlanningContext(student, plan.terms)));
+  res.json(serializePlan(plan, student, await loadPlanningContext(student, plan)));
 }
 
 // #104 - Replace the courses of my draft. A submitted plan cannot be updated.
@@ -322,7 +349,7 @@ export async function updateGraduationPlan(req, res) {
   const plan = await findOwnPlan(req.params.id, req.user._id);
   if (plan.status !== 'DRAFT') return res.status(409).json({ error: 'Only a draft plan can be updated' });
   const student = await findAssignedStudent(plan.student, req.user._id);
-  const context = await loadPlanningContext(student, plan.terms);
+  const context = await loadPlanningContext(student, plan);
   const entries = toEntries(value.entries);
   const bachelorTerm = value.bachelorTerm === undefined ? plan.bachelorTerm ?? null : value.bachelorTerm;
   const evaluation = evaluate(context, entries, bachelorTerm);
@@ -350,7 +377,7 @@ export async function submitGraduationPlan(req, res) {
   const plan = await findOwnPlan(req.params.id, req.user._id);
   if (plan.status !== 'DRAFT') return res.status(409).json({ error: 'Only a draft plan can be submitted' });
   const student = await findAssignedStudent(plan.student, req.user._id);
-  const context = await loadPlanningContext(student, plan.terms);
+  const context = await loadPlanningContext(student, plan);
   const evaluation = evaluate(context, plan.entries, plan.bachelorTerm);
   if (evaluation.problems.length) return rejectProblems(res, evaluation);
   if (!evaluation.complete) {
@@ -377,7 +404,7 @@ export async function decideGraduationPlan(req, res) {
   const plan = await findSubmittedPlan(req.params.id);
   if (plan.status !== 'SUBMITTED') return res.status(409).json({ error: 'This graduation plan has already been decided' });
   const student = await findPlanStudent(plan);
-  const context = await loadPlanningContext(student, plan.terms);
+  const context = await loadPlanningContext(student, plan);
 
   const review = { decision: value.decision, note: value.responseNote, decidedBy: req.user._id, decidedAt: new Date() };
   const update = value.decision === 'ACCEPTED'
@@ -411,7 +438,7 @@ export async function getMyGraduationPlan(req, res) {
     .populate('advisor', 'fullName email');
   if (!plan) return res.status(404).json({ error: 'You do not have an accepted graduation plan yet' });
   const student = await findPlanStudent(plan);
-  const serialized = serializePlan(plan, student, await loadPlanningContext(student, plan.terms));
+  const serialized = serializePlan(plan, student, await loadPlanningContext(student, plan));
   // Earlier rejections were between the Advisor and the Coordinator; the student sees the acceptance
   res.json({ ...serialized, reviews: serialized.reviews.slice(-1) });
 }

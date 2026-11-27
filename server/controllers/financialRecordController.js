@@ -43,8 +43,8 @@ export function recordDate(charge) {
 // Calendar day in the university's timezone, as the slot-change queue filters (#45).
 export const cairoDay = (date) => new Date(date).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
 
-// #99: student ID, request ID, transaction reference or deferred-charge reference.
-// The text is literal and case-insensitive; a request ID must be the whole 24-character id.
+// Search student IDs, request IDs, financial record IDs, and payment references.
+// The text is literal and case-insensitive, including ID fragments.
 export async function searchFilter(search) {
   const pattern = new RegExp(escapeRegex(search), 'i');
   const students = await User.distinct('_id', { studentId: pattern });
@@ -54,7 +54,16 @@ export async function searchFilter(search) {
     { deferredChargeReference: pattern },
     { 'attempts.reference': pattern },
   ];
-  if (mongoose.isObjectIdOrHexString(search)) or.push({ request: new mongoose.Types.ObjectId(search) });
+  if (mongoose.isObjectIdOrHexString(search)) {
+    const id = new mongoose.Types.ObjectId(search);
+    or.push({ request: id }, { _id: id });
+  } else if (/^[a-f0-9]{1,23}$/i.test(search)) {
+    for (const field of ['$request', '$_id']) {
+      or.push({
+        $expr: { $regexMatch: { input: { $ifNull: [{ $toString: field }, ''] }, regex: search.toLowerCase() } },
+      });
+    }
+  }
   return { $or: or };
 }
 

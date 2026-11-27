@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 // Wallet (req 89) and refund / cancel of extra-hours charges (req 102) against
 // backend-shaped responses of server/controllers/walletController.js and
@@ -23,6 +24,100 @@ async function signIn(page, user, role, routes) {
     return json({ error: `Unexpected test API: ${req.method()} ${path}` }, 501)
   })
   return unknown
+}
+
+test('demo financial records filter and export locally and open read-only details', async ({ page }) => {
+  const live = []
+  const unknown = await signIn(page, coordinator, 'COORDINATOR', (method, path) => {
+    if (method !== 'GET' || path !== '/financial-records') return null
+    live.push(path)
+    return { body: { records: [], total: 0 } }
+  })
+  await page.goto('/financial-records?page=2')
+  await expect(page.getByText('No financial records yet')).toBeVisible()
+  await page.getByRole('button', { name: 'Show demo data' }).click()
+  await expect(page).toHaveURL(/financial-records\?data=demo$/)
+  const liveReads = live.length
+  await page.getByRole('searchbox').fill('demo-s1')
+  await page.getByLabel('Status', { exact: true }).selectOption('REFUNDED')
+  await page.getByLabel('Date from').fill('2026-11-26')
+  await page.getByLabel('Date to').fill('2026-11-26')
+  await expect(page.getByRole('table').getByRole('link')).toHaveCount(1)
+
+  const downloadEvent = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export CSV' }).click()
+  const download = await downloadEvent
+  expect(download.suggestedFilename()).toBe('demo-financial-records.csv')
+  const csv = await readFile(await download.path(), 'utf8')
+  expect(csv).toContain('DEMO-REQ-9')
+  expect(csv).not.toContain('DEMO-REQ-5')
+  expect(csv.trim().split(/\r?\n/)).toHaveLength(2)
+
+  const reportUrl = page.url()
+  await page.getByRole('table').getByRole('link', { name: /Open the record of Demo Student Cedar/ }).press('Enter')
+  await expect(page.getByText('Demo data · Read-only')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('DEMO-RECEIPT-9')).toBeVisible()
+  await expect(page.getByRole('button', { name: /refund to wallet|cancel deferred charge/i })).toHaveCount(0)
+  await page.getByRole('main').getByRole('link', { name: 'Financial records', exact: true }).click()
+  await expect(page).toHaveURL(reportUrl)
+  await page.getByLabel('Date from').fill('2026-11-27')
+  await expect(page.getByText('Correct the record dates')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Export CSV' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Clear all' }).click()
+  await expect(page).toHaveURL(/financial-records\?data=demo$/)
+  expect(live).toHaveLength(liveReads)
+  await page.getByRole('button', { name: 'Show live data' }).click()
+  await expect(page.getByText('No financial records yet')).toBeVisible()
+  await expect.poll(() => live.length).toBeGreaterThan(liveReads)
+  expect(unknown).toEqual([])
+})
+
+test('demo activity uses local entries for filters and export', async ({ page }) => {
+  const unknown = await signIn(page, coordinator, 'COORDINATOR', () => null)
+  await page.goto('/activity-history?data=demo')
+  await page.getByRole('searchbox').fill('avery@example.invalid')
+  await page.getByLabel('Action type').selectOption('REOPENED')
+  await page.getByLabel('Activity date from').fill('2026-10-21')
+  await page.getByLabel('Activity date to').fill('2026-10-21')
+  await expect(page.getByRole('table').getByRole('row')).toHaveCount(2)
+
+  const downloadEvent = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export CSV' }).click()
+  const download = await downloadEvent
+  expect(download.suggestedFilename()).toBe('demo-schedule-activity.csv')
+  const csv = await readFile(await download.path(), 'utf8')
+  expect(csv).toContain('DEMO-S2')
+  expect(csv.trim().split(/\r?\n/)).toHaveLength(2)
+  await page.getByRole('searchbox').fill('unknown student')
+  await expect(page.getByText('No matching activity')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear all' }).click()
+  await expect(page).toHaveURL(/activity-history\?data=demo$/)
+  expect(unknown).toEqual([])
+})
+
+for (const [path, filter, value, studentId, expected] of [
+  ['slot-change-requests', 'Course', 'demo-course-2', 'demo-s2', 'DEMO202'],
+  ['mandatory-removal-requests', 'Status', 'REJECTED', 'demo-s3', 'Rejected'],
+  ['extra-hours-requests', 'Settlement status', 'FAILED', 'demo-s3', 'Failed'],
+  ['graduation-plans', 'Plan status', 'DRAFT', 'demo-s3', 'Draft'],
+]) {
+  test(`${path} filters demo rows without opening live requests`, async ({ page }) => {
+    const unknown = await signIn(page, coordinator, 'COORDINATOR', () => null)
+    await page.goto(`/${path}?data=demo`)
+    await expect(page.getByRole('button', { name: 'Show live data' })).toBeVisible()
+    await page.getByRole('searchbox').fill(studentId)
+    await page.getByLabel(filter, { exact: true }).selectOption(value)
+    const table = page.getByRole('table')
+    const matches = table.getByRole('row').filter({ hasText: new RegExp(`${studentId}.*${expected}`, 'i') })
+    await expect(matches.first()).toBeVisible()
+    await expect(table.getByRole('link')).toHaveCount(0)
+    await matches.first().click()
+    await expect(page).toHaveURL(new RegExp(`/${path}\\?data=demo`))
+    await page.getByRole('searchbox').fill('demo-unknown')
+    await expect(page.getByText(/No matching (requests|graduation plans)/)).toBeVisible()
+    expect(unknown).toEqual([])
+  })
 }
 
 test('wallet shows the server balance and works out each resulting balance', async ({ page }) => {

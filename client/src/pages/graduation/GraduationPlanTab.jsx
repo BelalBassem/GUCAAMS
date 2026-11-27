@@ -29,13 +29,17 @@ import { GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuse
 import ExitExamRequestDialog from './ExitExamRequestDialog.jsx'
 import GraduationStaircase from './GraduationStaircase.jsx'
 import PlanViewSwitch from './PlanViewSwitch.jsx'
+import SummerOfferingWarning from './SummerOfferingWarning.jsx'
 
-// The checks the server repeats on save: the term must be one of the course's offered
-// seasons, prerequisites must be passed or placed earlier, corequisites no later.
+const isSummer = (term) => ['Summer Round 1', 'Summer Round 2'].includes(term.season)
+
+// Repeat the regular-season and dependency checks before saving.
 function courseProblems(course, term, terms, coursesByCode, assignedTerms) {
   const problems = []
-  if (!course.seasons?.includes(term.season)) {
-    problems.push(course.seasons?.length ? `Not offered in ${term.season} (offered in ${course.seasons.join(', ')}).` : 'Not offered in any planned term.')
+  if (!isSummer(term) && course.usualSeason !== term.season) {
+    problems.push(course.usualSeason
+      ? `Usually offered in ${course.usualSeason}. Choose ${course.usualSeason} or a Summer round.`
+      : 'Set a recommended semester in the catalogue to plan this course in Winter or Spring.')
   }
   const termIndex = terms.indexOf(term)
   const placedAt = (code) => terms.findIndex(({ key }) => key === assignedTerms.get(coursesByCode.get(code)?.courseId))
@@ -52,7 +56,7 @@ function courseProblems(course, term, terms, coursesByCode, assignedTerms) {
   return problems
 }
 
-function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, refresh }) {
+function GraduationPlanEditor({ studentId, plan, options, eligibility, eligibilityError, retryEligibility, planKey, refresh }) {
   const client = useQueryClient()
   const [edits, setEdits] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
@@ -85,21 +89,25 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
   const electivesPlanned = courses.filter((course) => course.elective && isPlaced(course)).length
   const groups = terms.map((term) => {
     const termCourses = courses.filter((course) => assignedTerms.get(course.courseId) === term.key)
+      .map((course) => editable && isSummer(term)
+        ? { ...course, summerOfferingConfirmed: course.confirmedSummerTerms.includes(term.name) }
+        : course)
     const hours = termCourses.reduce((total, course) => total + course.creditHours, 0)
     return { term, courses: termCourses, hours, overLimit: hours > term.creditLimit, extra: Math.max(0, hours - term.standardLimit) }
   })
-  const errors = new Map(groups.flatMap(({ term, courses: termCourses }) => termCourses.map((course) => [
+  const errors = new Map(editable ? groups.flatMap(({ term, courses: termCourses }) => termCourses.map((course) => [
     course.courseId, courseProblems(course, term, terms, coursesByCode, assignedTerms).join(' '),
-  ])))
+  ])) : [])
   const tooManyElectives = electivesPlanned > electiveSlots
   const invalid = groups.some(({ overLimit }) => overLimit) || [...errors.values()].some(Boolean) || tooManyElectives
   const examCourse = eligibility?.eligible ? unplaced.find((course) => course.courseId === eligibility.course?.courseId) ?? null : null
-  const examRequestAvailable = Boolean(editable && plan && examCourse)
-  const examCourseFits = examRequestAvailable && groups.some(({ term, hours }) => hours + examCourse.creditHours <= term.creditLimit
+  const examCourseFits = examCourse && groups.some(({ term, hours }) => hours + examCourse.creditHours <= term.creditLimit
     && !courseProblems(examCourse, term, terms, coursesByCode, assignedTerms).length)
-  const examDisabled = edits ? 'Save your changes before requesting an exit exam.'
-    : invalid ? 'Resolve the placement errors first.'
-      : examCourseFits ? 'The failed course can still be placed in the plan.' : undefined
+  const examDisabled = !eligibility?.eligible || !eligibility.course ? eligibility?.reason ?? 'Exit-exam eligibility is unavailable.'
+    : !examCourse ? `Leave ${eligibility.course.code} unplaced in the draft to request its exit exam.`
+      : !plan || edits ? 'Save the draft before requesting an exit exam.'
+        : invalid ? 'Resolve the placement errors first.'
+          : examCourseFits ? `${examCourse.code} can still fit in a term in this plan.` : undefined
   const saveDisabled = invalid ? 'Resolve the placement errors first.' : plan && !edits ? 'Make a change before saving.' : undefined
   const electivesShort = Math.max(0, electiveSlots - electivesPlanned)
   const submitDisabled = !plan || edits ? 'Save the draft before submitting.'
@@ -173,7 +181,7 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
             {course.name}
             {course.failed ? ' · Failed course' : ''}
           </span>
-          {course.seasons?.length ? <span className={cn('text-overline', picked ? 'text-white' : 'text-ink-muted')}>Offered in {course.seasons.join(', ')}</span> : null}
+          {course.usualSeason ? <span className={cn('text-overline', picked ? 'text-white' : 'text-ink-muted')}>Usually offered in {course.usualSeason}</span> : null}
         </button>
       </li>
     )
@@ -193,8 +201,9 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
         <p className="text-small font-medium text-ink-strong"><span className="font-mono">{course.code}</span> {course.name}</p>
         <p className="text-caption text-ink-muted">
           {plural(course.creditHours, 'credit hour')}{course.elective ? ' · Elective' : ''}{course.failed ? ' · Failed course' : ''}
-          {editable && course.seasons?.length ? ` · Offered in ${course.seasons.join(', ')}` : ''}
+          {editable && course.usualSeason ? ` · Usually offered in ${course.usualSeason}` : ''}
         </p>
+        <SummerOfferingWarning course={course} />
         {editable ? (
           <Field error={errors.get(course.courseId)}>
             {(props) => <Select {...props} aria-label={`Term for ${course.code}`} size="sm" value={assignedTerms.get(course.courseId) ?? ''} placeholder="Unplaced" options={terms.map(({ key, name }) => ({ value: key, label: name }))} disabled={mutation.isPending} onChange={(event) => moveCourse(course.courseId, event.target.value)} />}
@@ -229,7 +238,25 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
       ) : plan?.decision?.note ? (
         <Alert title={plan.decision.decision === 'REJECTED' ? 'Note from when the plan was returned' : "Coordinator's note"}>{plan.decision.note}</Alert>
       ) : null}
-      {plan?.exitExam ? (
+      {editable ? (
+        <Card aria-label="Exit exam">
+          <Card.Header title="Exit exam" actions={plan?.exitExam ? <StatusBadge status={plan.exitExam.status} /> : null} />
+          <Card.Body dense>
+            {eligibilityError ? (
+              <ErrorState compact title="Couldn’t check exit-exam eligibility" error={eligibilityError} onRetry={retryEligibility} />
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-small text-ink-muted">
+                  {examDisabled ?? `${examCourse.code} has no valid placement in this draft.`}
+                </p>
+                <Button variant="secondary" disabled={mutation.isPending} disabledReason={examDisabled} onClick={() => { setNotice(''); setExitExamOpen(true) }}>
+                  Request exit exam
+                </Button>
+              </div>
+            )}
+          </Card.Body>
+        </Card>
+      ) : plan?.exitExam ? (
         <div className="flex flex-wrap items-center gap-2 text-small">
           Exit exam{plan.exitExam.course?.code ? ` · ${plan.exitExam.course.code}` : ''}{plan.exitExam.reasonType ? ` · ${exitExamReasonLabel(plan.exitExam.reasonType)}` : ''} <StatusBadge status={plan.exitExam.status} />
           {plan.exitExam.response?.note ? <span className="text-ink-muted">· {plan.exitExam.response.note}</span> : null}
@@ -331,19 +358,18 @@ function GraduationPlanEditor({ studentId, plan, options, eligibility, planKey, 
       {covered.length ? (
         <Card>
           <Card.Header title="Covered by approved exit exam" />
-          <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{covered.map((course) => renderCourse({ ...course, seasons: [] }))}</ul></Card.Body>
+          <Card.Body dense><ul className="grid gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">{covered.map((course) => renderCourse({ ...course, usualSeason: null }))}</ul></Card.Body>
         </Card>
       ) : null}
       {editable ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {examRequestAvailable ? <Button variant="secondary" disabled={mutation.isPending} disabledReason={examDisabled} onClick={() => { setNotice(''); setExitExamOpen(true) }}>Request exit exam</Button> : null}
           {plan ? <Button variant="danger-quiet" disabled={mutation.isPending} onClick={() => startConfirmation('delete')}>Delete draft</Button> : null}
           {edits ? <Button variant="ghost" disabled={mutation.isPending} onClick={() => { setEdits(null); mutation.reset() }}>Cancel changes</Button> : null}
           <Button variant="secondary" loading={mutation.isPending && mutation.variables === 'save'} disabled={mutation.isPending} disabledReason={saveDisabled} onClick={() => { setNotice(''); mutation.mutate('save') }}>Save draft</Button>
           <Button variant="primary" disabled={mutation.isPending} disabledReason={submitDisabled} onClick={() => startConfirmation('submit')}>Submit for review</Button>
         </div>
       ) : null}
-      {exitExamOpen && examRequestAvailable ? (
+      {exitExamOpen && editable && !examDisabled && !eligibilityError ? (
         <ExitExamRequestDialog
           studentId={studentId}
           course={examCourse}
@@ -393,7 +419,6 @@ export default function GraduationPlanTab({ student }) {
   const loading = <div aria-busy="true" aria-label="Loading graduation plan"><Skeleton className="h-40 w-full" /></div>
   if (optionsQuery.isPending) return loading
   if (optionsQuery.error) return <ErrorState title="Couldn't load planning options" error={optionsQuery.error} onRetry={optionsQuery.refetch} />
-  // Eligibility only decides whether an exit exam can be requested; its failure hides that button.
   if ((planId && planQuery.isPending) || eligibilityQuery.isPending) return loading
   if (planQuery.error) return <ErrorState title="Couldn't load the graduation plan" error={planQuery.error} onRetry={planQuery.refetch} />
   if (existing && !existing.createdByMe) {
@@ -412,6 +437,8 @@ export default function GraduationPlanTab({ student }) {
       plan={planId ? planQuery.data : null}
       options={optionsQuery.data}
       eligibility={eligibilityQuery.data}
+      eligibilityError={eligibilityQuery.error}
+      retryEligibility={eligibilityQuery.refetch}
       planKey={planKey}
       refresh={refresh}
     />

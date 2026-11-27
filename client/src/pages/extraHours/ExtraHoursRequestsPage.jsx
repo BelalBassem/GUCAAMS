@@ -3,6 +3,8 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import ReportDataToggle from '../../components/ReportDataToggle.jsx'
+import { demoAdvisors, getDemoRequests } from '../../mocks/reportData.js'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -37,6 +39,7 @@ function Settlement({ row }) {
 export default function ExtraHoursRequestsPage() {
   const [pageSize, tableRef, sizeReady] = useTablePageSize()
   const [params, setParams] = useSearchParams()
+  const demo = params.get('data') === 'demo'
   const navigate = useNavigate()
   const location = useLocation()
   const page = Math.max(1, Math.floor(Number(params.get('page')) || 1))
@@ -44,11 +47,12 @@ export default function ExtraHoursRequestsPage() {
   const query = useQuery({
     queryKey: ['extra-hours-requests', { ...filters, page, limit: pageSize }],
     queryFn: () => getExtraHoursRequests({ ...filters, page, limit: pageSize }),
-    enabled: sizeReady,
+    enabled: !demo && sizeReady,
     placeholderData: (previous) => previous,
     retry: false,
   })
-  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors })
+  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors, enabled: !demo })
+  const data = demo ? getDemoRequests('extra', filters, page, pageSize) : query.data
 
   // Starts from the address bar, so two quick changes never undo each other.
   const setFilters = (changes) =>
@@ -64,11 +68,11 @@ export default function ExtraHoursRequestsPage() {
       },
       { replace: true },
     )
-  const clearAll = () => setParams({}, { replace: true })
+  const clearAll = () => setParams(demo ? { data: 'demo' } : {}, { replace: true })
   const filtered = Object.keys(filters).length > 0
 
-  const advisorOptions = (advisors.data ?? []).map((advisor) => ({ value: advisor.id, label: advisor.fullName }))
-  for (const row of query.data?.requests ?? []) if (row.advisor && !advisorOptions.some((option) => option.value === row.advisor.id)) advisorOptions.push({ value: row.advisor.id, label: row.advisor.fullName })
+  const advisorOptions = (demo ? demoAdvisors : advisors.data ?? []).map((advisor) => ({ value: advisor.id, label: advisor.fullName }))
+  for (const row of data?.requests ?? []) if (row.advisor && !advisorOptions.some((option) => option.value === row.advisor.id)) advisorOptions.push({ value: row.advisor.id, label: row.advisor.fullName })
   if (filters.advisorId && !advisorOptions.some((option) => option.value === filters.advisorId)) advisorOptions.push({ value: filters.advisorId, label: 'Selected Advisor' })
 
   const columns = [
@@ -135,13 +139,14 @@ export default function ExtraHoursRequestsPage() {
     { key: 'submittedAt', header: 'Submitted', mono: true, render: (row) => formatDateTime(row.submittedAt, '—') },
   ]
 
-  const total = query.data?.total
+  const total = data?.total
   return (
     <>
       <PageHeader
         breadcrumbs={[{ label: 'Students', to: '/students' }, { label: 'Extra-hours requests' }]}
         title="Extra-hours requests"
-        meta={[total != null ? `${total} ${total === 1 ? 'request' : 'requests'}` : null, 'Approval reserves the quoted hours. Payment activates course-specific funding.']}
+        actions={<ReportDataToggle demo={demo} onChange={setParams} />}
+        meta={[demo ? 'Demo data · Fictional requests' : null, total != null ? `${total} ${total === 1 ? 'request' : 'requests'}` : null, 'Approval reserves the quoted hours. Payment activates course-specific funding.']}
       />
       <FilterBar
         search={{ value: filters.search ?? '', onChange: (search) => setFilters({ search }), placeholder: 'Search by student ID' }}
@@ -163,13 +168,13 @@ export default function ExtraHoursRequestsPage() {
               <Select
                 {...props}
                 value={filters.advisorId ?? ''}
-                placeholder={advisors.isPending ? 'Loading Advisors' : 'Any Advisor'}
+                placeholder={!demo && advisors.isPending ? 'Loading Advisors' : 'Any Advisor'}
                 options={advisorOptions}
                 onChange={(event) => setFilters({ advisorId: event.target.value })}
               />
             )}
           </Field>
-          {advisors.error ? (
+          {!demo && advisors.error ? (
             <span className="text-small text-crimson-ink">
               The Advisor list is unavailable.{' '}
               <Button size="sm" variant="ghost" onClick={() => advisors.refetch()}>
@@ -183,10 +188,10 @@ export default function ExtraHoursRequestsPage() {
       <DataTable
         caption="Extra-hours requests, pending cancellations first"
         columns={columns}
-        rows={query.data?.requests ?? []}
+        rows={data?.requests ?? []}
         rowKey={(row) => row.id}
-        loading={query.isPending}
-        error={query.error}
+        loading={!demo && query.isPending}
+        error={demo ? null : query.error}
         onRetry={() => query.refetch()}
         empty={{
           icon: 'clock',
@@ -202,13 +207,13 @@ export default function ExtraHoursRequestsPage() {
             </Button>
           ) : null,
         }}
-        page={query.data?.page ?? page}
+        page={data?.page ?? page}
         ref={tableRef}
-        pageSize={query.data?.limit ?? pageSize}
-        total={query.data?.total ?? 0}
+        pageSize={data?.limit ?? pageSize}
+        total={data?.total ?? 0}
         onPageChange={(next) => setFilters({ page: String(next) })}
         morph
-        onRowClick={(row) => navigate(`/extra-hours-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
+        onRowClick={demo ? undefined : (row) => navigate(`/extra-hours-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(row) => `Open ${row.student?.fullName}'s extra-hours request`}
       />
     </>

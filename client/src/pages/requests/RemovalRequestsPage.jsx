@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import PageHeader from '../../components/PageHeader.jsx'
+import ReportDataToggle from '../../components/ReportDataToggle.jsx'
+import { demoAdvisors, getDemoRequests } from '../../mocks/reportData.js'
 import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import DateRangeFilter from '../../components/DateRangeFilter.jsx'
@@ -18,6 +20,7 @@ import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 export default function RemovalRequestsPage() {
   const [pageSize, tableRef, sizeReady] = useTablePageSize()
   const [params, setParams] = useSearchParams()
+  const demo = params.get('data') === 'demo'
   const navigate = useNavigate()
   const location = useLocation()
   const page = Math.max(1, Number(params.get('page')) || 1)
@@ -28,10 +31,11 @@ export default function RemovalRequestsPage() {
   const query = useQuery({
     queryKey: ['removal-requests', { ...filters, page, limit: pageSize }],
     queryFn: () => getRemovalRequests({ ...filters, page, limit: pageSize }),
-    enabled: sizeReady && isValidDateRange(range),
+    enabled: !demo && sizeReady && isValidDateRange(range),
     retry: false,
   })
-  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors })
+  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors, enabled: !demo })
+  const data = demo ? getDemoRequests('removal', filters, page, pageSize) : query.data
   const setFilters = (changes) => {
     // Read the current URL so rapid changes retain filters set before React rerenders.
     const next = new URLSearchParams(window.location.search)
@@ -42,8 +46,8 @@ export default function RemovalRequestsPage() {
     if (!('page' in changes)) next.delete('page')
     setParams(next)
   }
-  const advisorOptions = new Map((advisors.data ?? []).map((advisor) => [advisor.id, { value: advisor.id, label: advisor.fullName }]))
-  for (const row of query.data?.requests ?? []) if (row.advisor) advisorOptions.set(row.advisor.id, { value: row.advisor.id, label: row.advisor.fullName })
+  const advisorOptions = new Map((demo ? demoAdvisors : advisors.data ?? []).map((advisor) => [advisor.id, { value: advisor.id, label: advisor.fullName }]))
+  for (const row of data?.requests ?? []) if (row.advisor) advisorOptions.set(row.advisor.id, { value: row.advisor.id, label: row.advisor.fullName })
   if (filters.advisorId && !advisorOptions.has(filters.advisorId))
     advisorOptions.set(filters.advisorId, { value: filters.advisorId, label: 'Selected Advisor' })
   const columns = [
@@ -77,7 +81,8 @@ export default function RemovalRequestsPage() {
       <PageHeader
         title="Mandatory-course term exemptions"
         breadcrumbs={[{ label: 'Students', to: '/students' }, { label: 'Term exemption requests' }]}
-        meta={['Approval exempts scheduling for the requested term only. The course remains mandatory to complete.']}
+        actions={<ReportDataToggle demo={demo} onChange={setParams} />}
+        meta={[demo ? 'Demo data · Fictional requests' : null, 'Approval exempts scheduling for the requested term only. The course remains mandatory to complete.']}
       />
       <FilterBar
         search={{ value: filters.search ?? '', onChange: (search) => setFilters({ search }), placeholder: 'Search student ID, course code or Advisor' }}
@@ -92,7 +97,7 @@ export default function RemovalRequestsPage() {
         ]}
         values={filters}
         onChange={(key, value) => setFilters({ [key]: value })}
-        onClear={() => setParams({})}
+        onClear={() => setParams(demo ? { data: 'demo' } : {})}
         active={Boolean(filters.advisorId || range.from || range.to)}
         moreActive={Number(Boolean(filters.advisorId)) + Number(Boolean(range.from || range.to))}
         more={
@@ -109,7 +114,7 @@ export default function RemovalRequestsPage() {
               )}
             </Field>
             <DateRangeFilter label="Submitted" value={range} onChange={(value) => setFilters({ fromDate: value.from, toDate: value.to })} />
-            {advisors.error ? (
+            {!demo && advisors.error ? (
               <span className="text-small text-crimson-ink">
                 Advisor list unavailable.{' '}
                 <Button size="sm" variant="ghost" onClick={advisors.refetch}>
@@ -122,9 +127,9 @@ export default function RemovalRequestsPage() {
       />
       <DataTable
         columns={columns}
-        rows={isValidDateRange(range) ? (query.data?.requests ?? []) : []}
-        loading={query.isPending && isValidDateRange(range)}
-        error={query.error}
+        rows={isValidDateRange(range) ? (data?.requests ?? []) : []}
+        loading={!demo && query.isPending && isValidDateRange(range)}
+        error={demo ? null : query.error}
         onRetry={query.refetch}
         caption="Mandatory-course term exemption requests"
         empty={{
@@ -132,13 +137,13 @@ export default function RemovalRequestsPage() {
           description: 'Adjust or clear the filters to see more requests.',
           action: page > 1 ? <Button onClick={() => setFilters({ page: '1' })}>First page</Button> : null,
         }}
-        page={query.data?.page ?? page}
+        page={data?.page ?? page}
         ref={tableRef}
-        pageSize={query.data?.limit ?? pageSize}
-        total={query.data?.total ?? 0}
+        pageSize={data?.limit ?? pageSize}
+        total={data?.total ?? 0}
         onPageChange={(next) => setFilters({ page: String(next) })}
         morph
-        onRowClick={(row) => navigate(`/mandatory-removal-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
+        onRowClick={demo ? undefined : (row) => navigate(`/mandatory-removal-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(row) => `Open ${row.student?.fullName}'s ${row.course?.code} request`}
       />
     </>

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams, useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
+import CopyText from '../../components/CopyText.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
@@ -15,6 +16,7 @@ import Field from '../../components/ui/Field.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
 import Textarea from '../../components/ui/Textarea.jsx'
 import { useToast } from '../../hooks/useToast.js'
+import { getDemoFinancialRecord } from '../../mocks/reportData.js'
 import { cancelDeferredCharge, getFinancialRecord, refundRecord } from '../../services/financialService.js'
 import { formatDateTime, formatMoney, plural } from '../../utils/formatters.js'
 import { ROLE_LABELS } from '../../utils/roles.js'
@@ -209,6 +211,9 @@ function RecordBody({ record }) {
         <Card.Header title="Charge" description={`Request ${record.requestId ?? record.id}`} actions={<StatusBadge status={record.settlementStatus} />} />
         <Card.Body>
           <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {record.chargeId ? (
+              <Detail label="Record ID" mono><CopyText value={record.chargeId} label="record ID" /></Detail>
+            ) : null}
             <Detail label="Student">{record.student?.fullName ?? 'Unavailable student'}</Detail>
             <Detail label="Student ID" mono>
               {record.student?.studentId ?? 'Not recorded'}
@@ -292,7 +297,30 @@ export default function FinancialRecordDetailPage() {
   const { recordId } = useParams()
   const [params] = useSearchParams()
   const from = params.get('from')
+  if (params.get('data') === 'demo' || recordId?.startsWith('demo-')) {
+    const listParams = new URLSearchParams(from?.startsWith(`${LIST}?`) ? from.slice(LIST.length + 1) : '')
+    listParams.set('data', 'demo')
+    const back = { label: 'Financial records', to: `${LIST}?${listParams}` }
+    const record = getDemoFinancialRecord(recordId)
+
+    return (
+      <>
+        <PageHeader
+          back={back}
+          title="Financial record"
+          badge={record ? <StatusBadge status={record.settlementStatus} /> : null}
+          meta={['Demo data · Read-only', record?.student.fullName, record?.student.studentId]}
+        />
+        {record ? <RecordBody record={record} /> : <EmptyState icon="receipt" title="Demo record not found" />}
+      </>
+    )
+  }
+
   const back = { label: 'Financial records', to: from && from.startsWith(LIST) ? from : LIST }
+  return <LiveFinancialRecord key={recordId} recordId={recordId} back={back} />
+}
+
+function LiveFinancialRecord({ recordId, back }) {
   const query = useQuery({ queryKey: ['financial-records', 'detail', recordId], queryFn: () => getFinancialRecord(recordId), retry: false })
   const record = query.data
   const [action, setAction] = useState(null)

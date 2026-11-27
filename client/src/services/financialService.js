@@ -38,7 +38,7 @@ export function toRecord(record) {
 }
 
 // GET /financial-records   (reqs 98-100, 127)
-// Request:  params { search (student ID, whole 24-character request ID, transaction reference or
+// Request:  params { search (student ID, full or partial request or financial record ID, transaction reference or
 //                    deferred-charge reference; literal, case-insensitive),
 //                    settlementOption (PAY_NOW | NEXT_INSTALLMENT), status (PAID | DEFERRED_TO_NEXT_INSTALLMENT |
 //                    FAILED | CANCELLED | REFUNDED), fromDate, toDate (YYYY-MM-DD, inclusive Cairo days of recordDate) }

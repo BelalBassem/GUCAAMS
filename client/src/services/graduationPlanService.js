@@ -11,9 +11,8 @@ import { toStatus } from './authService.js'
 // The server's shapes are adapted here so the pages keep one plan shape.
 //
 // Rules the server enforces: a plan places every remaining required course, and the pooled
-// number of electives, in the four terms after the active one (Spring, Summer Round 1,
-// Summer Round 2, Winter; named by the plan, they need not exist yet), respecting the
-// seasons of each course's published offerings, prerequisite order, corequisites and each
+// number of electives across four terms starting with the active planning term (or after a makeup term),
+// respecting the catalogue's usual Winter/Spring season, prerequisite order, corequisites and each
 // term's credit limit. A Winter or Spring may go up to 34 hours; hours above the standard
 // allowance are the extra hours (83) to request for that term. A Summer round allows 10.
 // Probation students get 25% less and no increase. A draft may be incomplete but never
@@ -22,7 +21,8 @@ import { toStatus } from './authService.js'
 // with the Coordinator's note in its reviews. An approved exit exam replaces its course.
 // A student sees only an accepted plan.
 //
-//   course:   { courseId, code, name, creditHours, courseType, elective, seasons: [season],
+//   course:   { courseId, code, name, creditHours, courseType, elective, usualSeason, confirmedSummerTerms,
+//               summerOfferingConfirmed (for placements),
 //               prerequisites: [code], corequisites: [code], failed }
 //   term:     { key (= name), name ('Spring 2027'), season, semester, standardLimit, creditLimit,
 //               plannedHours, extraHoursNeeded, courses: [course] }
@@ -53,7 +53,9 @@ const toCourse = (course, extra = {}) => ({
   creditHours: course.creditHours ?? 0,
   courseType: course.courseType ?? null,
   elective: Boolean(extra.elective),
-  seasons: course.seasons ?? [],
+  usualSeason: course.usualSeason ?? null,
+  confirmedSummerTerms: course.confirmedSummerTerms ?? [],
+  summerOfferingConfirmed: extra.summerOfferingConfirmed ?? null,
   prerequisites: course.prerequisites ?? [],
   corequisites: course.corequisites ?? [],
   failed: Boolean(extra.failed),
@@ -92,7 +94,10 @@ export function toExitExam(request) {
 // The server plan (serializePlan), with the student's latest exit-exam request.
 export function toGraduationPlan(plan, exitExam = null) {
   if (!plan) return null
-  const entries = (plan.entries ?? []).map((entry) => ({ term: entry.term, course: toCourse(entry.course) }))
+  const entries = (plan.entries ?? []).map((entry) => ({
+    term: entry.term,
+    course: toCourse(entry.course, { summerOfferingConfirmed: entry.summerOfferingConfirmed }),
+  }))
   const terms = (plan.terms ?? []).map((term) => toTerm(term, entries.filter((entry) => entry.term === term.name).map((entry) => entry.course)))
   const reviews = (plan.reviews ?? []).map(toReview)
   const decision = reviews.at(-1) ?? null

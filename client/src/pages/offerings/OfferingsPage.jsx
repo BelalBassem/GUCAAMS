@@ -144,6 +144,7 @@ export default function OfferingsPage() {
       align: 'right',
       width: '120px',
       render: (offering) => {
+        if (offering.status !== PUBLISHED && offering.duplicationBatchId) return null
         const busy = publication.isPending && publication.variables?.offering.id === offering.id
         return (
           // The row itself opens the offering; the button must not.
@@ -159,8 +160,6 @@ export default function OfferingsPage() {
               >
                 Unpublish
               </Button>
-            ) : offering.duplicationBatchId ? (
-              <Button size="sm" onClick={() => setParam('duplication', offering.duplicationBatchId)}>Review copy</Button>
             ) : (
               <Button size="sm" variant="dark" loading={busy} onClick={() => publication.mutate({ offering, status: PUBLISHED })}>
                 Publish

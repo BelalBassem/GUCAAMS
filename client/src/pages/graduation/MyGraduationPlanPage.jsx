@@ -17,6 +17,7 @@ import { GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuse
 import GraduationStaircase from './GraduationStaircase.jsx'
 import PlanViewSwitch from './PlanViewSwitch.jsx'
 import LoadingSection from '../../components/LoadingSection.jsx'
+import SummerOfferingWarning from './SummerOfferingWarning.jsx'
 
 function GraduationTerm({ term }) {
   const hours = term.courses.reduce((total, course) => total + course.creditHours, 0)
@@ -30,6 +31,7 @@ function GraduationTerm({ term }) {
               <li key={course.courseId} className="flex flex-wrap items-baseline justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
                 <span className="text-small"><span className="font-mono">{course.code}</span> {course.name}</span>
                 <span className="text-caption text-ink-muted">{course.creditHours} {course.creditHours === 1 ? 'hour' : 'hours'}</span>
+                <SummerOfferingWarning course={course} />
               </li>
             ))}
           </ul>

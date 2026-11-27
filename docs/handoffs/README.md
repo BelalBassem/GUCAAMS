@@ -12,8 +12,6 @@ GUCAAMS aims to make this process easier by providing a shared workspace where s
 
 ## Build Status
 
-The current build operates as a standalone advising system. Integration with GUC’s summer registration and central finance systems is still pending. Staff may need to verify summer enrollments and reconcile payments, deferred charges, and refunds across systems manually. This limits which workflows the application can support end to end.
-
 ## Code Style
 
 The project uses **JavaScript with ES modules** (`import` / `export`) in both the client and server.

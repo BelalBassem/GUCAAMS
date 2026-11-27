@@ -8,11 +8,13 @@ import EmptyState from '../../components/EmptyState.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import ReportDataToggle from '../../components/ReportDataToggle.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useToast } from '../../hooks/useToast.js'
+import { demoGraduationPlans } from '../../mocks/reportData.js'
 import { approveExitExam, getExitExamRequests, getGraduationPlans, rejectExitExam } from '../../services/graduationPlanService.js'
 import { inDateRange, isValidDateRange } from '../../utils/dateRange.js'
 import { formatDateTime } from '../../utils/formatters.js'
@@ -100,13 +102,14 @@ export default function GraduationPlansPage() {
   const coordinator = user?.role === ROLES.COORDINATOR
   const permitted = coordinator || user?.role === ROLES.ADVISOR
   const [params, setParams] = useSearchParams()
+  const demo = params.get('data') === 'demo'
   const location = useLocation()
   const navigate = useNavigate()
-  const query = useQuery({ queryKey: ['graduation-plans', user?.id, user?.role], queryFn: getGraduationPlans, enabled: permitted, retry: false })
+  const query = useQuery({ queryKey: ['graduation-plans', user?.id, user?.role], queryFn: getGraduationPlans, enabled: permitted && !demo, retry: false })
 
   if (!permitted) return <EmptyState icon="lock" title="Graduation plans are unavailable for your role" />
 
-  const plans = (query.data ?? []).filter((plan) => QUEUE_STATUSES.includes(plan.status) && (coordinator || plan.advisor?.id === String(user.id)))
+  const plans = demo ? demoGraduationPlans : (query.data ?? []).filter((plan) => QUEUE_STATUSES.includes(plan.status) && (coordinator || plan.advisor?.id === String(user.id)))
   const values = { status: params.get('status') ?? '', advisor: coordinator ? params.get('advisor') ?? '' : '' }
   const range = { from: params.get('from') ?? '', to: params.get('to') ?? '' }
   const search = params.get('search') ?? ''
@@ -114,7 +117,11 @@ export default function GraduationPlansPage() {
   const validRange = isValidDateRange(range)
   const advisors = new Map(plans.filter(({ advisor }) => advisor?.id).map(({ advisor }) => [advisor.id, advisor.fullName ?? advisor.email ?? 'Advisor']))
   if (values.advisor && !advisors.has(values.advisor)) advisors.set(values.advisor, 'Selected Advisor')
-  const filters = [{ key: 'status', label: 'Plan status', options: [{ value: GRADUATION_PLAN_STATUS.SUBMITTED, label: 'Submitted' }, { value: GRADUATION_PLAN_STATUS.ACCEPTED, label: 'Accepted' }] }]
+  const filters = [{ key: 'status', label: 'Plan status', options: [
+    { value: GRADUATION_PLAN_STATUS.SUBMITTED, label: 'Submitted' },
+    { value: GRADUATION_PLAN_STATUS.ACCEPTED, label: 'Accepted' },
+    ...(demo ? [{ value: GRADUATION_PLAN_STATUS.DRAFT, label: 'Draft' }] : []),
+  ] }]
   if (coordinator) filters.push({ key: 'advisor', label: 'Advisor', options: [...advisors].map(([value, label]) => ({ value, label })) })
 
   const rows = validRange ? plans.filter((plan) => (
@@ -135,29 +142,34 @@ export default function GraduationPlansPage() {
 
   return (
     <>
-      <PageHeader title="Graduation plans" back={{ label: coordinator ? 'Students' : 'Advising Students', to: coordinator ? '/students' : '/advising-students' }} />
-      {coordinator ? <PendingExitExams /> : null}
+      <PageHeader
+        title="Graduation plans"
+        back={{ label: coordinator ? 'Students' : 'Advising Students', to: coordinator ? '/students' : '/advising-students' }}
+        meta={[demo ? 'Demo data · Fictional plans' : null]}
+        actions={<ReportDataToggle demo={demo} onChange={setParams} />}
+      />
+      {coordinator && !demo ? <PendingExitExams /> : null}
       <FilterBar
         search={{ value: search, placeholder: 'Search student ID, Advisor name or GUC email', onChange: (value) => updateFilters({ search: value }) }}
         filters={filters}
         values={values}
         onChange={(key, value) => updateFilters({ [key]: value })}
-        onClear={() => setParams({}, { replace: true })}
+        onClear={() => setParams(demo ? { data: 'demo' } : {}, { replace: true })}
         active={Boolean(range.from || range.to)}
       >
         <DateRangeFilter label="Submitted" value={range} onChange={updateFilters} />
       </FilterBar>
       <DataTable
-        caption="Submitted graduation plans"
+        caption={demo ? 'Demo graduation plans' : 'Submitted graduation plans'}
         columns={COLUMNS}
         rows={rows}
         rowKey={(plan) => plan.id}
-        loading={query.isPending}
-        error={query.error}
+        loading={!demo && query.isPending}
+        error={demo ? null : query.error}
         onRetry={query.refetch}
         empty={{ title: validRange ? 'No matching graduation plans' : 'Correct the submission dates', description: validRange ? 'Submitted plans appear here when they match your search and filters.' : 'The start date must be on or before the end date.' }}
         morph
-        onRowClick={(plan) => navigate(`/graduation-plans/${encodeURIComponent(plan.id)}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
+        onRowClick={demo ? undefined : (plan) => navigate(`/graduation-plans/${encodeURIComponent(plan.id)}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(plan) => `Open graduation plan for ${plan.student?.fullName ?? 'student'}`}
       />
     </>

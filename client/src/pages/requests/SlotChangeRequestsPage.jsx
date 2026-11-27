@@ -4,6 +4,8 @@ import DataTable from '../../components/DataTable.jsx'
 import DateRangeFilter from '../../components/DateRangeFilter.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import ReportDataToggle from '../../components/ReportDataToggle.jsx'
+import { demoAdvisors, getDemoRequests } from '../../mocks/reportData.js'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Field from '../../components/ui/Field.jsx'
@@ -29,6 +31,7 @@ export default function SlotChangeRequestsPage() {
   const { user } = useAuth()
   const coordinator = user?.role === ROLES.COORDINATOR
   const [params, setParams] = useSearchParams()
+  const demo = params.get('data') === 'demo'
   const navigate = useNavigate()
   const location = useLocation()
   const page = Math.max(1, Number(params.get('page')) || 1)
@@ -39,10 +42,11 @@ export default function SlotChangeRequestsPage() {
   const query = useQuery({
     queryKey: ['slot-change-requests', 'staff', { ...filters, page, limit: pageSize }],
     queryFn: () => getSlotChangeRequests({ ...filters, page, limit: pageSize }),
-    enabled: sizeReady && validRange,
+    enabled: !demo && sizeReady && validRange,
     placeholderData: (previous) => previous,
   })
-  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors, enabled: coordinator })
+  const advisors = useQuery({ queryKey: ['advisors'], queryFn: getAdvisors, enabled: !demo && coordinator })
+  const data = demo ? getDemoRequests('slot', filters, page, pageSize) : query.data
 
   // Starts from the address bar rather than the last render, so two quick
   // changes in a row never bring back a filter the first one removed.
@@ -60,9 +64,9 @@ export default function SlotChangeRequestsPage() {
       { replace: true },
     )
 
-  const courseOptions = (query.data?.courses ?? []).map((course) => ({ value: course.id, label: course.code }))
+  const courseOptions = (data?.courses ?? []).map((course) => ({ value: course.id, label: course.code }))
   if (filters.courseId && !courseOptions.some((option) => option.value === filters.courseId)) courseOptions.push({ value: filters.courseId, label: 'Selected course' })
-  const advisorOptions = (advisors.data ?? []).map((advisor) => ({ value: advisor.id, label: advisor.fullName }))
+  const advisorOptions = (demo ? demoAdvisors : advisors.data ?? []).map((advisor) => ({ value: advisor.id, label: advisor.fullName }))
   if (filters.advisorId && !advisorOptions.some((option) => option.value === filters.advisorId)) advisorOptions.push({ value: filters.advisorId, label: 'Selected Advisor' })
   const moreActive = Boolean(filters.advisorId || range.from || range.to)
 
@@ -93,13 +97,14 @@ export default function SlotChangeRequestsPage() {
     { key: 'submittedAt', header: 'Submitted', mono: true, render: (row) => formatDateTime(row.submittedAt, '—') },
   ]
 
-  const total = query.data?.total
+  const total = data?.total
   return (
     <>
       <PageHeader
         breadcrumbs={[{ label: coordinator ? 'Students' : 'Advising Students', to: coordinator ? '/students' : '/advising-students' }, { label: 'Slot-change requests' }]}
         title="Slot-change requests"
-        meta={[coordinator ? 'Every advising student' : 'Your assigned advising students', total != null ? `${total} ${total === 1 ? 'request' : 'requests'}` : null]}
+        actions={<ReportDataToggle demo={demo} onChange={setParams} />}
+        meta={[demo ? 'Demo data · Fictional requests' : null, coordinator ? 'Every advising student' : 'Your assigned advising students', total != null ? `${total} ${total === 1 ? 'request' : 'requests'}` : null]}
       />
       <FilterBar
         search={{ value: filters.search ?? '', onChange: (search) => setFilters({ search }), placeholder: 'Search student ID, name or course code' }}
@@ -109,7 +114,7 @@ export default function SlotChangeRequestsPage() {
         ]}
         values={filters}
         onChange={(key, value) => setFilters({ [key]: value })}
-        onClear={() => setParams({}, { replace: true })}
+        onClear={() => setParams(demo ? { data: 'demo' } : {}, { replace: true })}
         active={moreActive}
         moreActive={Number(Boolean(filters.advisorId)) + Number(Boolean(range.from || range.to))}
         more={
@@ -120,7 +125,7 @@ export default function SlotChangeRequestsPage() {
                   <Select
                     {...props}
                     value={filters.advisorId ?? ''}
-                    placeholder={advisors.isPending ? 'Loading Advisors' : 'Any Advisor'}
+                    placeholder={!demo && advisors.isPending ? 'Loading Advisors' : 'Any Advisor'}
                     options={advisorOptions}
                     onChange={(event) => setFilters({ advisorId: event.target.value })}
                   />
@@ -128,7 +133,7 @@ export default function SlotChangeRequestsPage() {
               </Field>
             ) : null}
             <DateRangeFilter label="Submitted" value={range} onChange={(value) => setFilters({ fromDate: value.from, toDate: value.to })} />
-            {coordinator && advisors.error ? (
+            {coordinator && !demo && advisors.error ? (
               <span className="text-small text-crimson-ink">
                 The Advisor list is unavailable.{' '}
                 <Button size="sm" variant="ghost" onClick={() => advisors.refetch()}>
@@ -142,10 +147,10 @@ export default function SlotChangeRequestsPage() {
       <DataTable
         caption="Advising students' slot-change requests, newest first"
         columns={columns}
-        rows={validRange ? (query.data?.requests ?? []) : []}
+        rows={validRange ? (data?.requests ?? []) : []}
         rowKey={(row) => row.id}
-        loading={query.isPending && validRange}
-        error={query.error}
+        loading={!demo && query.isPending && validRange}
+        error={demo ? null : query.error}
         onRetry={() => query.refetch()}
         empty={{
           icon: 'inbox',
@@ -158,18 +163,18 @@ export default function SlotChangeRequestsPage() {
                 ? 'Requests appear here when advising students ask to change a slot of their review-ready schedule.'
                 : 'Requests from your assigned advising students appear here.',
           action: Object.keys(filters).length ? (
-            <Button size="sm" icon="x" onClick={() => setParams({}, { replace: true })}>
+            <Button size="sm" icon="x" onClick={() => setParams(demo ? { data: 'demo' } : {}, { replace: true })}>
               Clear all
             </Button>
           ) : null,
         }}
-        page={query.data?.page ?? page}
+        page={data?.page ?? page}
         ref={tableRef}
-        pageSize={query.data?.limit ?? pageSize}
-        total={query.data?.total ?? 0}
+        pageSize={data?.limit ?? pageSize}
+        total={data?.total ?? 0}
         onPageChange={(next) => setFilters({ page: String(next) })}
         morph
-        onRowClick={(row) => navigate(`/slot-change-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
+        onRowClick={demo ? undefined : (row) => navigate(`/slot-change-requests/${row.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(row) => `Open ${row.student?.fullName ?? 'the student'}'s ${row.course.code} ${(SESSION_TYPE_LABELS[row.componentType] ?? '').toLowerCase()} request`}
       />
     </>

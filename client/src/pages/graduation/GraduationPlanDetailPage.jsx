@@ -18,6 +18,7 @@ import { ROLES } from '../../utils/roles.js'
 import { DECISIONS, EXIT_EXAM_STATUS, GRADUATION_PLAN_STATUS, exitExamReasonLabel } from '../../utils/statuses.js'
 import GraduationStaircase from './GraduationStaircase.jsx'
 import PlanViewSwitch from './PlanViewSwitch.jsx'
+import SummerOfferingWarning from './SummerOfferingWarning.jsx'
 
 const DECISION_ACTIONS = {
   plan: { [DECISIONS.APPROVE]: acceptGraduationPlan, [DECISIONS.REJECT]: rejectGraduationPlan },
@@ -32,6 +33,7 @@ function PlanCourses({ courses, empty }) {
         <li key={course.courseId} className="flex flex-wrap items-baseline justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
           <span className="text-small"><span className="font-mono">{course.code}</span> {course.name}</span>
           <span className="text-caption text-ink-muted">{course.creditHours} credit hours</span>
+          <SummerOfferingWarning course={course} />
         </li>
       ))}
     </ul>

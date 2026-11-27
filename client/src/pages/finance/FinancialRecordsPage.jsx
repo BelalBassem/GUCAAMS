@@ -1,13 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import CopyText from '../../components/CopyText.jsx'
 import DataTable from '../../components/DataTable.jsx'
 import DateRangeFilter from '../../components/DateRangeFilter.jsx'
 import ExportCsvButton from '../../components/ExportCsvButton.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
+import ReportDataToggle from '../../components/ReportDataToggle.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Button from '../../components/ui/Button.jsx'
 import { getFinancialRecords } from '../../services/financialService.js'
+import { getDemoFinancialRecords } from '../../mocks/reportData.js'
 import { isValidDateRange } from '../../utils/dateRange.js'
 import { formatDateTime, formatMoney, plural } from '../../utils/formatters.js'
 import { PAYMENT_METHODS, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS, statusLabel } from '../../utils/statuses.js'
@@ -50,7 +53,7 @@ const COLUMNS = [
     header: 'Request',
     render: (record) => (
       <span className="flex flex-col py-2">
-        <span className="font-mono text-caption text-ink-strong">{record.requestId ?? record.id}</span>
+        <CopyText value={record.requestId ?? record.id} label="request ID" className="font-mono text-caption text-ink-strong" />
         <span className="text-caption text-ink-muted">
           {record.termName || 'No term'} · {plural(record.totalHours ?? 0, 'extra hour')}
         </span>
@@ -100,6 +103,7 @@ const CSV_COLUMNS = [
 export default function FinancialRecordsPage() {
   const [pageSize, tableRef] = useTablePageSize()
   const [params, setParams] = useSearchParams()
+  const demo = params.get('data') === 'demo'
   const navigate = useNavigate()
   const location = useLocation()
   const page = Math.max(1, Math.floor(Number(params.get('page')) || 1))
@@ -112,6 +116,7 @@ export default function FinancialRecordsPage() {
   const query = useQuery({
     queryKey: ['financial-records', filters],
     queryFn: () => getFinancialRecords(filters),
+    enabled: !demo,
     placeholderData: (previous) => previous,
     retry: false,
   })
@@ -130,11 +135,17 @@ export default function FinancialRecordsPage() {
       },
       { replace: true },
     )
-  const clearAll = () => setParams({}, { replace: true })
+  const clearAll = () => setParams(demo ? { data: 'demo' } : {}, { replace: true })
   const filtered = Object.keys(values).length > 0
 
-  const records = query.data?.records ?? []
-  const total = query.data?.total ?? records.length
+  const records = demo ? getDemoFinancialRecords(values) : query.data?.records ?? []
+  const total = demo ? records.length : query.data?.total ?? records.length
+  const loading = !demo && query.isPending
+  const error = demo ? null : query.error
+  const exportDisabled = demo && !rangeValid ? 'Correct the date range first'
+    : loading ? 'Records are still loading'
+      : error ? "Records couldn't be loaded"
+        : !demo && query.isFetching ? 'Records are updating' : undefined
   const pageCount = Math.max(1, Math.ceil(records.length / pageSize))
   const shownPage = Math.min(page, pageCount)
   const pageRows = records.slice((shownPage - 1) * pageSize, shownPage * pageSize)
@@ -144,15 +155,18 @@ export default function FinancialRecordsPage() {
       <PageHeader
         breadcrumbs={BREADCRUMBS}
         title="Financial records"
-        meta={[query.isSuccess ? plural(total, 'record') : null, 'Extra-hours payments, deferred charges and their reversals']}
+        meta={[demo ? 'Demo data · Fictional records' : null, demo || query.isSuccess ? plural(total, 'record') : null, 'Extra-hours payments, deferred charges and their reversals']}
         actions={
-          <ExportCsvButton
-            filename="financial-records"
-            noun="record"
-            columns={CSV_COLUMNS}
-            rows={records}
-            disabledReason={query.isPending ? 'Records are still loading' : query.isError ? "Records couldn't be loaded" : query.isFetching ? 'Records are updating' : undefined}
-          />
+          <>
+            <ReportDataToggle demo={demo} onChange={setParams} />
+            <ExportCsvButton
+              filename={demo ? 'demo-financial-records' : 'financial-records'}
+              noun="record"
+              columns={CSV_COLUMNS}
+              rows={records}
+              disabledReason={exportDisabled}
+            />
+          </>
         }
       />
 
@@ -160,7 +174,7 @@ export default function FinancialRecordsPage() {
         search={{
           value: values.search ?? '',
           onChange: (search) => setFilters({ search }),
-          placeholder: 'Search student ID, request ID or reference',
+          placeholder: 'Search student ID, request ID, record ID or reference',
         }}
         filters={[
           { key: 'settlementOption', label: 'Settlement option', options: SETTLEMENT_OPTIONS },
@@ -179,8 +193,8 @@ export default function FinancialRecordsPage() {
         columns={COLUMNS}
         rows={pageRows}
         rowKey={(record) => record.id}
-        loading={query.isPending}
-        error={query.isError ? query.error : null}
+        loading={loading}
+        error={error}
         errorTitle="Couldn't load financial records"
         onRetry={() => query.refetch()}
         page={shownPage}
@@ -192,7 +206,9 @@ export default function FinancialRecordsPage() {
         onRowClick={(record) => navigate(`/financial-records/${record.id}?${new URLSearchParams({ from: location.pathname + location.search })}`, { viewTransition: true })}
         rowLabel={(record) => `Open the record of ${record.student?.fullName ?? 'this student'}, ${formatMoney(record.totalAmount)}`}
         empty={
-          filtered
+          demo && !rangeValid
+            ? { title: 'Correct the record dates', description: 'The start date must be on or before the end date.' }
+            : filtered
             ? {
                 icon: 'search',
                 title: 'No records match',

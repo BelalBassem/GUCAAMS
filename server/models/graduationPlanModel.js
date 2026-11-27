@@ -26,6 +26,8 @@ const schema = new mongoose.Schema({
   // The plan's Spring, Summer Round 1, Summer Round 2 and Winter terms in calendar order (PLAN_SEASONS in
   // config/graduationPlanning.js), fixed when the plan is created
   terms: { type: [String], required: true, validate: { validator: (terms) => terms.length === 4, message: 'A plan has four terms' } },
+  firstTermSemester: { type: Number, min: 1, validate: Number.isInteger, immutable: true },
+  includedActiveTerm: { type: mongoose.Schema.Types.ObjectId, ref: 'AcademicTerm', immutable: true },
   entries: { type: [entrySchema], default: [] },
   // #60 The Winter or Spring term of the plan in which the student takes the bachelor project, if any
   bachelorTerm: { type: String, trim: true, default: null },

@@ -3,6 +3,7 @@ import Icon from '../../components/ui/Icon.jsx'
 import { isSimpleView } from '../../context/simpleView.js'
 import { cn } from '../../utils/cn.js'
 import { plural } from '../../utils/formatters.js'
+import SummerOfferingWarning from './SummerOfferingWarning.jsx'
 
 // Each step rises this much above the one before (sm and up).
 const RISE = 40
@@ -69,6 +70,7 @@ export default function GraduationStaircase({ steps, selectedId, selectedCode, o
                         <span className={cn('font-mono text-overline', chosen ? 'text-white' : 'text-ink-muted')}>{course.creditHours} h</span>
                       </span>
                       <span className={cn('truncate text-overline', chosen ? 'text-white' : 'text-ink-muted')}>{course.name}</span>
+                      <SummerOfferingWarning course={course} selected={chosen} />
                     </>
                   )
                   return (
@@ -77,7 +79,7 @@ export default function GraduationStaircase({ steps, selectedId, selectedCode, o
                         <button
                           type="button"
                           aria-pressed={chosen}
-                          aria-label={`${course.code} ${course.name}, ${plural(course.creditHours, 'credit hour')}, on ${step.name}. ${chosen ? 'Chosen to move' : 'Choose to move it'}`}
+                          aria-label={`${course.code} ${course.name}, ${plural(course.creditHours, 'credit hour')}, on ${step.name}. ${course.summerOfferingConfirmed === false ? 'Summer offering unconfirmed. ' : ''}${chosen ? 'Chosen to move' : 'Choose to move it'}`}
                           className={cn(tile, 'transition-colors duration-150 hover:border-ember-600')}
                           onClick={() => onSelect(chosen ? null : course.courseId)}
                         >
