@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams, useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -8,9 +9,13 @@ import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
+import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Detail from '../../components/ui/Detail.jsx'
+import Field from '../../components/ui/Field.jsx'
 import Skeleton from '../../components/ui/Skeleton.jsx'
-import { getFinancialRecord } from '../../services/financialService.js'
+import Textarea from '../../components/ui/Textarea.jsx'
+import { useToast } from '../../hooks/useToast.js'
+import { cancelDeferredCharge, getFinancialRecord, refundRecord } from '../../services/financialService.js'
 import { formatDateTime, formatMoney, plural } from '../../utils/formatters.js'
 import { ROLE_LABELS } from '../../utils/roles.js'
 import { PAYMENT_METHODS, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS } from '../../utils/statuses.js'
@@ -18,14 +23,16 @@ import { PAYMENT_METHODS, SETTLEMENT_OPTIONS, SETTLEMENT_STATUS } from '../../ut
 // One financial record (Loay; reqs 101, 102). Coordinator and Administrator.
 // The charge, its courses, every payment attempt and the reversal history. The Back
 // link returns to the list with the search and filters it was opened from.
-// Refund and cancel (102) have no server action yet, so both buttons stay disabled
-// with the reason and refundRecord / cancelDeferredCharge are never called.
-// Contract: services/financialService.js getFinancialRecord (agreed with Mariam).
+// Refund and cancel (102): once the Coordinator approved the student's cancellation of
+// the request, a paid charge can be refunded to the wallet (once) and an unpaid deferred
+// charge cancelled (no money moves). Both need a note and keep a reversal in the history.
+// Contract: services/financialService.js (agreed with Mariam).
 
 const LIST = '/financial-records'
 const NEXT_INSTALLMENT = 'NEXT_INSTALLMENT'
 const NOT_FOUND = ['RECORD_NOT_FOUND', 'INVALID_ID']
-const NOT_DELIVERED = "This action isn't available yet: the server can't process refunds or cancellations so far."
+const NOTE_MAX = 1000
+const CANCELLATION_STATUS = { PENDING: 'PENDING', APPROVED: 'APPROVED', REJECTED: 'REJECTED' }
 const REVERSAL_KINDS = { REFUND: 'Refund to wallet', CANCELLATION: 'Deferred charge cancelled' }
 const RECEIPT_KINDS = { PAYMENT: 'Payment receipt', DEFERRAL: 'Deferred-payment confirmation' }
 
@@ -33,17 +40,93 @@ const labelOf = (options, value) => options.find((option) => option.value === va
 const words = (value) => (value ? String(value).charAt(0) + String(value).slice(1).toLowerCase().replace(/_/g, ' ') : '')
 const none = <span className="text-ink-muted">None</span>
 
+// Why the cancellation does not allow a refund or cancel yet, or null when it does.
+function cancellationBlock(record) {
+  const status = record.cancellation?.status
+  if (status === CANCELLATION_STATUS.APPROVED) return null
+  if (status === CANCELLATION_STATUS.PENDING) return "The student's cancellation request is waiting for the Coordinator's decision."
+  if (status === CANCELLATION_STATUS.REJECTED) return "The Coordinator rejected the student's cancellation request."
+  return 'The student has not asked to cancel this request.'
+}
+
 // Why each 102 action is off: the record's state first, so "cannot refund twice" shows.
 function refundReason(record) {
   if (record.settlementStatus === SETTLEMENT_STATUS.REFUNDED) return 'This payment was already refunded; it cannot be refunded twice.'
   if (record.settlementStatus !== SETTLEMENT_STATUS.PAID) return 'Only a paid charge can be refunded to the wallet.'
-  return NOT_DELIVERED
+  return cancellationBlock(record)
 }
 
 function cancelReason(record) {
   if (record.settlementOption === NEXT_INSTALLMENT && record.settlementStatus === SETTLEMENT_STATUS.CANCELLED) return 'This deferred charge was already cancelled.'
   if (record.settlementStatus !== SETTLEMENT_STATUS.DEFERRED_TO_NEXT_INSTALLMENT) return 'Only an unpaid deferred charge can be cancelled.'
-  return NOT_DELIVERED
+  return cancellationBlock(record)
+}
+
+const CANCELLATION_TEXT = {
+  [CANCELLATION_STATUS.PENDING]: { tone: 'warning', title: 'Cancellation requested.', text: 'The student asked to cancel this request; the Coordinator has not decided yet.' },
+  [CANCELLATION_STATUS.APPROVED]: { tone: 'info', title: 'Cancellation approved.', text: 'The Coordinator approved the student\'s cancellation. Refund a paid charge to the wallet, or cancel an unpaid deferred charge; either is recorded below.' },
+  [CANCELLATION_STATUS.REJECTED]: { tone: 'info', title: 'Cancellation rejected.', text: 'The Coordinator rejected the student\'s cancellation, so the charge stands.' },
+}
+
+const ACTIONS = {
+  refund: {
+    run: refundRecord,
+    title: (record) => `Refund ${formatMoney(record.totalAmount)} to ${record.student?.fullName ?? 'the student'}'s wallet?`,
+    description: 'The amount is credited to the student\'s wallet once, the extra hours are revoked, and the refund is kept in the reversal history. It cannot be refunded again.',
+    confirm: 'Refund to wallet',
+    icon: 'wallet',
+    done: 'Refunded to the wallet',
+  },
+  cancel: {
+    run: cancelDeferredCharge,
+    title: (record) => `Cancel the deferred ${formatMoney(record.totalAmount)} charge?`,
+    description: 'The amount is removed from the student\'s next installment without a wallet credit, the extra hours are revoked, and the cancellation is kept in the reversal history.',
+    confirm: 'Cancel deferred charge',
+    icon: 'x-circle',
+    done: 'Deferred charge cancelled',
+  },
+}
+
+// Asks for the note the server requires, then refunds or cancels (102).
+function ReversalDialog({ kind, record, onClose }) {
+  const action = ACTIONS[kind]
+  const toast = useToast()
+  const client = useQueryClient()
+  const [note, setNote] = useState('')
+  const [touched, setTouched] = useState(false)
+  const trimmed = note.trim()
+  const noteError = touched && !trimmed ? 'Write a note explaining the reversal.' : null
+  const mutation = useMutation({
+    mutationFn: () => action.run(record.id, { note: trimmed }),
+    onSuccess: (updated) => {
+      client.setQueryData(['financial-records', 'detail', record.id], updated)
+      void client.invalidateQueries({ queryKey: ['financial-records'] })
+      toast.success(action.done)
+      onClose()
+    },
+    // A refusal that means the record moved on (already refunded, cancellation changed): show the latest.
+    onError: () => void client.invalidateQueries({ queryKey: ['financial-records', 'detail', record.id] }),
+  })
+  return (
+    <ConfirmDialog
+      open
+      title={action.title(record)}
+      description={action.description}
+      confirmLabel={action.confirm}
+      icon={action.icon}
+      loading={mutation.isPending}
+      error={mutation.error?.message}
+      onCancel={onClose}
+      onConfirm={() => {
+        setTouched(true)
+        if (trimmed) mutation.mutate()
+      }}
+    >
+      <Field label="Note" required error={noteError} help="Kept in the reversal history.">
+        {(props) => <Textarea {...props} rows={3} maxLength={NOTE_MAX} value={note} onChange={(event) => setNote(event.target.value)} onBlur={() => setTouched(true)} />}
+      </Field>
+    </ConfirmDialog>
+  )
 }
 
 const COURSE_COLUMNS = [
@@ -114,10 +197,13 @@ function RecordBody({ record }) {
   const deferred = record.settlementOption === NEXT_INSTALLMENT
   return (
     <div className="flex flex-col gap-5">
-      <Alert tone="locked" title="Refund and cancel are not available yet.">
-        A paid charge will be refunded to the student&apos;s wallet once, and an unpaid deferred charge cancelled without a wallet credit, when the server supports it. Every
-        reversal stays in the history below.
-      </Alert>
+      {record.cancellation && CANCELLATION_TEXT[record.cancellation.status] ? (
+        <Alert tone={CANCELLATION_TEXT[record.cancellation.status].tone} title={CANCELLATION_TEXT[record.cancellation.status].title}>
+          {CANCELLATION_TEXT[record.cancellation.status].text}
+          {record.cancellation.reason ? <span className="mt-1 block">Student&apos;s reason: {record.cancellation.reason}</span> : null}
+          {record.cancellation.responseNote ? <span className="mt-1 block">Coordinator&apos;s note: {record.cancellation.responseNote}</span> : null}
+        </Alert>
+      ) : null}
 
       <Card>
         <Card.Header title="Charge" description={`Request ${record.requestId ?? record.id}`} actions={<StatusBadge status={record.settlementStatus} />} />
@@ -209,6 +295,7 @@ export default function FinancialRecordDetailPage() {
   const back = { label: 'Financial records', to: from && from.startsWith(LIST) ? from : LIST }
   const query = useQuery({ queryKey: ['financial-records', 'detail', recordId], queryFn: () => getFinancialRecord(recordId), retry: false })
   const record = query.data
+  const [action, setAction] = useState(null)
 
   let body
   if (query.isPending) {
@@ -249,10 +336,10 @@ export default function FinancialRecordDetailPage() {
         actions={
           record ? (
             <>
-              <Button variant="danger-quiet" icon="x-circle" disabledReason={cancelReason(record)}>
+              <Button variant="danger-quiet" icon="x-circle" disabledReason={cancelReason(record)} onClick={() => setAction('cancel')}>
                 Cancel deferred charge
               </Button>
-              <Button variant="danger-quiet" icon="wallet" disabledReason={refundReason(record)}>
+              <Button variant="danger-quiet" icon="wallet" disabledReason={refundReason(record)} onClick={() => setAction('refund')}>
                 Refund to wallet
               </Button>
             </>
@@ -260,6 +347,7 @@ export default function FinancialRecordDetailPage() {
         }
       />
       {body}
+      {action && record ? <ReversalDialog kind={action} record={record} onClose={() => setAction(null)} /> : null}
     </>
   )
 }
