@@ -443,7 +443,8 @@ export async function verifyGatewayReturn(requestId, student, transactionId = nu
       });
       if (!settled) throw alreadyChosen();
       await markRequestPaid(request, reference, now, session);
-      return { result: 'PAID', charge: view(settled), receiptId: settled.receipt.number };
+      // newlyPaid: only this check settled the charge; repeated checks return PAID without it (#117).
+      return { result: 'PAID', charge: view(settled), receiptId: settled.receipt.number, newlyPaid: true };
     }
 
     const expired = outcome === 'NONE' && now >= expiresAt;
@@ -460,7 +461,8 @@ export async function verifyGatewayReturn(requestId, student, transactionId = nu
           'attempts.$.failureReason': outcome === 'FAILED' ? failureReasonOf(transaction) : 'The checkout expired without a payment.',
         },
       }, { session, returnDocument: 'after', runValidators: true });
-      return { result: status, charge: view(updated ?? charge) };
+      // newlyDeclined: only this check recorded the decline; repeated checks return FAILED without it (#117).
+      return { result: status, charge: view(updated ?? charge), ...(status === 'FAILED' && updated ? { newlyDeclined: true } : {}) };
     }
 
     if (attempt.status !== 'OPEN') {

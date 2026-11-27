@@ -7,7 +7,7 @@ import { createReceiptPdf, receiptFileName } from '../config/receiptPdf.js';
 import {
   deferToNextInstallment, payWithWallet, paymentError, startGatewayCheckout, toChargeView, toHistoryView, toReceiptView, verifyGatewayReturn,
 } from './extraHoursPaymentService.js';
-import { notifyExtraHoursDeferred, notifyExtraHoursPaid } from '../config/notifications.js';
+import { notifyExtraHoursDeferred, notifyExtraHoursPaid, notifyExtraHoursPaymentDeclined } from '../config/notifications.js';
 
 // Student-facing extra-hours settlement (Mariam). Every route is for the signed-in
 // advising student and only ever reads that student's own approved requests.
@@ -128,6 +128,10 @@ export const returnFromGateway = endpoint(async (req, res) => {
   const { error, value } = gatewayReturnBody.validate(req.body ?? {});
   if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
   const out = await verifyGatewayReturn(req.params.requestId, req.user, value.transactionId ?? null);
+  // #117 - only when this check confirmed or declined the payment, after it is committed; repeat visits and
+  // cancelled (expired), pending or duplicate payments notify nobody.
+  if (out.newlyPaid) await notifyExtraHoursPaid(req.user._id, out.charge, out.receiptId);
+  if (out.newlyDeclined) await notifyExtraHoursPaymentDeclined(req.user._id, out.charge);
   const [status, body] = GATEWAY_RESULTS[out.result](out);
   res.status(status).json(body);
 });

@@ -4,6 +4,7 @@ import ExtraHoursCharge, { SETTLEMENT_OPTIONS, SETTLEMENT_STATUSES } from '../mo
 import ExtraHoursRequest from '../models/extraHoursRequestModel.js';
 import User from '../models/userModel.js';
 import { cancelDeferredCharge, paymentError, refundCharge, toChargeView } from './extraHoursPaymentService.js';
+import { notifyExtraHoursDeferredCancelled, notifyExtraHoursRefunded } from '../config/notifications.js';
 
 // Extra-hours financial records for Coordinators and Administrators (Mariam, #98-#101,
 // and the data behind #127's export). A record is the charge of one approved request on
@@ -183,11 +184,13 @@ export const getFinancialRecord = endpoint(async (req, res) => {
 // #102: the staff note is required, as for every other Coordinator decision (Mariam, 26 Nov 2026).
 const reversalBody = Joi.object({ note: Joi.string().trim().min(1).max(1000).required() }).unknown(false);
 
-const reversal = (reverse) => endpoint(async (req, res) => {
+const reversal = (reverse, notify) => endpoint(async (req, res) => {
   checkRecordId(req.params.recordId);
   const { error, value } = reversalBody.validate(req.body ?? {});
   if (error) throw paymentError(400, 'INVALID_REQUEST', error.details[0].message);
-  await reverse(req.params.recordId, req.user, value.note);
+  const reversed = await reverse(req.params.recordId, req.user, value.note);
+  // #117 - after the reversal commits; a failed notification never undoes it.
+  await notify(reversed.student, reversed);
   res.json({ record: await readRecord(req.params.recordId) });
 });
 
@@ -196,11 +199,11 @@ const reversal = (reverse) => endpoint(async (req, res) => {
 // student's wallet, once. 200 { record } with status REFUNDED and the REFUND reversal.
 // 400 INVALID_ID / INVALID_REQUEST; 404 RECORD_NOT_FOUND;
 // 409 CANCELLATION_NOT_APPROVED, ALREADY_REFUNDED, NOT_REFUNDABLE.
-export const refundFinancialRecord = reversal(refundCharge);
+export const refundFinancialRecord = reversal(refundCharge, notifyExtraHoursRefunded);
 
 // POST /api/financial-records/:recordId/cancel { note } - #102
 // Cancels an unpaid deferred charge of a request whose cancellation the Coordinator
 // approved; no money moves. 200 { record } with status CANCELLED and the CANCELLATION reversal.
 // 400 INVALID_ID / INVALID_REQUEST; 404 RECORD_NOT_FOUND;
 // 409 CANCELLATION_NOT_APPROVED, ALREADY_CANCELLED, NOT_CANCELLABLE.
-export const cancelFinancialRecord = reversal(cancelDeferredCharge);
+export const cancelFinancialRecord = reversal(cancelDeferredCharge, notifyExtraHoursDeferredCancelled);

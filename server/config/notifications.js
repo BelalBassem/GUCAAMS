@@ -128,6 +128,24 @@ export function notifyExtraHoursPaid(studentId, charge, receiptId) {
     `We received your payment of EGP ${charge.totalAmount} for ${charge.totalHours} extra credit hours.${receipt}`, '/extra-hours');
 }
 
+// #91, #93 - The card payment was declined by the gateway; the student can retry or choose another option.
+export function notifyExtraHoursPaymentDeclined(studentId, charge) {
+  return notifyStudent(studentId, 'EXTRA_HOURS_PAYMENT_DECLINED', 'Payment declined',
+    `Your card payment of EGP ${charge.totalAmount} for ${charge.totalHours} extra credit hours was declined. You can try again or choose another option.`, '/extra-hours');
+}
+
+// #102 - Staff refunded a paid charge to the student's wallet.
+export function notifyExtraHoursRefunded(studentId, charge) {
+  return notifyStudent(studentId, 'EXTRA_HOURS_REFUNDED', 'Payment refunded',
+    `Your payment of EGP ${charge.totalAmount} was refunded to your wallet.`, '/extra-hours');
+}
+
+// #102 - Staff cancelled an unpaid deferred charge.
+export function notifyExtraHoursDeferredCancelled(studentId, charge) {
+  return notifyStudent(studentId, 'EXTRA_HOURS_DEFERRED_CANCELLED', 'Deferred charge cancelled',
+    `The EGP ${charge.totalAmount} added to your next installment was cancelled.`, '/extra-hours');
+}
+
 // #92 - The amount was added to the student's next installment.
 export function notifyExtraHoursDeferred(studentId, charge) {
   const installment = charge.installment ? ` (${charge.installment})` : '';
