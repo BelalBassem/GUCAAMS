@@ -12,6 +12,8 @@ GUCAAMS aims to make this process easier by providing a shared workspace where s
 
 ## Build Status
 
+The current build operates as a standalone advising system. Integration with GUC’s summer registration and central finance systems is still pending. Staff may need to verify summer enrollments and reconcile payments, deferred charges, and refunds across systems manually. This limits which workflows the application can support end to end.
+
 ## Code Style
 
 The project uses **JavaScript with ES modules** (`import` / `export`) in both the client and server.
@@ -34,31 +36,31 @@ React pages call feature service modules, which share an Axios API client. Backe
 
 GUC email and password sign-in, with access to password recovery.
 
-![Sign-in page — screenshot pending](docs/screenshots/login.png)
+![Sign-in page — screenshot pending](/docs/screenshots/login.png)
 
 ### 2. Student directory
 
 Student search, filters, academic standing, and scheduling progress as seen by authorized staff.
 
-![Student directory — screenshot pending](docs/screenshots/directory.png)
+![Student directory — screenshot pending](/docs/screenshots/directory.png)
 
 ### 3. Weekly schedule
 
 A student's lecture, tutorial, and lab meetings in the weekly timetable.
 
-![Student weekly schedule — screenshot pending](docs/screenshots/schedule.png)
+![Student weekly schedule — screenshot pending](/docs/screenshots/schedule.png)
 
 ### 4. Advising schedule builder
 
 Course options, meeting selections, available seats, credit totals, and validation feedback.
 
-![Advising schedule builder — screenshot pending](docs/screenshots/builder.png)
+![Advising schedule builder — screenshot pending](/docs/screenshots/builder.png)x
 
 ### 5. Student's Wallet View
 
 A students wallet showcasing their transactions as well as wallet balance
 
-![Wallet View](docs/screenshots/wallet.png)
+![Wallet View](/docs/screenshots/wallet.png)
 
 ## Tech and Frameworks Used
 
