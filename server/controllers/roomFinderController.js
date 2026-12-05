@@ -6,8 +6,10 @@ import '../models/courseModel.js';
 import LectureScheduleTemplate from '../models/lectureScheduleTemplateModel.js';
 import TutorialScheduleTemplate from '../models/tutorialScheduleTemplateModel.js';
 import ElectiveSchedule from '../models/electiveScheduleModel.js';
+import RoomBooking from '../models/roomBookingModel.js';
+import { STUDENT_ROLES } from '../models/userModel.js';
 import { idOf } from '../config/generatedTimetable.js';
-import { cairoDay } from '../config/calendarEvents.js';
+import { addDays, cairoDay } from '../config/calendarEvents.js';
 import {
   WEEK_DAYS, cairoClock, classMeetings, classOccupancy, dayOfDate, freeUntil, isTeachingDay, parseRoomLocation,
   roomFinderClock, slotAt, slotEnded, slotTimes, teachingWeekFor,
@@ -17,9 +19,9 @@ import {
 // Errors of this feature carry a code for the frontend: { error, code }
 export const roomFinderError = (status, code, message) => Object.assign(new Error(message), { status, code });
 
-async function respond(res, work) {
+export async function respond(res, work, status = 200) {
   try {
-    return res.json(await work());
+    return res.status(status).json(await work());
   } catch (err) {
     if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
     throw err;
@@ -43,10 +45,42 @@ const availabilitySchema = Joi.object({
   status: Joi.string().valid('FREE', 'BUSY', 'ALL').default('FREE'),
 }).and('date', 'slot').messages({ 'object.and': 'Choose both a date and a slot, or neither for now' });
 
-function validQuery(schema, query) {
+export function validQuery(schema, query, code = 'INVALID_QUERY') {
   const { error, value } = schema.validate(query ?? {});
-  if (error) throw roomFinderError(400, 'INVALID_QUERY', error.message);
+  if (error) throw roomFinderError(400, code, error.message);
   return value;
+}
+
+// Who may book what (Sprint 3 team decision): students and staff book tutorial rooms and labs, one slot at a time,
+// up to 7 days ahead; students hold at most 2 upcoming bookings. Coordinators also book lecture halls, several slots
+// at once, until the end of teaching. Administrators do not book.
+export const BOOKING_DAYS_AHEAD = 7;
+export const STUDENT_UPCOMING_LIMIT = 2;
+export function bookingRules(role, term, clock) {
+  const teachingEnd = cairoDay(term.teachingEnd);
+  if (role === 'administrator') {
+    return { canBook: false, canBookHalls: false, multipleSlots: false, lastBookableDate: null, upcomingLimit: null };
+  }
+  const coordinator = role === 'coordinator';
+  const ahead = addDays(clock.date, BOOKING_DAYS_AHEAD);
+  return {
+    canBook: true, canBookHalls: coordinator, multipleSlots: coordinator,
+    lastBookableDate: coordinator || teachingEnd < ahead ? teachingEnd : ahead,
+    upcomingLimit: STUDENT_ROLES.includes(role) ? STUDENT_UPCOMING_LIMIT : null,
+  };
+}
+export const bookingEnded = (booking, clock) => booking.date < clock.date || (booking.date === clock.date && slotEnded(booking.slot, clock.minutes));
+
+// What others see of a booking: nothing about students' bookings; name, role and purpose of staff and coordinator
+// bookings. The person who booked sees everything, including the id to cancel it.
+export function publicBooking(booking, viewerId) {
+  const mine = idOf(booking.user) === idOf(viewerId);
+  const shown = mine || !STUDENT_ROLES.includes(booking.bookedBy.role);
+  return {
+    bookingId: mine ? idOf(booking) : null, mine,
+    bookedBy: shown ? { fullName: booking.bookedBy.fullName, role: booking.bookedBy.role } : null,
+    purpose: shown ? booking.purpose ?? null : null,
+  };
 }
 
 export const toRoom = (room) => ({ id: idOf(room), location: room.roomLocation, type: room.roomType, ...parseRoomLocation(room.roomLocation) });
@@ -138,16 +172,26 @@ export async function roomAvailability(req, res) {
       buildings: [...new Set(rooms.map((room) => room.building).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })),
       floors: [...new Set(rooms.map((room) => room.floor).filter((floor) => floor !== null))].sort((a, b) => a - b),
     };
-    const base = { at, term: toTerm(context.term), notice };
+    const rules = bookingRules(req.user.role, context.term, context.clock);
+    const base = { at, term: toTerm(context.term), notice, bookingRules: rules };
     if (notice) return { ...base, rooms: [], counts: { free: 0, busy: 0, total: matching.length }, filterOptions };
 
+    const bookings = new Map((await RoomBooking.find({ date: at.date, status: 'ACTIVE' }).lean())
+      .map((booking) => [`${idOf(booking.room)}:${booking.slot}`, booking]));
     const classAt = (room, slot) => context.occupancy.classAt(room.id, at.day, slot, at.weekParity);
+    const bookingAt = (room, slot) => bookings.get(`${room.id}:${slot}`) ?? null;
+    const bookableDate = rules.canBook && !at.ended && at.date <= rules.lastBookableDate;
     const rows = matching.map((room) => {
-      const occupied = classAt(room, at.slot);
+      const lesson = classAt(room, at.slot);
+      const booking = lesson ? null : bookingAt(room, at.slot);
+      const free = !lesson && !booking;
       return {
-        ...room, status: occupied ? 'BUSY' : 'FREE',
-        freeUntil: occupied ? null : freeUntil((slot) => Boolean(classAt(room, slot)), at.slot),
-        occupiedBy: occupied ? { kind: 'CLASS', ...classDetails(occupied, context.courses) } : null,
+        ...room, status: free ? 'FREE' : 'BUSY',
+        freeUntil: free ? freeUntil((slot) => Boolean(classAt(room, slot) || bookingAt(room, slot)), at.slot) : null,
+        occupiedBy: lesson ? { kind: 'CLASS', ...classDetails(lesson, context.courses) }
+          : booking ? { kind: 'BOOKING', ...publicBooking(booking, req.user._id) } : null,
+        // The room's type, the date and the slot allow this person to book it; per-person limits are checked on booking
+        canBook: free && bookableDate && (room.type !== 'LECTURE' || rules.canBookHalls),
       };
     }).sort(availabilityOrder);
     const free = rows.filter((row) => row.status === 'FREE').length;
@@ -173,12 +217,19 @@ export async function roomTimetable(req, res) {
       ...classDetails(meeting, context.courses), instructor: meeting.instructor,
     })).sort((a, b) => WEEK_DAYS.indexOf(a.day) - WEEK_DAYS.indexOf(b.day) || a.slot - b.slot
       || a.weekPattern.localeCompare(b.weekPattern));
+    const bookings = (await RoomBooking.find({ room: room._id, status: 'ACTIVE', date: { $gte: context.clock.date } }).lean())
+      .filter((booking) => !bookingEnded(booking, context.clock))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.slot - b.slot)
+      .map((booking) => ({ date: booking.date, day: dayOfDate(booking.date), ...slotTimes(booking.slot),
+        ...publicBooking(booking, req.user._id) }));
     return {
       room: toRoom(room),
       term: toTerm(context.term),
       today: context.clock.date,
       currentWeek: teachingWeekFor(context.clock.date, context.term),
+      bookingRules: bookingRules(req.user.role, context.term, context.clock),
       sessions,
+      bookings,
     };
   });
 }

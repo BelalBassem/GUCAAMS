@@ -1,96 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import express from 'express';
-import jwt from 'jsonwebtoken';
-import mongoose from 'mongoose';
-import roomRoutes from '../routes/roomRoutes.js';
-import User from '../models/userModel.js';
-import Room from '../models/roomModel.js';
-import AcademicTerm from '../models/termModel.js';
-import CourseOffering from '../models/courseOfferingModel.js';
-import LectureScheduleTemplate from '../models/lectureScheduleTemplateModel.js';
-import TutorialScheduleTemplate from '../models/tutorialScheduleTemplateModel.js';
-import ElectiveSchedule from '../models/electiveScheduleModel.js';
-import { emptyDays } from '../config/generatedTimetable.js';
-import { roomFinderClock } from '../config/roomFinder.js';
+import { TERM, USERS, id, room, setup } from './roomFinderFixture.js';
 
 // Run with: node --import ./test/noDatabase.js --test test/roomAvailability.test.js
-const SECRET = 'room-finder-isolated-test-secret';
-const id = (n) => String(n).padStart(24, 'a');
-const USERS = { student: id(1), admin: id(2) };
-const TERM = { _id: id(9), name: 'Winter 2026', isActive: true,
-  teachingStart: new Date('2026-10-12T00:00:00Z'), teachingEnd: new Date('2026-12-11T00:00:00Z') };
-const ROOMS = [
-  { _id: id(21), roomType: 'LECTURE', roomLocation: 'H12' },
-  { _id: id(22), roomType: 'LECTURE', roomLocation: 'H5' },
-  { _id: id(23), roomType: 'TUTORIAL', roomLocation: 'C5.204' },
-  { _id: id(24), roomType: 'TUTORIAL', roomLocation: 'C5.205' },
-  { _id: id(25), roomType: 'LAB', roomLocation: 'C7.220' },
-  { _id: id(26), roomType: 'TUTORIAL', roomLocation: 'C4.101' },
-];
-const room = (location) => ROOMS.find((row) => row.roomLocation === location)._id;
-const CORE = id(31); const ELECTIVE = id(32);
-const OFFERINGS = [
-  { _id: CORE, course: { code: 'CSEN701', name: 'Embedded Systems' }, instructors: [] },
-  { _id: ELECTIVE, course: { code: 'CSEN911', name: 'Robotics' },
-    instructors: [{ userId: id(41), name: 'Dr. Mona', instructorType: 'Lecturer' }, { userId: id(42), name: 'Eng. Ali', instructorType: 'TA Tutorial' }] },
-];
-const meeting = (location, componentType) => ({ courseOffering: CORE, componentType,
-  instructor: { name: componentType === 'LECTURE' ? 'Dr. Amr' : 'Eng. Sara', instructorType: 'Lecturer' }, room: room(location) });
-function template(cells, tutorialNumber) {
-  const days = emptyDays();
-  for (const [day, slot, field, value] of cells) days[day][slot - 1][field] = value;
-  return { _id: id(50 + (tutorialNumber ?? 0)), academicTerm: TERM._id, major: id(8), semesterNumber: 7, groupNumber: 3,
-    ...(tutorialNumber ? { tutorialNumber } : {}), publicationStatus: 'published', ...days };
-}
-// Sunday: H12 lecture slot 3 every week, H5 lecture slot 5 every week; C5.204 tutorial slot 3 odd weeks,
-// C5.205 tutorial slot 4 every week, C7.220 lab slot 3 even weeks. Elective: H5 Wednesday 1, C4.101 Thursday 4.
-const LECTURES = [template([['sunday', 3, 'everyWeek', meeting('H12', 'LECTURE')], ['sunday', 5, 'everyWeek', meeting('H5', 'LECTURE')]])];
-const TUTORIALS = [template([['sunday', 3, 'oddWeeks', meeting('C5.204', 'TUTORIAL')], ['sunday', 3, 'evenWeeks', meeting('C7.220', 'LAB')],
-  ['sunday', 4, 'everyWeek', meeting('C5.205', 'TUTORIAL')]], 2)];
-const ELECTIVES = [{ _id: id(60), academicTerm: TERM._id, major: id(8), semesterNumber: 9, groupNumber: 1, tutorialNumber: 2,
-  publicationStatus: 'published', blocks: [{ blockNumber: 1, lecture: { day: 'wednesday', slot: 1 }, tutorial: { day: 'thursday', slot: 4 },
-    options: [{ courseOffering: ELECTIVE, lecture: { room: room('H5'), instructorId: id(41) }, tutorial: { room: room('C4.101'), instructorId: id(42) } }] }] }];
-
-// A chainable, awaitable stand-in for a Mongoose query
-function query(result) {
-  const chain = { select: () => chain, lean: () => chain, populate: () => chain, sort: () => chain,
-    then: (resolve, reject) => Promise.resolve(typeof result === 'function' ? result() : result).then(resolve, reject) };
-  return chain;
-}
-
-function setup(t, { now = '2026-12-06T09:50:00Z', term = TERM } = {}) {
-  const previousSecret = process.env.JWT_SECRET;
-  process.env.JWT_SECRET = SECRET;
-  t.after(() => { if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; });
-  const forbidden = () => { throw new Error('Database access is forbidden in room finder tests'); };
-  t.mock.method(mongoose.Query.prototype, 'exec', forbidden);
-  t.mock.method(mongoose.Model.prototype, 'save', forbidden);
-
-  const users = { [USERS.student]: { _id: USERS.student, role: 'normal_student' }, [USERS.admin]: { _id: USERS.admin, role: 'administrator' } };
-  for (const user of Object.values(users)) Object.assign(user, { isActive: true, tokenVersion: 0 });
-  t.mock.method(User, 'findById', (userId) => query(users[String(userId)] ?? null));
-  const filters = [];
-  t.mock.method(roomFinderClock, 'now', () => new Date(now));
-  t.mock.method(AcademicTerm, 'findOne', (filter) => { filters.push(['term', filter]); return query(term); });
-  t.mock.method(LectureScheduleTemplate, 'find', (filter) => { filters.push(['lectures', filter]); return query(LECTURES); });
-  t.mock.method(TutorialScheduleTemplate, 'find', (filter) => { filters.push(['tutorials', filter]); return query(TUTORIALS); });
-  t.mock.method(ElectiveSchedule, 'find', (filter) => { filters.push(['electives', filter]); return query(ELECTIVES); });
-  t.mock.method(CourseOffering, 'find', () => query(OFFERINGS));
-  t.mock.method(Room, 'find', () => query(ROOMS));
-  t.mock.method(Room, 'findById', (roomId) => query(ROOMS.find((row) => row._id === String(roomId)) ?? null));
-
-  const app = express();
-  app.use('/api/rooms', roomRoutes);
-  const server = app.listen(0);
-  t.after(() => server.close());
-  const get = async (path, userId = USERS.student) => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/rooms${path}`,
-      { headers: userId ? { authorization: `Bearer ${jwt.sign({ sub: userId, ver: 0 }, SECRET)}` } : {} });
-    return { status: response.status, body: await response.json() };
-  };
-  return { get, filters };
-}
 const summary = (rooms) => rooms.map((row) => [row.location, row.status, row.freeUntil?.time ?? null]);
 
 test('now: free rooms in the current slot, the longest free first, with free-until times', async (t) => {
@@ -104,8 +16,12 @@ test('now: free rooms in the current slot, the longest free first, with free-unt
   // C7.220's lab is in even weeks only; H5 is taken at 15:45, C5.205 at 13:45
   assert.deepEqual(summary(body.rooms), [['C4.101', 'FREE', null], ['C7.220', 'FREE', null], ['H5', 'FREE', '15:45'], ['C5.205', 'FREE', '13:45']]);
   assert.deepEqual(body.rooms[0], { id: room('C4.101'), location: 'C4.101', type: 'TUTORIAL', building: 'C4', floor: 1,
-    status: 'FREE', freeUntil: null, occupiedBy: null });
+    status: 'FREE', freeUntil: null, occupiedBy: null, canBook: true });
   assert.deepEqual(body.rooms[3].freeUntil, { slot: 4, time: '13:45' });
+  // A student books tutorial rooms and labs only, up to 7 days ahead, 2 upcoming at most
+  assert.equal(body.rooms.find((row) => row.location === 'H5').canBook, false);
+  assert.deepEqual(body.bookingRules, { canBook: true, canBookHalls: false, multipleSlots: false,
+    lastBookableDate: '2026-12-11', upcomingLimit: 2 });
   assert.deepEqual(body.counts, { free: 4, busy: 2, total: 6 });
   assert.deepEqual(body.filterOptions, { types: ['LECTURE', 'TUTORIAL', 'LAB'], buildings: ['C4', 'C5', 'C7', 'H'], floors: [1, 2] });
   // Only published timetables of the active term are read
@@ -231,6 +147,8 @@ test('a room\'s timetable lists its classes by day and slot, with the current we
     { day: 'wednesday', slot: 1, startTime: '08:15', endTime: '09:45', weekPattern: 'EVERY_WEEK', courseCode: 'CSEN911',
       courseName: 'Robotics', componentType: 'LECTURE', groupNumber: 1, tutorialNumber: null, elective: true, instructor: 'Dr. Mona' },
   ]);
+  assert.deepEqual(body.bookings, []);
+  assert.equal(body.bookingRules.canBook, true);
   const tutorialRoom = (await get(`/${room('C5.204')}/timetable`)).body.sessions;
   assert.deepEqual(tutorialRoom.map((row) => [row.day, row.slot, row.weekPattern, row.tutorialNumber]), [['sunday', 3, 'ODD_WEEKS', 2]]);
 });
