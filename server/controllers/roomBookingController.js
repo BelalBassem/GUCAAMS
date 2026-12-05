@@ -27,9 +27,12 @@ export function toBooking(booking, clock) {
   };
 }
 
+// A unique-index refusal from the database. insertMany reports the index only in its message
+// ("... index: room_1_date_1_slot_1 dup key ..."), so the index is recognised by name.
 function duplicateBooking(error) {
   if (error?.code !== 11000) return error;
-  return error.keyPattern?.room
+  const roomIndex = Boolean(error.keyPattern?.room) || /room_1_date_1_slot_1/.test(String(error.message ?? error.errmsg ?? ''));
+  return roomIndex
     ? roomFinderError(409, 'ROOM_ALREADY_BOOKED', 'Someone has just booked this room for that slot')
     : roomFinderError(409, 'ALREADY_BOOKED_THIS_SLOT', 'You already have a room booked in that slot');
 }

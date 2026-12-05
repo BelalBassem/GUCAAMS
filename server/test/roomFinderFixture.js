@@ -133,9 +133,11 @@ export function setup(t, { now = '2026-12-06T09:50:00Z', term = TERM, bookings =
     }
     const active = [...store.filter((row) => row.status === 'ACTIVE')];
     for (const row of added) {
-      const clash = (keyPattern, same) => active.find(same) && Object.assign(new Error('E11000 duplicate key'), { code: 11000, keyPattern });
-      const error = clash({ room: 1, date: 1, slot: 1 }, (other) => other.room === row.room && other.date === row.date && other.slot === row.slot)
-        || (row.oneRoomPerSlot && clash({ user: 1, date: 1, slot: 1 },
+      // Shaped like the driver's real insertMany refusal: the index is named only in the message
+      const clash = (index, same) => active.find(same) && Object.assign(new Error(
+        `E11000 duplicate key error collection: test.RoomBookings index: ${index} dup key: { }`), { code: 11000 });
+      const error = clash('room_1_date_1_slot_1', (other) => other.room === row.room && other.date === row.date && other.slot === row.slot)
+        || (row.oneRoomPerSlot && clash('user_1_date_1_slot_1',
           (other) => other.oneRoomPerSlot && other.user === row.user && other.date === row.date && other.slot === row.slot));
       if (error) throw error; // nothing is stored: the transaction is all or nothing
       active.push(row);

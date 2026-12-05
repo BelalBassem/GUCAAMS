@@ -106,6 +106,11 @@ test('students and staff hold one room per slot', async (t) => {
   const fixture = setup(t, { bookings: [seeded('staff', 'C4.101', '2026-12-07', 1)] });
   await refused(await book(fixture, USERS.staff, { roomId: room('C5.205'), date: '2026-12-07', slots: [1] }), 409, 'ALREADY_BOOKED_THIS_SLOT');
   assert.equal((await book(fixture, USERS.staff, { roomId: room('C5.205'), date: '2026-12-07', slots: [2] })).status, 201);
+  // Two rooms for the same slot at the same moment: one is booked, the other refused with the right reason
+  const both = await Promise.all(['C4.101', 'C7.220'].map((location) =>
+    book(fixture, USERS.student, { roomId: room(location), date: '2026-12-08', slots: [3] })));
+  assert.deepEqual(both.map((row) => row.status).sort(), [201, 409]);
+  assert.equal(both.find((row) => row.status === 409).body.code, 'ALREADY_BOOKED_THIS_SLOT');
 });
 
 test('students hold at most 2 upcoming bookings; past and cancelled ones do not count; staff have no cap', async (t) => {
