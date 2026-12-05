@@ -35,6 +35,13 @@ export const NOTIFICATION_TYPES = [
   'EXTRA_HOURS_REQUESTED', // #83
   'EXTRA_HOURS_CANCELLATION_REQUESTED',
   'ADVISING_DEADLINE_REMINDER', // #121 - to advisors and coordinators, 3 days and 1 day before advisingEnd
+  // Team Finder (Sprint 3) - sent to students
+  'TEAM_JOIN_REQUESTED', // to the leader
+  'TEAM_REQUEST_ACCEPTED', // join request accepted (to the student) or invite accepted (to the leader)
+  'TEAM_REQUEST_REJECTED', // to the student whose join request was rejected
+  'TEAM_INVITE_RECEIVED', // to the invited student
+  'TEAM_INVITE_DECLINED', // to the leader
+  'TEAM_FULL', // to every member when the team fills
 ];
 
 const notificationSchema = new mongoose.Schema(
