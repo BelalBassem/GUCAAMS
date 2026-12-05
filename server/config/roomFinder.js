@@ -8,7 +8,8 @@ export const WEEK_DAYS = Object.freeze(['saturday', 'sunday', 'monday', 'tuesday
 export const WEEK_PARITIES = Object.freeze(['ODD', 'EVEN']);
 
 // The one place the Room Finder reads the current time. It is the server machine's clock.
-export const roomFinderNow = () => new Date();
+// An object, so tests can mock roomFinderClock.now.
+export const roomFinderClock = { now: () => new Date() };
 
 const toMinutes = (time) => { const [hours, minutes] = time.split(':').map(Number); return hours * 60 + minutes; };
 export const slotTimes = (slot) => TEACHING_SLOTS.find((entry) => entry.slot === slot) ?? null;
