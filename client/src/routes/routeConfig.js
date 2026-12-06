@@ -25,7 +25,13 @@ import { ALL_ROLES, ROLES, STAFF_ROLES, STUDENT_ROLES } from '../utils/roles.js'
 // `enabled: false`. Omar deletes the flag once the page has merged, never
 // earlier. Page owners may drop it locally to open their page, uncommitted.
 
-const { NORMAL_STUDENT, ADVISING_STUDENT, ADVISOR, COORDINATOR, ADMINISTRATOR } = ROLES
+const { NORMAL_STUDENT, ADVISING_STUDENT, STAFF, ADVISOR, COORDINATOR, ADMINISTRATOR } = ROLES
+
+// Lost & Found Hub (Sprint 3): students, Staff (a building's Lost & Found worker
+// keeps the plain staff role) and Coordinators (read-only). What each one sees
+// inside comes from GET /lost-found/me, not from these roles; Advisors and
+// Administrators never have Lost & Found access on the server.
+const LOST_FOUND_ROLES = [...STUDENT_ROLES, STAFF, COORDINATOR]
 
 // The campus signpost: every page of the user's sidebar as a sign. Signing in
 // through the campus gate lands here (not in Simple view), and the sidebar's
@@ -99,6 +105,10 @@ export const ROUTES = [
   // ---- Project Team Finder (Sprint 3), students only
   { path: '/teams', load: () => import('../pages/teams/TeamFinderPage.jsx'), roles: STUDENT_ROLES, label: 'Team Finder', group: 'Campus', icon: 'users', reqs: 'Sprint 3: Project Team Finder' },
   { path: '/teams/:courseId', load: () => import('../pages/teams/CourseTeamBoardPage.jsx'), roles: STUDENT_ROLES, label: 'Course Team Board', reqs: 'Sprint 3: Project Team Finder' },
+
+  // ---- Lost & Found Hub (Sprint 3). /lost-found opens the user's first tab.
+  { path: '/lost-found', load: () => import('../pages/lostFound/LostFoundHubPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost & Found', group: 'Services', icon: 'inbox', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
+  { path: '/lost-found/:tab', load: () => import('../pages/lostFound/LostFoundHubPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost & Found', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
 
   // ---- Everyone (reached from the top bar, not the sidebar)
   { path: SIGNPOST_PATH, load: () => import('../pages/campus/CampusSignpostPage.jsx'), roles: ALL_ROLES, label: 'Campus', signpost: true, owner: 'Omar' },
