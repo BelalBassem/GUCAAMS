@@ -1,0 +1,167 @@
+import { test, expect } from '@playwright/test'
+
+// Lost & Found Hub (Sprint 3) against backend-shaped responses of
+// server/controllers/lostFoundAccessController.js, lostItemController.js,
+// lostItemClaimController.js and lostFoundInventoryController.js.
+// Playwright answers the real /api paths; no database is involved.
+
+const id = (number) => number.toString(16).padStart(24, '0')
+const BUILDINGS = ['A', 'B', 'C', 'D']
+const CATEGORIES = [
+  { value: 'ELECTRONICS', label: 'Electronics' },
+  { value: 'BAGS', label: 'Bags' },
+  { value: 'KEYS', label: 'Keys' },
+]
+const me = (permissions, staffAssignment = null) => ({
+  staffAssignment,
+  permissions: { canBrowse: false, canClaim: false, canRegister: false, canDecide: false, inventoryBuildings: [], ...permissions },
+  buildings: BUILDINGS,
+  categories: CATEGORIES,
+  retentionYears: 5,
+})
+const WORKER_B = me({ canRegister: true, canDecide: true, inventoryBuildings: ['B'] }, { building: 'B' })
+const COORDINATOR = me({ inventoryBuildings: BUILDINGS })
+const NO_ACCESS = me({})
+
+const staffItem = (number, overrides = {}) => ({
+  id: id(100 + number), name: `Item ${number}`, category: 'ELECTRONICS', categoryLabel: 'Electronics', description: 'Black scientific calculator',
+  roomBuilding: 'B', foundBuilding: 'C', locationDetails: 'Near the lecture hall entrance', dateFound: '2026-12-04',
+  dateReceived: '2026-12-05T08:00:00.000Z', hasPendingClaims: false, inventoryReference: `B${number}`, status: 'FOUND',
+  retainUntil: '2031-12-05T08:00:00.000Z', academicTerm: { id: id(5), name: 'Winter 2026' }, academicYear: '2026/2027',
+  registeredBy: { id: id(2), fullName: 'Walid Saber' }, claimedBy: null, collectedAt: null, handedOverBy: null, pendingClaimCount: 0,
+  ...overrides,
+})
+const pendingClaim = (item) => ({
+  id: id(300), status: 'PENDING', resolution: null, building: item.roomBuilding, requestedAt: '2026-12-06T09:00:00.000Z',
+  student: { id: id(9), fullName: 'Malak Hany', email: 'malak.hany@student.guc.edu.eg', studentId: '58-4321' },
+  item: { id: item.id, name: item.name, category: item.category, inventoryReference: item.inventoryReference, status: item.status },
+  decidedBy: null, decidedAt: null, decisionNote: null,
+})
+
+// Signs in as `user` and answers the API. Returns the requests sent, by path.
+async function setup(page, { user, access, items = [], claims = {} }) {
+  const sent = []
+  await page.addInitScript((session) => sessionStorage.setItem('acl.session', JSON.stringify(session)), { token: 'browser-test-token', user })
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname.replace('/api', '')
+    const method = request.method()
+    sent.push({ method, path, query: Object.fromEntries(url.searchParams), body: request.postDataJSON?.() ?? null })
+    const json = (body, status = 200) => route.fulfill({ status, json: body })
+    if (path === '/users/me') return json({ ...user, role: user.role.toLowerCase() })
+    if (path === '/notifications') return json({ notifications: [], unreadCount: 0 })
+    if (path === '/lost-found/me') return json(access)
+    if (path === '/lost-found/staff/items' && method === 'GET') {
+      const building = url.searchParams.get('building')
+      const status = url.searchParams.get('status')
+      const shown = items.filter((item) => (!building || item.roomBuilding === building) && (!status || item.status === status))
+      return json({ items: shown, page: 1, limit: Number(url.searchParams.get('limit')) || 20, total: shown.length, filterOptions: { terms: [{ id: id(5), name: 'Winter 2026' }], academicYears: ['2026/2027'] } })
+    }
+    const detail = path.match(/^\/lost-found\/staff\/items\/([a-f0-9]{24})$/)
+    if (detail) {
+      const item = items.find((entry) => entry.id === detail[1])
+      return item ? json({ item, claims: claims[item.id] ?? [] }) : json({ error: 'Item not found', code: 'ITEM_NOT_FOUND' }, 404)
+    }
+    if (path === '/lost-found/items' && method === 'POST') {
+      const body = request.postDataJSON()
+      const item = staffItem(8, { ...body, id: id(108), categoryLabel: 'Keys', inventoryReference: 'B8', foundBuilding: body.foundBuilding ?? null, locationDetails: body.locationDetails ?? null, dateFound: body.dateFound ?? null })
+      items.unshift(item)
+      return json({ item }, 201)
+    }
+    return json({})
+  })
+  return sent
+}
+
+const worker = { id: id(2), fullName: 'Walid Saber', email: 'walid.saber@guc.edu.eg', role: 'STAFF' }
+const coordinator = { id: id(3), fullName: 'Nadia Coordinator', email: 'nadia.coordinator@guc.edu.eg', role: 'COORDINATOR' }
+
+test("a building's worker (plain staff role) sees their inventory and registers an item", async ({ page }) => {
+  const sent = await setup(page, { user: worker, access: WORKER_B, items: [staffItem(7)] })
+  await page.goto('/lost-found')
+
+  await expect(page).toHaveURL(/\/lost-found\/inventory$/)
+  await expect(page.getByRole('heading', { name: /Lost & Found Hub/ })).toContainText('Building B')
+  await expect(page.getByRole('link', { name: 'Inventory' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Browse items' })).toHaveCount(0)
+  await expect(page.getByText('B7', { exact: true })).toBeVisible()
+  // A worker sees only their own room, so there is no room filter.
+  await expect(page.getByRole('combobox', { name: 'Room' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Register item' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Register a found item' })
+  await expect(dialog.getByLabel('Lost & Found room')).toHaveValue('Building B')
+  await expect(dialog.getByLabel('Lost & Found room')).toBeDisabled()
+
+  // Submitting empty shows every problem inline and sends nothing.
+  await dialog.getByRole('button', { name: 'Register item' }).click()
+  await expect(dialog.getByText('Enter the item name.')).toBeVisible()
+  await expect(dialog.getByText('Choose a category.')).toBeVisible()
+  await expect(dialog.getByText('Describe the item so its owner can recognise it.')).toBeVisible()
+  expect(sent.filter((request) => request.method === 'POST')).toHaveLength(0)
+
+  await dialog.getByLabel('Item name').fill('Car keys')
+  await dialog.getByLabel('Category').selectOption('KEYS')
+  await dialog.getByLabel('Description').fill('Two keys on a red lanyard')
+  await dialog.getByLabel('Found in building').selectOption('A')
+  await dialog.getByRole('button', { name: 'Register item' }).click()
+
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('Registered as B8')).toBeVisible()
+  const post = sent.find((request) => request.method === 'POST' && request.path === '/lost-found/items')
+  expect(post.body).toEqual({ name: 'Car keys', category: 'KEYS', description: 'Two keys on a red lanyard', roomBuilding: 'B', foundBuilding: 'A' })
+  await expect(page.getByText('B8', { exact: true })).toBeVisible()
+})
+
+test('a server refusal keeps the Register Item dialog open with its reason', async ({ page }) => {
+  await setup(page, { user: worker, access: WORKER_B, items: [] })
+  await page.route('**/api/lost-found/items', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 403, json: { error: 'You manage the Lost & Found room of building B only', code: 'WRONG_BUILDING' } })
+      : route.fallback(),
+  )
+  await page.goto('/lost-found/inventory')
+  await expect(page.getByText('No items registered yet')).toBeVisible()
+  await page.getByRole('button', { name: 'Register item' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Register a found item' })
+  await dialog.getByLabel('Item name').fill('Umbrella')
+  await dialog.getByLabel('Category').selectOption('BAGS')
+  await dialog.getByLabel('Description').fill('Blue folding umbrella')
+  await dialog.getByRole('button', { name: 'Register item' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('You manage the Lost & Found room of building B only')
+})
+
+test('a Coordinator reads every building, read-only, with references', async ({ page }) => {
+  const claimed = staffItem(3, { roomBuilding: 'A', inventoryReference: 'A3', status: 'CLAIMED', claimedBy: { id: id(9), fullName: 'Malak Hany', studentId: '58-4321' }, collectedAt: '2026-12-06T10:00:00.000Z', handedOverBy: { id: id(4), fullName: 'Hisham Fouad' } })
+  const found = staffItem(7, { pendingClaimCount: 1, hasPendingClaims: true })
+  const sent = await setup(page, { user: coordinator, access: COORDINATOR, items: [found, claimed], claims: { [found.id]: [pendingClaim(found)] } })
+  await page.goto('/lost-found/inventory')
+
+  await expect(page.getByRole('heading', { name: /Lost & Found Hub/ })).toContainText('Read-only')
+  await expect(page.getByText('Inventory and claims of Buildings A, B, C and D')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Register item' })).toHaveCount(0)
+  await expect(page.getByText('A3', { exact: true })).toBeVisible()
+
+  await page.getByRole('combobox', { name: 'Room' }).selectOption('A')
+  await expect(page).toHaveURL(/building=A/)
+  await expect.poll(() => sent.some((request) => request.path === '/lost-found/staff/items' && request.query.building === 'A')).toBe(true)
+  await expect(page.getByText('B7', { exact: true })).toHaveCount(0)
+
+  await page.getByRole('combobox', { name: 'Room' }).selectOption('')
+  await page.getByRole('link', { name: /Open B7 Item 7/ }).click()
+  await expect(page).toHaveURL(new RegExp(`/lost-found/items/${found.id}`))
+  await expect(page.getByRole('heading', { name: /Item 7/ })).toBeVisible()
+  await expect(page.getByText('Malak Hany')).toBeVisible()
+  await expect(page.getByText('Only the Building B Lost & Found staff can accept or reject these claims.')).toBeVisible()
+
+  await page.getByRole('link', { name: 'Inventory' }).first().click()
+  await expect(page).toHaveURL(/\/lost-found\/inventory/)
+})
+
+test('Staff without a Lost & Found room are told they have no access', async ({ page }) => {
+  await setup(page, { user: { id: id(6), fullName: 'Other Staff', email: 'other.staff@guc.edu.eg', role: 'STAFF' }, access: NO_ACCESS })
+  await page.goto('/lost-found')
+  await expect(page.getByText("You don't have Lost & Found access")).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Inventory' })).toHaveCount(0)
+})

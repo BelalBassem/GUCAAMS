@@ -109,6 +109,7 @@ export const ROUTES = [
   // ---- Lost & Found Hub (Sprint 3). /lost-found opens the user's first tab.
   { path: '/lost-found', load: () => import('../pages/lostFound/LostFoundHubPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost & Found', group: 'Services', icon: 'inbox', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
   { path: '/lost-found/:tab', load: () => import('../pages/lostFound/LostFoundHubPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost & Found', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
+  { path: '/lost-found/items/:itemId', load: () => import('../pages/lostFound/LostFoundItemPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost item', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
 
   // ---- Everyone (reached from the top bar, not the sidebar)
   { path: SIGNPOST_PATH, load: () => import('../pages/campus/CampusSignpostPage.jsx'), roles: ALL_ROLES, label: 'Campus', signpost: true, owner: 'Omar' },

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  LOST_FOUND_TABS, buildingList, canManageBuilding, hasLostFoundAccess, hubTabsFor, isReadOnlyViewer, toAccess,
+  EMPTY_ITEM_FORM, ITEM_LIMITS, LOST_FOUND_TABS, buildingList, cairoToday, canManageBuilding, dateOnlyAsLocal, hasLostFoundAccess,
+  hubTabsFor, isDateOnly, isReadOnlyViewer, itemPayload, toAccess, toStaffClaim, toStaffItem, validateItemForm,
 } from '../src/utils/lostFound.js'
 import { LOST_ITEM_STATUS, statusMeta } from '../src/utils/statuses.js'
 import { appLinkFor, sidebarFor } from '../src/routes/routeConfig.js'
@@ -122,4 +123,85 @@ test('item statuses have their own badges (no expired status)', () => {
   assert.deepEqual(Object.values(LOST_ITEM_STATUS), ['FOUND', 'CLAIMED'])
   assert.equal(statusMeta(LOST_ITEM_STATUS.FOUND).label, 'Found')
   assert.equal(statusMeta(LOST_ITEM_STATUS.CLAIMED).label, 'Claimed')
+})
+
+// ---- Commit 2: registration and inventory
+
+const validForm = { ...EMPTY_ITEM_FORM, name: ' Black calculator ', category: 'ELECTRONICS', description: ' Casio, scratched lid ' }
+const formContext = { categories: CATEGORIES, buildings: BUILDINGS, today: '2026-12-06' }
+
+test('the Register Item form needs a name, a listed category and a description', () => {
+  assert.deepEqual(validateItemForm(validForm, formContext), {})
+  const errors = validateItemForm({ ...EMPTY_ITEM_FORM, name: '   ', description: '  ' }, formContext)
+  assert.deepEqual(Object.keys(errors).sort(), ['category', 'description', 'name'])
+  assert.ok(validateItemForm({ ...validForm, category: 'WEAPONS' }, formContext).category)
+})
+
+test('the Register Item form applies the server limits', () => {
+  assert.ok(validateItemForm({ ...validForm, name: 'x'.repeat(ITEM_LIMITS.name + 1) }, formContext).name)
+  assert.ok(validateItemForm({ ...validForm, description: 'x'.repeat(ITEM_LIMITS.description + 1) }, formContext).description)
+  assert.ok(validateItemForm({ ...validForm, locationDetails: 'x'.repeat(ITEM_LIMITS.locationDetails + 1) }, formContext).locationDetails)
+  assert.ok(validateItemForm({ ...validForm, foundBuilding: 'Z' }, formContext).foundBuilding)
+  assert.deepEqual(validateItemForm({ ...validForm, name: 'x'.repeat(ITEM_LIMITS.name), foundBuilding: 'C' }, formContext), {})
+})
+
+test('the date found is optional, a real date, and not in the future (Cairo)', () => {
+  assert.deepEqual(validateItemForm({ ...validForm, dateFound: '2026-12-06' }, formContext), {})
+  assert.ok(validateItemForm({ ...validForm, dateFound: '2026-12-07' }, formContext).dateFound)
+  assert.ok(validateItemForm({ ...validForm, dateFound: '2026-02-30' }, formContext).dateFound)
+  assert.equal(isDateOnly('2026-02-28'), true)
+  assert.equal(isDateOnly('2026-2-28'), false)
+  // 23:30 UTC on 5 Dec is already 6 Dec in Cairo.
+  assert.equal(cairoToday(new Date('2026-12-05T23:30:00Z')), '2026-12-06')
+})
+
+test('registration sends only the fields the server accepts', () => {
+  const body = itemPayload({ ...validForm, dateReceived: '2020-01-01', inventoryReference: 'A1', status: 'CLAIMED' }, 'B')
+  assert.deepEqual(body, { name: 'Black calculator', category: 'ELECTRONICS', description: 'Casio, scratched lid', roomBuilding: 'B' })
+  const full = itemPayload({ ...validForm, foundBuilding: 'C', locationDetails: ' Near H12 ', dateFound: '2026-12-04' }, 'B')
+  assert.deepEqual(full, { name: 'Black calculator', category: 'ELECTRONICS', description: 'Casio, scratched lid', roomBuilding: 'B', foundBuilding: 'C', locationDetails: 'Near H12', dateFound: '2026-12-04' })
+})
+
+test('a date-only value keeps its day in every time zone', () => {
+  const date = dateOnlyAsLocal('2026-12-04')
+  assert.deepEqual([date.getFullYear(), date.getMonth(), date.getDate()], [2026, 11, 4])
+  assert.equal(dateOnlyAsLocal('not a date'), null)
+})
+
+// staffItem and staffClaim as server/controllers/lostItemController.js and lostItemClaimController.js send them
+const serverStaffItem = {
+  id: 'item1', name: 'Calculator', category: 'ELECTRONICS', categoryLabel: 'Electronics', description: 'Black',
+  roomBuilding: 'B', foundBuilding: null, locationDetails: null, dateFound: '2026-12-04', dateReceived: '2026-12-05T08:00:00.000Z',
+  hasPendingClaims: true, inventoryReference: 'B7', status: 'CLAIMED', retainUntil: '2031-12-05T08:00:00.000Z',
+  academicTerm: { id: 'term1', name: 'Winter 2026' }, academicYear: '2026/2027',
+  registeredBy: { id: 'w1', fullName: 'Walid Saber' }, claimedBy: { id: 's1', fullName: 'Youssef Adel', studentId: '58-1234' },
+  collectedAt: '2026-12-06T10:00:00.000Z', handedOverBy: { id: 'w1', fullName: 'Walid Saber' }, pendingClaimCount: 2,
+}
+
+test('the staff item adapter keeps the reference, term and collection details', () => {
+  const item = toStaffItem(serverStaffItem)
+  assert.equal(item.inventoryReference, 'B7')
+  assert.equal(item.status, 'CLAIMED')
+  assert.deepEqual(item.academicTerm, { id: 'term1', name: 'Winter 2026' })
+  assert.deepEqual(item.claimedBy, { id: 's1', fullName: 'Youssef Adel', studentId: '58-1234' })
+  assert.deepEqual(item.handedOverBy, { id: 'w1', fullName: 'Walid Saber' })
+  assert.equal(item.pendingClaimCount, 2)
+  const bare = toStaffItem({ ...serverStaffItem, claimedBy: null, handedOverBy: null, academicTerm: null, dateFound: 'garbage', pendingClaimCount: undefined })
+  assert.equal(bare.claimedBy, null)
+  assert.equal(bare.academicTerm, null)
+  assert.equal(bare.dateFound, null)
+  assert.equal(bare.pendingClaimCount, 0)
+})
+
+test('the staff claim adapter keeps the claimant and the decision', () => {
+  const claim = toStaffClaim({
+    id: 'c1', status: 'REJECTED', building: 'B', requestedAt: '2026-12-05T09:00:00.000Z',
+    student: { id: 's2', fullName: 'Malak Hany', email: 'malak@student.guc.edu.eg', studentId: '58-4321' },
+    item: { id: 'item1', name: 'Calculator', category: 'ELECTRONICS', inventoryReference: 'B7', status: 'CLAIMED' },
+    decidedBy: { id: 'w1', fullName: 'Walid Saber' }, decidedAt: '2026-12-06T10:00:00.000Z', decisionNote: null, resolution: 'ITEM_CLAIMED_BY_ANOTHER',
+  })
+  assert.equal(claim.student.studentId, '58-4321')
+  assert.equal(claim.item.inventoryReference, 'B7')
+  assert.equal(claim.resolution, 'ITEM_CLAIMED_BY_ANOTHER')
+  assert.deepEqual(claim.decidedBy, { id: 'w1', fullName: 'Walid Saber' })
 })

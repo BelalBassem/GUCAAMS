@@ -10,8 +10,9 @@ import Card from '../../components/ui/Card.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useLostFoundAccess } from '../../hooks/useLostFoundAccess.js'
-import { LOST_FOUND_PATH, buildingLabel, buildingList, hubTabsFor, isReadOnlyViewer } from '../../utils/lostFound.js'
+import { LOST_FOUND_PATH, LOST_FOUND_TABS, buildingLabel, buildingList, hubTabsFor, isReadOnlyViewer } from '../../utils/lostFound.js'
 import { landingPathFor } from '../../utils/roles.js'
+import InventoryTab from './InventoryTab.jsx'
 
 // Lost & Found Hub (Sprint 3, frontend: Mariam, backend: Habiba). One page for
 // students, the Staff member running each building's Lost & Found room and
@@ -20,7 +21,9 @@ import { landingPathFor } from '../../utils/roles.js'
 // building's worker keeps the plain `staff` role.
 //
 // Each tab's panel receives the access object: <Panel access={access} />.
-const PANELS = {}
+const PANELS = {
+  [LOST_FOUND_TABS.INVENTORY]: InventoryTab,
+}
 
 // The header's badge and facts for this user.
 function headerFor(access) {

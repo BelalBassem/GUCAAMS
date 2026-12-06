@@ -75,3 +75,127 @@ export function hubTabsFor(access) {
 }
 
 export const hasLostFoundAccess = (access) => hubTabsFor(access).length > 0
+
+// ---- Dates
+// dateFound and the filters are date-only 'YYYY-MM-DD' values in Cairo time;
+// dateReceived, retainUntil and decision times are full timestamps.
+export const UNIVERSITY_TIME_ZONE = 'Africa/Cairo'
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/
+
+export function isDateOnly(value) {
+  const match = typeof value === 'string' ? DATE_ONLY.exec(value) : null
+  if (!match) return false
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
+  return date.toISOString().slice(0, 10) === value
+}
+
+// Today's date in Cairo as 'YYYY-MM-DD' (the latest date an item can have been found).
+export function cairoToday(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: UNIVERSITY_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+}
+
+// A 'YYYY-MM-DD' value as a local Date at midnight, so formatDate shows that
+// same day in every time zone (new Date('2026-12-04') would be UTC midnight).
+export function dateOnlyAsLocal(value) {
+  if (!isDateOnly(value)) return null
+  const [year, month, day] = value.split('-').map(Number)
+  return new Date(year, month - 1, day)
+}
+
+// ---- Staff records (GET /lost-found/staff/items[/:id], staff claims)
+const idOf = (value) => (value == null ? null : String(value.id ?? value._id ?? value))
+const personOf = (value) => (value && typeof value === 'object' ? { id: idOf(value), fullName: value.fullName ?? null } : null)
+
+// Why a claim was decided (staffClaim.resolution).
+export const CLAIM_RESOLUTION_LABELS = {
+  STAFF_DECISION: 'Decided by the room staff',
+  ITEM_CLAIMED_BY_ANOTHER: 'The item was handed to another claimant',
+}
+
+// staffItem: an item with its inventory reference, status and collection
+// details. Only staff and Coordinator screens use it.
+export function toStaffItem(item) {
+  return {
+    id: idOf(item),
+    name: item.name ?? '',
+    category: item.category ?? null,
+    categoryLabel: item.categoryLabel ?? item.category ?? '',
+    description: item.description ?? '',
+    roomBuilding: item.roomBuilding ?? null,
+    foundBuilding: item.foundBuilding ?? null,
+    locationDetails: item.locationDetails ?? null,
+    dateFound: isDateOnly(item.dateFound) ? item.dateFound : null,
+    dateReceived: item.dateReceived ?? null,
+    inventoryReference: item.inventoryReference ?? null,
+    status: item.status ?? null,
+    retainUntil: item.retainUntil ?? null,
+    academicTerm: item.academicTerm ? { id: idOf(item.academicTerm), name: item.academicTerm.name ?? null } : null,
+    academicYear: item.academicYear ?? null,
+    registeredBy: personOf(item.registeredBy),
+    claimedBy: item.claimedBy ? { ...personOf(item.claimedBy), studentId: item.claimedBy.studentId ?? null } : null,
+    collectedAt: item.collectedAt ?? null,
+    handedOverBy: personOf(item.handedOverBy),
+    pendingClaimCount: Number.isInteger(item.pendingClaimCount) ? item.pendingClaimCount : 0,
+  }
+}
+
+// staffClaim: a claim with the claimant's identity, for staff and Coordinators.
+export function toStaffClaim(claim) {
+  return {
+    id: idOf(claim),
+    status: claim.status ?? null,
+    resolution: claim.resolution ?? null,
+    building: claim.building ?? null,
+    requestedAt: claim.requestedAt ?? null,
+    student: {
+      id: idOf(claim.student),
+      fullName: claim.student?.fullName ?? null,
+      email: claim.student?.email ?? null,
+      studentId: claim.student?.studentId ?? null,
+    },
+    item: claim.item
+      ? { id: idOf(claim.item), name: claim.item.name ?? '', category: claim.item.category ?? null, inventoryReference: claim.item.inventoryReference ?? null, status: claim.item.status ?? null }
+      : null,
+    decidedBy: personOf(claim.decidedBy),
+    decidedAt: claim.decidedAt ?? null,
+    decisionNote: claim.decisionNote ?? null,
+  }
+}
+
+// ---- Register Item form (POST /lost-found/items)
+// The server's limits (server/controllers/lostItemController.js registerSchema).
+export const ITEM_LIMITS = { name: 100, description: 1000, locationDetails: 300 }
+
+export const EMPTY_ITEM_FORM = { name: '', category: '', description: '', foundBuilding: '', locationDetails: '', dateFound: '' }
+
+// { field: message } for every problem; {} when the form can be sent.
+export function validateItemForm(form, { categories = [], buildings = [], today = cairoToday() } = {}) {
+  const errors = {}
+  const name = form.name?.trim() ?? ''
+  const description = form.description?.trim() ?? ''
+  const location = form.locationDetails?.trim() ?? ''
+  if (!name) errors.name = 'Enter the item name.'
+  else if (name.length > ITEM_LIMITS.name) errors.name = `Use at most ${ITEM_LIMITS.name} characters.`
+  if (!form.category) errors.category = 'Choose a category.'
+  else if (!categories.some((category) => category.value === form.category)) errors.category = 'Choose one of the listed categories.'
+  if (!description) errors.description = 'Describe the item so its owner can recognise it.'
+  else if (description.length > ITEM_LIMITS.description) errors.description = `Use at most ${ITEM_LIMITS.description} characters.`
+  if (location.length > ITEM_LIMITS.locationDetails) errors.locationDetails = `Use at most ${ITEM_LIMITS.locationDetails} characters.`
+  if (form.foundBuilding && !buildings.includes(form.foundBuilding)) errors.foundBuilding = 'Choose one of the listed buildings.'
+  if (form.dateFound) {
+    if (!isDateOnly(form.dateFound)) errors.dateFound = 'Enter a valid date.'
+    else if (form.dateFound > today) errors.dateFound = 'The date found cannot be in the future.'
+  }
+  return errors
+}
+
+// The request body: only the fields the server accepts. The room is always the
+// worker's own building; the server generates the reference, dates, status and
+// staff identity, so they are never sent.
+export function itemPayload(form, roomBuilding) {
+  const body = { name: form.name.trim(), category: form.category, description: form.description.trim(), roomBuilding }
+  if (form.foundBuilding) body.foundBuilding = form.foundBuilding
+  if (form.locationDetails?.trim()) body.locationDetails = form.locationDetails.trim()
+  if (form.dateFound) body.dateFound = form.dateFound
+  return body
+}
