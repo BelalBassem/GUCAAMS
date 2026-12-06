@@ -22,7 +22,8 @@
     "test:schedule-unit": "node --import ./test/noDatabase.js --test test/generatedTimetable.test.js test/generatedScheduleTemplates.test.js test/studentWorkflow.test.js test/migrateTutorialTemplates.test.js test/courseOffering.test.js test/courseArchive.test.js test/courseCsvImport.test.js",
     "seed:electives": "node seeds/seedElectives.js",
     "verify:electives": "node seeds/verifyElectives.js",
-    "test:electives": "node --import ./test/noDatabase.js --test test/electives.test.js"
+    "test:electives": "node --import ./test/noDatabase.js --test test/electives.test.js",
+    "test:lost-found": "node --import ./test/noDatabase.js --test test/lostFoundConfig.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
