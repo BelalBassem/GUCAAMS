@@ -76,7 +76,17 @@ function setup(t, { items = [], claims = [], users = [] } = {}) {
   t.mock.method(LostItem, 'findOneAndUpdate', async (filter, update, options) => {
     state.hooks.itemUpdate?.();
     const [doc] = apply('LostItem', items, filter, update, options, false);
-    return doc ? { ...doc, toObject: () => ({ ...doc }) } : null;
+    if (!doc) return null;
+    // A minimal Mongoose document: populate() swaps ids for users and returns the document itself
+    const view = { ...doc };
+    const result = {
+      toObject: () => ({ ...view }),
+      async populate(paths) {
+        for (const { path } of paths) view[path] = byId(users, view[path]) ?? view[path];
+        return result;
+      },
+    };
+    return result;
   });
   t.mock.method(LostItemClaim, 'findOne', (filter) => chain((query) => {
     const doc = claims.find((d) => matches(d, filter));
@@ -199,7 +209,8 @@ test('a student claim copies building and deadline from the item and the student
   const state = setup(t, { items: [item], users });
   const res = await call(submitClaim, { user: s1, params: { id: String(item._id) } });
   assert.equal(res.statusCode, 201);
-  assert.deepEqual(Object.keys(res.body.claim), ['id', 'status', 'requestedAt', 'decidedAt', 'decisionNote', 'item']);
+  assert.deepEqual(Object.keys(res.body.claim), ['id', 'status', 'requestedAt', 'decidedAt', 'decisionNote', 'resolution', 'item']);
+  assert.equal(res.body.claim.resolution, null);
   assert.equal(res.body.claim.status, 'PENDING');
   assert.deepEqual(res.body.claim.item, { id: String(item._id), name: 'Black backpack', category: 'BAGS', categoryLabel: 'Bags', roomBuilding: 'A' });
   const [stored] = state.claims;
@@ -273,14 +284,20 @@ test('a second pending claim on the same item is 409; resubmitting after rejecti
 test('My Claims lists only my own claims within retention, with an optional status filter', async (t) => {
   const { s1, item, claim1, claim2, pending, users } = world();
   const rejected = pending(s1, { status: 'REJECTED', resolution: 'STAFF_DECISION', decidedBy: WORKER_A._id, decidedAt: new Date(), decisionNote: 'No match' });
+  const outbid = pending(s1, { status: 'REJECTED', resolution: 'ITEM_CLAIMED_BY_ANOTHER', decidedBy: WORKER_A._id, decidedAt: new Date() });
   const expired = pending(s1, { retainUntil: PAST });
-  setup(t, { items: [item], claims: [claim1, claim2, rejected, expired], users });
+  setup(t, { items: [item], claims: [claim1, claim2, rejected, outbid, expired], users });
   const all = await call(listMyClaims, { user: s1 });
-  assert.equal(all.body.total, 2);
-  assert.deepEqual(all.body.claims.map((c) => c.id).sort(), [String(claim1._id), String(rejected._id)].sort());
+  assert.equal(all.body.total, 3);
+  assert.deepEqual(all.body.claims.map((c) => c.id).sort(), [String(claim1._id), String(rejected._id), String(outbid._id)].sort());
   assert.equal(all.body.claims.find((c) => c.id === String(rejected._id)).decisionNote, 'No match');
+  const byId = Object.fromEntries(all.body.claims.map((c) => [c.id, c]));
+  assert.equal(byId[String(claim1._id)].resolution, null);
+  assert.equal(byId[String(rejected._id)].resolution, 'STAFF_DECISION');
+  assert.equal(byId[String(outbid._id)].resolution, 'ITEM_CLAIMED_BY_ANOTHER');
+  for (const claim of all.body.claims) assert.equal('decidedBy' in claim, false);
   const onlyRejected = await call(listMyClaims, { user: s1, query: { status: 'REJECTED' } });
-  assert.equal(onlyRejected.body.total, 1);
+  assert.equal(onlyRejected.body.total, 2);
   const bad = await call(listMyClaims, { user: s1, query: { status: 'EXPIRED' } });
   assert.equal(bad.body.code, 'INVALID_QUERY');
 });
@@ -339,8 +356,9 @@ test('accepting claims the item for the stored student, accepts the claim and re
   assert.equal(res.body.claim.decisionNote, 'Verified student card');
   assert.deepEqual(res.body.claim.decidedBy, { id: String(WORKER_A._id), fullName: 'Hisham Fouad' });
   assert.equal(res.body.item.status, 'CLAIMED');
-  assert.deepEqual(res.body.item.claimedBy, { id: String(s1._id), fullName: null, studentId: '61-2436' });
-  assert.equal(res.body.item.handedOverBy.id, String(WORKER_A._id));
+  assert.deepEqual(res.body.item.claimedBy, { id: String(s1._id), fullName: 'Student 1', studentId: '61-2436' });
+  assert.deepEqual(res.body.item.handedOverBy, { id: String(WORKER_A._id), fullName: 'Hisham Fouad' });
+  assert.deepEqual(res.body.item.registeredBy, { id: String(WORKER_A._id), fullName: 'Hisham Fouad' });
   assert.ok(res.body.item.collectedAt instanceof Date);
   assert.deepEqual(res.body.resolvedClaims, [{ id: String(claim2._id), status: 'REJECTED', resolution: 'ITEM_CLAIMED_BY_ANOTHER' }]);
 
