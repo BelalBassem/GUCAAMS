@@ -390,3 +390,33 @@ test('a Coordinator reads every claim but cannot accept or reject', async ({ pag
   await expect(page.getByRole('button', { name: 'Accept' })).toHaveCount(0)
   expect(sent.filter((request) => request.method === 'POST')).toHaveLength(0)
 })
+
+// ---- Filters: dates typed key by key, and an active filter's option list
+
+test('a date typed key by key reaches the filter only once complete, and Clear all empties it', async ({ page }) => {
+  const sent = await setup(page, { user: student, access: STUDENT, studentItems: [studentItem(1)] })
+  await page.goto('/lost-found/browse')
+  const input = page.getByLabel('Lost on')
+  await expect(page.getByText('Found item 1')).toBeVisible()
+  await input.focus()
+  // Typing the year digit by digit makes the browser report 0002-, 0020-, 0202- first.
+  for (const key of '12012026') await page.keyboard.type(key)
+  await expect(input).toHaveValue('2026-12-01')
+  await expect(page).toHaveURL(/dateLost=2026-12-01/)
+  expect(sent.filter((request) => request.query.dateLost && request.query.dateLost !== '2026-12-01')).toEqual([])
+
+  await page.getByRole('search').getByRole('button', { name: 'Clear all' }).click()
+  await expect(input).toHaveValue('')
+  await expect(page).not.toHaveURL(/dateLost/)
+})
+
+test("an active filter's options stay readable (dark text on the white list)", async ({ page }) => {
+  await setup(page, { user: student, access: STUDENT, studentItems: [studentItem(1)] })
+  await page.goto('/lost-found/browse')
+  const select = page.getByRole('combobox', { name: 'Category' })
+  await select.selectOption('BAGS')
+  await expect(page).toHaveURL(/category=BAGS/)
+  const colours = await select.evaluate((element) => ({ option: getComputedStyle(element.options[1]).color, background: getComputedStyle(element.options[1]).backgroundColor }))
+  expect(colours.option).not.toBe('rgb(255, 255, 255)')
+  expect(colours.background).toBe('rgb(255, 255, 255)')
+})

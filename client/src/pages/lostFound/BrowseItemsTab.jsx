@@ -4,7 +4,7 @@ import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Button from '../../components/ui/Button.jsx'
-import Input from '../../components/ui/Input.jsx'
+import DateFilterInput from '../../components/DateFilterInput.jsx'
 import { LOST_FOUND_KEY } from '../../hooks/useLostFoundAccess.js'
 import { useTablePageSize } from '../../hooks/useTablePageSize.js'
 import { getAvailableItems } from '../../services/lostFoundService.js'
@@ -103,7 +103,7 @@ export default function BrowseItemsTab({ access }) {
         <label className="flex items-center gap-2">
           <span className="text-small font-medium text-ink">Lost on</span>
           <span className="w-38">
-            <Input size="sm" type="date" max={today} invalid={!validDate} value={filters.dateLost ?? ''} onChange={(event) => setFilters({ dateLost: event.target.value })} />
+            <DateFilterInput size="sm" max={today} invalid={!validDate} value={filters.dateLost ?? ''} onChange={(dateLost) => setFilters({ dateLost })} />
           </span>
         </label>
       </FilterBar>
