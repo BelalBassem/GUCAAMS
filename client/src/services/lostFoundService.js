@@ -94,6 +94,42 @@ export async function getStaffItems(params = {}) {
   }
 }
 
+// ---- Staff: claim decisions
+
+// GET /lost-found/staff/claims (a worker: own building; a Coordinator: all four, read-only)
+// Query:    status (PENDING | ACCEPTED | REJECTED; the server defaults to PENDING),
+//   itemId, search (student ID, student name, item name or reference),
+//   building (Coordinator only), page, limit <= 100
+// Response: { claims: [staffClaim], page, limit, total }, newest first
+// Errors:   400 INVALID_QUERY; 403 FORBIDDEN; 403 WRONG_BUILDING
+export async function getStaffClaims(params = {}) {
+  const { data } = await apiClient.get('/lost-found/staff/claims', { params: queryParams(params) })
+  return { claims: (data.claims ?? []).map(toStaffClaim), page: data.page, limit: data.limit, total: data.total ?? 0 }
+}
+
+// POST /lost-found/staff/claims/:id/accept (only the worker of the claim's building,
+// after checking ownership in person and handing the item over)
+// Request:  { note? (<= 500) }
+// Response: { claim: staffClaim (ACCEPTED), item: staffItem (CLAIMED, with claimedBy and
+//   collection details), resolvedClaims: [{ id, status: 'REJECTED', resolution:
+//   'ITEM_CLAIMED_BY_ANOTHER' }] } (the other pending claims, rejected in the same transaction)
+// Errors:   400 INVALID_ID/INVALID_REQUEST; 403 NOT_LOST_FOUND_STAFF (also every
+//   Coordinator), WRONG_BUILDING; 404 CLAIM_NOT_FOUND; 409 CLAIM_NOT_PENDING,
+//   ITEM_NOT_AVAILABLE, ITEM_RETENTION_ENDED
+export async function acceptClaim(claimId, note) {
+  const { data } = await apiClient.post(`/lost-found/staff/claims/${encodeURIComponent(claimId)}/accept`, note ? { note } : {})
+  return { claim: toStaffClaim(data.claim), item: toStaffItem(data.item), resolvedClaims: data.resolvedClaims ?? [] }
+}
+
+// POST /lost-found/staff/claims/:id/reject (only the worker of the claim's building)
+// Request:  { note? (<= 500) }
+// Response: { claim: staffClaim (REJECTED) }. The item stays FOUND and listed.
+// Errors:   as accept, without ITEM_NOT_AVAILABLE
+export async function rejectClaim(claimId, note) {
+  const { data } = await apiClient.post(`/lost-found/staff/claims/${encodeURIComponent(claimId)}/reject`, note ? { note } : {})
+  return { claim: toStaffClaim(data.claim) }
+}
+
 // GET /lost-found/staff/items/:id
 // Response: { item: staffItem, claims: [staffClaim] } (every retained claim, newest first)
 // Errors:   400 INVALID_ID; 404 ITEM_NOT_FOUND (also for an item of a building the

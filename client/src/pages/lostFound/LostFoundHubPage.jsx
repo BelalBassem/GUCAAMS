@@ -15,6 +15,7 @@ import { landingPathFor } from '../../utils/roles.js'
 import BrowseItemsTab from './BrowseItemsTab.jsx'
 import InventoryTab from './InventoryTab.jsx'
 import MyClaimsTab from './MyClaimsTab.jsx'
+import StaffClaimsTab from './StaffClaimsTab.jsx'
 
 // Lost & Found Hub (Sprint 3, frontend: Mariam, backend: Habiba). One page for
 // students, the Staff member running each building's Lost & Found room and
@@ -27,6 +28,7 @@ const PANELS = {
   [LOST_FOUND_TABS.BROWSE]: BrowseItemsTab,
   [LOST_FOUND_TABS.MY_CLAIMS]: MyClaimsTab,
   [LOST_FOUND_TABS.INVENTORY]: InventoryTab,
+  [LOST_FOUND_TABS.CLAIMS]: StaffClaimsTab,
 }
 
 // The header's badge and facts for this user.

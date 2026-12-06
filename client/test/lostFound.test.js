@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   EMPTY_ITEM_FORM, ITEM_LIMITS, LOST_FOUND_TABS, buildingList, cairoToday, canManageBuilding, dateOnlyAsLocal, hasLostFoundAccess,
   hubTabsFor, isDateOnly, isReadOnlyViewer, itemPayload, toAccess, toStaffClaim, toStaffItem, validateItemForm,
-  claimAvailability, toMyClaim, toStudentItem,
+  canDecideClaim, claimAvailability, toMyClaim, toStudentItem,
 } from '../src/utils/lostFound.js'
 import { LOST_ITEM_STATUS, statusMeta } from '../src/utils/statuses.js'
 import { appLinkFor, sidebarFor } from '../src/routes/routeConfig.js'
@@ -236,4 +236,16 @@ test('Request claim is offered only when the student may claim and has no pendin
   assert.equal(claimAvailability(student, { myClaim: { status: 'PENDING' } }).allowed, false)
   assert.equal(claimAvailability(toAccess(me({ canBrowse: true, canClaim: false })), { myClaim: null }).allowed, false)
   assert.equal(claimAvailability(toAccess(me({ inventoryBuildings: BUILDINGS })), { myClaim: null }).allowed, false)
+})
+
+// ---- Commit 4: claim decisions
+
+test("only the claim's own building worker may decide it, and only while pending", () => {
+  const workerB = toAccess(me({ canRegister: true, canDecide: true, inventoryBuildings: ['B'] }, { building: 'B' }))
+  const coordinator = toAccess(me({ inventoryBuildings: BUILDINGS }))
+  assert.equal(canDecideClaim(workerB, { status: 'PENDING', building: 'B' }), true)
+  assert.equal(canDecideClaim(workerB, { status: 'PENDING', building: 'A' }), false)
+  assert.equal(canDecideClaim(workerB, { status: 'ACCEPTED', building: 'B' }), false)
+  assert.equal(canDecideClaim(workerB, { status: 'REJECTED', building: 'B' }), false)
+  for (const building of BUILDINGS) assert.equal(canDecideClaim(coordinator, { status: 'PENDING', building }), false)
 })

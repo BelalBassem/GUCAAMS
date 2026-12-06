@@ -39,7 +39,7 @@ const pendingClaim = (item) => ({
 })
 
 // Signs in as `user` and answers the API. Returns the requests sent, by path.
-async function setup(page, { user, access, items = [], claims = {}, studentItems = [], myClaims = [] }) {
+async function setup(page, { user, access, items = [], claims = {}, studentItems = [], myClaims = [], staffClaims = [] }) {
   const sent = []
   await page.addInitScript((session) => sessionStorage.setItem('acl.session', JSON.stringify(session)), { token: 'browser-test-token', user })
   await page.route('**/api/**', async (route) => {
@@ -62,6 +62,29 @@ async function setup(page, { user, access, items = [], claims = {}, studentItems
     if (detail) {
       const item = items.find((entry) => entry.id === detail[1])
       return item ? json({ item, claims: claims[item.id] ?? [] }) : json({ error: 'Item not found', code: 'ITEM_NOT_FOUND' }, 404)
+    }
+    if (path === '/lost-found/staff/claims') {
+      const status = url.searchParams.get('status') || 'PENDING'
+      const building = url.searchParams.get('building')
+      const shown = staffClaims.filter((claim) => claim.status === status && (!building || claim.building === building))
+      return json({ claims: shown, page: 1, limit: Number(url.searchParams.get('limit')) || 20, total: shown.length })
+    }
+    const decision = path.match(/^\/lost-found\/staff\/claims\/([a-f0-9]{24})\/(accept|reject)$/)
+    if (decision && method === 'POST') {
+      const claim = staffClaims.find((entry) => entry.id === decision[1])
+      const note = request.postDataJSON()?.note ?? null
+      const decided = { decidedBy: { id: user.id, fullName: user.fullName }, decidedAt: '2026-12-06T12:00:00.000Z' }
+      if (decision[2] === 'reject') {
+        Object.assign(claim, { status: 'REJECTED', resolution: 'STAFF_DECISION', decisionNote: note, ...decided })
+        return json({ claim })
+      }
+      Object.assign(claim, { status: 'ACCEPTED', resolution: 'STAFF_DECISION', decisionNote: note, ...decided })
+      const others = staffClaims.filter((entry) => entry.item.id === claim.item.id && entry.status === 'PENDING')
+      for (const other of others) Object.assign(other, { status: 'REJECTED', resolution: 'ITEM_CLAIMED_BY_ANOTHER', ...decided })
+      const item = items.find((entry) => entry.id === claim.item.id)
+      Object.assign(item, { status: 'CLAIMED', claimedBy: { id: claim.student.id, fullName: claim.student.fullName, studentId: claim.student.studentId }, collectedAt: decided.decidedAt, handedOverBy: decided.decidedBy, pendingClaimCount: 0 })
+      claim.item.status = 'CLAIMED'
+      return json({ claim, item, resolvedClaims: others.map((other) => ({ id: other.id, status: 'REJECTED', resolution: 'ITEM_CLAIMED_BY_ANOTHER' })) })
     }
     if (path === '/lost-found/items' && method === 'GET') {
       const building = url.searchParams.get('building')
@@ -268,4 +291,102 @@ test('a claimed item opened later says it is no longer listed', async ({ page })
   await page.goto(`/lost-found/items/${id(299)}`)
   await expect(page.getByText('This item is no longer listed')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Go to My claims' })).toBeVisible()
+})
+
+// ---- Claim decisions
+
+const claimOn = (item, number, student, overrides = {}) => ({
+  id: id(500 + number), status: 'PENDING', resolution: null, building: item.roomBuilding, requestedAt: `2026-12-06T0${number}:00:00.000Z`,
+  student, item: { id: item.id, name: item.name, category: item.category, inventoryReference: item.inventoryReference, status: item.status },
+  decidedBy: null, decidedAt: null, decisionNote: null, ...overrides,
+})
+const malak = { id: id(9), fullName: 'Malak Hany', email: 'malak.hany@student.guc.edu.eg', studentId: '58-4321' }
+const omar = { id: id(10), fullName: 'Omar Said', email: 'omar.said@student.guc.edu.eg', studentId: '58-9876' }
+
+test('a worker accepts a claim only after the in-person checks; competing claims are resolved', async ({ page }) => {
+  const item = staffItem(7, { pendingClaimCount: 2, hasPendingClaims: true })
+  const staffClaims = [claimOn(item, 2, malak), claimOn(item, 1, omar)]
+  const sent = await setup(page, { user: worker, access: WORKER_B, items: [item], staffClaims, claims: { [item.id]: staffClaims } })
+  await page.goto('/lost-found/claims')
+
+  await expect(page.getByText('2 pending claims in Building B')).toBeVisible()
+  // Clickable rows have the link role (DataTable), named by rowLabel.
+  await page.getByRole('link', { name: /claimed by Malak Hany/ }).getByRole('button', { name: 'Accept' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Hand B7 over to Malak Hany?' })
+  await expect(dialog).toContainText('58-4321')
+  const confirm = dialog.getByRole('button', { name: /Accept and hand over/ })
+  await expect(confirm).toBeDisabled()
+  await dialog.getByLabel('The student is here in person at this Lost & Found room.').check()
+  await dialog.getByLabel('I have verified that the item belongs to this student.').check()
+  await expect(confirm).toBeDisabled()
+  await dialog.getByLabel('I am handing the item over to the student now.').check()
+  await dialog.getByLabel('Note').fill('Matched the scratch on the lid')
+  await confirm.click()
+
+  await expect(page.getByText('B7 handed over to Malak Hany')).toBeVisible()
+  await expect(page.getByText('1 other pending claim on this item was rejected automatically.')).toBeVisible()
+  const accept = sent.find((request) => request.method === 'POST')
+  expect(accept.path).toBe(`/lost-found/staff/claims/${staffClaims[0].id}/accept`)
+  expect(accept.body).toEqual({ note: 'Matched the scratch on the lid' })
+  await expect(page.getByText('No pending claims')).toBeVisible()
+
+  // The item shows as Claimed, with its collector, once the server said so.
+  await page.getByRole('link', { name: 'Inventory' }).click()
+  await page.getByRole('link', { name: /Open B7/ }).click()
+  await expect(page.getByRole('heading', { name: /Item 7/ })).toContainText('Claimed')
+  await expect(page.getByRole('heading', { name: 'Collection' })).toBeVisible()
+  await expect(page.getByText('The item was handed to another claimant')).toBeVisible()
+})
+
+test('a worker rejects a claim with a note and the item stays Found', async ({ page }) => {
+  const item = staffItem(7, { pendingClaimCount: 1, hasPendingClaims: true })
+  const staffClaims = [claimOn(item, 1, omar)]
+  const sent = await setup(page, { user: worker, access: WORKER_B, items: [item], staffClaims, claims: { [item.id]: staffClaims } })
+  await page.goto(`/lost-found/items/${item.id}`)
+
+  await page.getByRole('button', { name: 'Reject' }).click()
+  const dialog = page.getByRole('dialog', { name: "Reject Omar Said's claim?" })
+  await dialog.getByLabel('Note').fill('Could not describe the item')
+  await dialog.getByRole('button', { name: /Reject claim/ }).click()
+
+  await expect(page.getByText('Claim rejected')).toBeVisible()
+  expect(sent.find((request) => request.method === 'POST').body).toEqual({ note: 'Could not describe the item' })
+  await expect(page.getByRole('heading', { name: /Item 7/ })).toContainText('Found')
+  await expect(page.getByRole('button', { name: 'Accept' })).toHaveCount(0)
+})
+
+test("a refused acceptance shows the server's reason and nothing changes", async ({ page }) => {
+  const item = staffItem(7, { pendingClaimCount: 1 })
+  const staffClaims = [claimOn(item, 1, malak)]
+  await setup(page, { user: worker, access: WORKER_B, items: [item], staffClaims })
+  await page.route('**/api/lost-found/staff/claims/*/accept', (route) => route.fulfill({ status: 409, json: { error: 'This item has already been claimed', code: 'ITEM_NOT_AVAILABLE' } }))
+  await page.goto('/lost-found/claims')
+  await page.getByRole('button', { name: 'Accept' }).click()
+  const dialog = page.getByRole('dialog')
+  for (const label of ['The student is here in person at this Lost & Found room.', 'I have verified that the item belongs to this student.', 'I am handing the item over to the student now.']) await dialog.getByLabel(label).check()
+  await dialog.getByRole('button', { name: /Accept and hand over/ }).click()
+  await expect(dialog.getByRole('alert')).toContainText('This item has already been claimed')
+  await expect(page.getByText(/handed over to/)).toHaveCount(0)
+})
+
+test('a Coordinator reads every claim but cannot accept or reject', async ({ page }) => {
+  const itemB = staffItem(7)
+  const itemA = staffItem(3, { roomBuilding: 'A', inventoryReference: 'A3' })
+  const staffClaims = [claimOn(itemB, 1, malak), claimOn(itemA, 2, omar, { building: 'A' })]
+  const sent = await setup(page, { user: coordinator, access: COORDINATOR, items: [itemB, itemA], staffClaims, claims: { [itemB.id]: [staffClaims[0]] } })
+  await page.goto('/lost-found/claims')
+
+  await expect(page.getByText('2 pending claims in the Lost & Found rooms')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Reject' })).toHaveCount(0)
+  await expect(page.getByText('Awaiting the room staff').first()).toBeVisible()
+
+  await page.getByRole('combobox', { name: 'Room' }).selectOption('A')
+  await expect.poll(() => sent.some((request) => request.path === '/lost-found/staff/claims' && request.query.building === 'A')).toBe(true)
+  await expect(page.getByText('Malak Hany')).toHaveCount(0)
+
+  await page.goto(`/lost-found/items/${itemB.id}`)
+  await expect(page.getByText('Only the Building B Lost & Found staff can accept or reject these claims.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  expect(sent.filter((request) => request.method === 'POST')).toHaveLength(0)
 })

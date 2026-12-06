@@ -209,6 +209,22 @@ export function claimAvailability(access, item) {
   return { allowed: true }
 }
 
+// ---- Claim decisions (POST /lost-found/staff/claims/:id/accept | reject)
+export const DECISION_NOTE_LIMIT = 500
+export const CLAIM_DECISIONS = { ACCEPT: 'accept', REJECT: 'reject' }
+
+// The three things a worker confirms before accepting: acceptance hands the
+// item over for good, so it happens only in person.
+export const ACCEPT_CHECKLIST = [
+  { key: 'visited', label: 'The student is here in person at this Lost & Found room.' },
+  { key: 'verified', label: 'I have verified that the item belongs to this student.' },
+  { key: 'handedOver', label: 'I am handing the item over to the student now.' },
+]
+
+// Whether this account may accept or reject this claim: a PENDING claim of
+// the worker's own building. Coordinators never may.
+export const canDecideClaim = (access, claim) => claim?.status === 'PENDING' && canManageBuilding(access, claim.building)
+
 // ---- Register Item form (POST /lost-found/items)
 // The server's limits (server/controllers/lostItemController.js registerSchema).
 export const ITEM_LIMITS = { name: 100, description: 1000, locationDetails: 300 }

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import DataTable from '../../components/DataTable.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -12,13 +13,15 @@ import Detail from '../../components/ui/Detail.jsx'
 import { LOST_FOUND_KEY } from '../../hooks/useLostFoundAccess.js'
 import { getStaffItem } from '../../services/lostFoundService.js'
 import { formatDate, formatDateTime } from '../../utils/formatters.js'
-import { CLAIM_RESOLUTION_LABELS, buildingLabel, canManageBuilding, dateOnlyAsLocal } from '../../utils/lostFound.js'
+import { CLAIM_DECISIONS, CLAIM_RESOLUTION_LABELS, buildingLabel, canDecideClaim, canManageBuilding, dateOnlyAsLocal } from '../../utils/lostFound.js'
 import { LOST_ITEM_CLAIM_STATUS, LOST_ITEM_STATUS } from '../../utils/statuses.js'
+import ClaimDecisionDialog from './ClaimDecisionDialog.jsx'
 
 // One item for its building's worker or a Coordinator
 // (GET /lost-found/staff/items/:id): the inventory reference, the record the
 // server keeps, collection details once claimed, and every claim on it.
 export default function StaffItemDetail({ itemId, access, back }) {
+  const [deciding, setDeciding] = useState(null)
   const query = useQuery({
     queryKey: [LOST_FOUND_KEY, 'staff-item', itemId],
     queryFn: () => getStaffItem(itemId),
@@ -96,6 +99,27 @@ export default function StaffItemDetail({ itemId, access, back }) {
           <span className="text-ink-muted">Awaiting decision</span>
         ),
     },
+    ...(claims.some((claim) => canDecideClaim(access, claim))
+      ? [
+          {
+            key: 'actions',
+            header: 'Actions',
+            srOnly: true,
+            align: 'right',
+            render: (row) =>
+              canDecideClaim(access, row) ? (
+                <span className="inline-flex gap-2">
+                  <Button size="sm" variant="danger-quiet" onClick={() => setDeciding({ decision: CLAIM_DECISIONS.REJECT, claim: row })}>
+                    Reject
+                  </Button>
+                  <Button size="sm" variant="dark" icon="check" onClick={() => setDeciding({ decision: CLAIM_DECISIONS.ACCEPT, claim: row })}>
+                    Accept
+                  </Button>
+                </span>
+              ) : null,
+          },
+        ]
+      : []),
   ]
 
   return (
@@ -167,6 +191,7 @@ export default function StaffItemDetail({ itemId, access, back }) {
           empty={{ icon: 'inbox', title: 'No claims yet.', description: 'Claims appear here when students request this item.' }}
         />
       </section>
+      {deciding ? <ClaimDecisionDialog decision={deciding.decision} claim={deciding.claim} onClose={() => setDeciding(null)} /> : null}
     </>
   )
 }
