@@ -1,6 +1,6 @@
 import { useDeferredValue, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import DataTable from '../../components/DataTable.jsx'
 import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
@@ -155,6 +155,7 @@ function SlotChooser({ today, chosen, initialDate, initialSlot, onShow, onBackTo
 
 export default function RoomFinderPage() {
   const [params, setParams] = useSearchParams()
+  const navigate = useNavigate()
   const chosenDate = params.get('date') ?? ''
   const chosenSlot = Number(params.get('slot')) || null
   const chosen = Boolean(chosenDate && chosenSlot)
@@ -266,6 +267,8 @@ export default function RoomFinderPage() {
         columns={COLUMNS}
         rows={rows}
         rowKey={(room) => room.id}
+        onRowClick={(room) => navigate(`/rooms/${room.id}`)}
+        rowLabel={(room) => `Open ${room.location}`}
         loading={query.isPending}
         error={query.error}
         onRetry={query.refetch}

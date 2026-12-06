@@ -47,6 +47,17 @@ export function toDayKey(day) {
   return DAYS.find((d) => d.label.toLowerCase() === name)?.key ?? String(day).toUpperCase()
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// "Mon 7 Dec 2026" from a server date ('2026-12-07') and its day key ('MON'),
+// read as written so the browser's time zone can never shift the day.
+export function serverDateLabel(date, day) {
+  const [year, month, dayOfMonth] = String(date ?? '').split('-').map(Number)
+  if (!year || !month || !dayOfMonth) return date ?? 'Unavailable'
+  const short = DAYS.find((d) => d.key === day)?.short
+  return [short, dayOfMonth, MONTHS[month - 1], year].filter(Boolean).join(' ')
+}
+
 // ROLES.COORDINATOR from 'coordinator'.
 function toRole(role) {
   if (!role) return null
