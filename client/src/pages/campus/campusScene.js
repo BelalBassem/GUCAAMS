@@ -1,79 +1,8 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import map from './campusGeometry.json'
-import { buildings, campusWing, placesOnFloor } from './campusFloors.js'
-
-const STOREY = 3.9
-const HUB = [-120, 133]
-const footprints = new Map(map.buildings.map(([, name, height, rings]) => [name === 'Admissions Office' ? 'admission' : name, { height, rings }]))
-
-// North-up positions within the mapped wings, estimated from the marked aerial views.
-const verticalFeatures = {
-  B2: [.22,.5], B3: [.52,.5], B4: [.64,.6], B5: [.7,.5],
-  C1: [.35,.35], C2: [.75,.32,.3,.72], C3: [.35,.75], C4: [.65,.38],
-  C5: [.43,.2,.22,.65], C6: [.35,.35,.7,.45], C7: [.52,.64],
-  D1: [.58,.16], D3: [.62,.24], D4: [.52,.55], D5: [.72,.45], D7: [.72,.42],
-}
-const liftFeatures = { C3: [.45,.25], C6: [.38,.48] }
-const entrances = {
-  B1: [0,.45,1,.6], B2: [.6,0,.7,1], B3: [0,.5,1,.5], B4: [.54,0,.62,1],
-  B5: [0,.5,1,.5], B7: [1,.57], C1: [0,.3,1,.5], C2: [.65,0,1,.5,.62,1],
-  C3: [0,.56,1,.45], C4: [.54,1], C5: [1,.42], C6: [.64,0], C7: [1,.72],
-  D1: [1,.48], D2: [.6,0,.6,1], D3: [0,.5], D4: [.65,1], D5: [.55,1], D6: [1,.72], D7: [.66,0],
-}
-
-function bounds(points) {
-  const x = points.map((point) => point[0])
-  const z = points.map((point) => point[1])
-  return [Math.min(...x), Math.min(...z), Math.max(...x), Math.max(...z)]
-}
-
-function center(points) {
-  const [x0, z0, x1, z1] = bounds(points)
-  return [(x0 + x1) / 2, (z0 + z1) / 2]
-}
-
-function pointInRing(x, z, ring) {
-  let inside = false
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [ax, az] = ring[i], [bx, bz] = ring[j]
-    if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) inside = !inside
-  }
-  return inside
-}
-
-function insideRings(x, z, rings) {
-  return pointInRing(x, z, rings[0]) && !rings.slice(1).some((ring) => pointInRing(x, z, ring))
-}
-
-// Find a usable rectangle within each wing (and within its half for A2/A6).
-function roomEnvelope(rings, section) {
-  const [x0, z0, x1, z1] = bounds(rings[0])
-  const mid = (z0 + z1) / 2
-  const north = section === 'A6' ? mid : z0
-  const south = section === 'A2' ? mid : z1
-  const size = 15
-  const dx = (x1 - x0) / size, dz = (south - north) / size
-  const grid = Array.from({ length: size }, (_, r) => Array.from({ length: size }, (_, c) =>
-    [0.02, .5, .98].every((px) => [0.02, .5, .98].every((pz) => insideRings(x0 + (c + px) * dx, north + (r + pz) * dz, rings)))))
-  let best = [0, 0, 0, 0], score = 0
-  for (let r = 0; r < size; r++) {
-    const possible = Array(size).fill(true)
-    for (let end = r; end < size; end++) {
-      let start = 0
-      for (let c = 0; c < size; c++) {
-        possible[c] &&= grid[end][c]
-        if (!possible[c]) start = c + 1
-        const current = (end - r + 1) * (c - start + 1)
-        if (current > score) {
-          best = [start, r, c + 1, end + 1]
-          score = current
-        }
-      }
-    }
-  }
-  return [x0 + best[0] * dx, north + best[1] * dz, x0 + best[2] * dx, north + best[3] * dz]
-}
+import { map, STOREY, footprints, entrances, bounds, center, pointInRing, hubRing } from './campusSite.js'
+import { floorLayout } from './campusInterior.js'
+import { campusComplex, campusComplexes, campusWing, wingsInComplex } from './campusFloors.js'
 
 function outline(rings) {
   const path = (ring, target) => {
@@ -86,12 +15,12 @@ function outline(rings) {
   return shape
 }
 
-export function createCampusScene(canvas, view, endpoints, onBuilding) {
+export function createCampusScene(canvas, view, endpoints, route, activeStep, onBuilding) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.outputColorSpace = THREE.SRGBColorSpace
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color('#e9edef')
+  scene.background = new THREE.Color('#d5dcd1')
   scene.add(new THREE.HemisphereLight(0xffffff, 0xaab3bc, 2.2))
   const sun = new THREE.DirectionalLight(0xfff3df, 1.6)
   sun.position.set(-140, 320, -210)
@@ -99,15 +28,18 @@ export function createCampusScene(canvas, view, endpoints, onBuilding) {
   const camera = new THREE.OrthographicCamera(-400, 400, 300, -300, 1, 3000)
   const controls = new OrbitControls(camera, canvas)
   controls.maxPolarAngle = Math.PI / 2.04
-  controls.minZoom = .7
+  controls.enablePan = false
+  controls.minZoom = 1
   controls.maxZoom = 4
   const picks = []
   const materials = new Map()
   const labels = []
   const arrows = []
   const b = view?.building
-  const rooms = b ? placesOnFloor(b, view.level) : []
-  const active = footprints.get(b)
+  const wings = b ? wingsInComplex(b) : []
+  const focused = wings.map((wing) => footprints.get(wing)).filter(Boolean)
+  const cutaway = focused.length > 0 && view.level != null
+  const massing = { A: '#d1d8bd', B: '#b9c8dc', C: '#b7d0c5', D: '#c6c1d4', G: '#d0bec2', N: '#d0bec2' }
   const box = (x, z, width, depth, height, y, color) => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material(color))
     mesh.position.set(x, y + height / 2, z)
@@ -139,7 +71,7 @@ export function createCampusScene(canvas, view, endpoints, onBuilding) {
     ctx.fillStyle = '#ffffff'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.font = '600 31px system-ui'
+    ctx.font = `600 ${text.length <= 2 ? 56 : 34}px system-ui`
     ctx.fillText(text, 128, 32, 236)
     const texture = new THREE.CanvasTexture(tag)
     texture.colorSpace = THREE.SRGBColorSpace
@@ -150,7 +82,6 @@ export function createCampusScene(canvas, view, endpoints, onBuilding) {
     scene.add(sprite)
     labels.push(sprite)
   }
-  const hubRing = map.land.find(([kind, ring]) => kind === 'green' && Math.hypot(...center(ring).map((v, i) => v - HUB[i])) < 12)?.[1]
   const selectionColor = (id, building) => {
     const roles = Object.entries(endpoints).filter(([, place]) => place && (id ? place.id === id : campusWing(place.building) === building))
     return roles.length === 2 ? '#ae654a' : roles[0]?.[0] === 'to' ? '#df8055' : roles.length ? '#628998' : null
@@ -203,9 +134,11 @@ export function createCampusScene(canvas, view, endpoints, onBuilding) {
     }
     for (const [, name, height, rings] of map.buildings) {
       const key = name === 'Admissions Office' ? 'admission' : name
-      const mesh = surface(rings, selectionColor(null, key) || (name ? '#eee4d0' : '#d4d9d4'), 0, height)
-      if (buildings.includes(key)) {
-        mesh.userData.building = key
+      const complex = campusComplex(key)
+      const color = complex === b ? '#d9976e' : (massing[complex] ?? (name ? '#eee4d0' : '#d4d9d4'))
+      const mesh = surface(rings, color, 0, height)
+      if (campusComplexes.includes(complex)) {
+        mesh.userData.building = complex
         picks.push(mesh)
       }
       const [x0,z0,x1,z1] = bounds(rings[0])
@@ -217,63 +150,151 @@ export function createCampusScene(canvas, view, endpoints, onBuilding) {
         arrows.push(arrow)
       }
       if (['A','B1','C1','D1','G','N','Admissions Office'].includes(name)) {
-        label(name.length === 2 && /[BCD]/.test(name) ? name[0] : name === 'Admissions Office' ? 'Admissions' : name, ...center(rings[0]), height + 4, 22)
+        label(name.length === 2 && /[BCD]/.test(name) ? name[0] : name === 'Admissions Office' ? 'Admissions' : name, ...center(rings[0]), height + 4, 29)
       }
     }
   }
 
-  function interior() {
-    surface(active.rings, view.level < 0 ? '#d5dfe4' : '#e0dccf', -.42, .42)
-    const sections = Map.groupBy(rooms, (room) => room.building)
-    for (const [section, members] of sections) {
-      const [x0,z0,x1,z1] = roomEnvelope(active.rings, section)
-      const w = x1-x0, d = z1-z0
-      const vertical = b === 'C5' || (!['C2','C4'].includes(b) && d > w)
-      const length = vertical ? d : w
-      const depth = vertical ? w : d
-      const world = (u,v) => vertical ? [x0+v,z0+u] : [x0+u,z0+v]
-      const corridor = Math.min(depth*.32, 3.5)
-      const bank = (depth-corridor)/2
-      const count = Math.ceil(members.length/2)
-      const bay = length/count
-      const [cx,cz] = world(length/2,depth/2)
-      box(cx,cz,vertical ? corridor : length,vertical ? length : corridor,.08,0,'#f5eee0')
-      members.forEach((room,i) => {
-        const [x,z] = world((Math.floor(i/2)+.5)*bay, i%2 ? depth-bank/2 : bank/2)
-        const shade = selectionColor(room.id) || { LAB:'#adc5bd', LECTURE:'#dbc6a7' }[room.type] || '#c6d6da'
-        const short = Math.max(.1,bank-.36), long = Math.max(.1,bay-.36)
-        box(x,z,vertical ? short : long, vertical ? long : short, 1.08,0,shade)
-        label(room.name,x,z,1.45, Math.max(1.6, Math.min(short,long)*.88 + .8), selectionColor(room.id) ? '#a74c31' : '#374952')
-      })
+  function pinsAndRoute() {
+    if (route?.path.length) {
+      const points = route.path.map(([x,z]) => new THREE.Vector3(x,.28,z))
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i-1], b = points[i]
+        const length = a.distanceTo(b)
+        if (length < .01) continue
+        const mesh = box((a.x+b.x)/2,(a.z+b.z)/2,2.8,length+.1,.11,.20,'#c85e2c')
+        mesh.rotation.y = Math.atan2(b.x-a.x,b.z-a.z)
+      }
+      for (const point of [points[0], points.at(-1)]) {
+        box(point.x,point.z,3.5,3.5,.13,.20,'#a94a24')
+      }
     }
-    const [x0,z0,x1,z1] = bounds(active.rings[0])
-    for (const [kind,positions] of [['Stair',verticalFeatures[b] ?? []],['Lift',liftFeatures[b] ?? []]]) {
-      for (let i=0;i<positions.length;i+=2) {
-        const x = x0 + (x1-x0)*positions[i], z = z0 + (z1-z0)*positions[i+1]
-        if (kind === 'Stair') {
-          for (let j=0;j<5;j++) box(x+(j-2)*.33,z,.38,1.7,.22*(j+1),.05,'#588663')
-        } else {
-          box(x,z,1.8,1.8,1.65,.05,'#f5f8fa')
+
+    for (const [role, room] of Object.entries(endpoints)) {
+      if (!room) continue
+      const key = campusWing(room.building)
+      const wing = footprints.get(key)
+      if (!wing) continue
+      const pin = map.points[room.id] ?? floorLayout(room.building,room.level)?.rooms
+        .find(({ room: candidate }) => candidate.id === room.id)?.point ?? center(wing.rings[0])
+      const color = role === 'from' ? '#24536c' : '#a74c31'
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(2.6,16,10),material(color))
+      marker.position.set(pin[0],wing.height+2.8,pin[1])
+      scene.add(marker)
+      const alsoHere = Object.values(endpoints).filter((place) => place && campusWing(place.building) === key).length > 1
+      const spread = alsoHere ? (role === 'from' ? -13 : 13) : 0
+      label(`${role === 'from' ? 'From' : 'To'} · ${room.name}`,pin[0]+spread,pin[1]-6,wing.height+7,b ? 26 : 52,color)
+    }
+  }
+
+  function interior(wing) {
+    const active = footprints.get(wing)
+    if (!active) return
+    surface(active.rings,'#d6d8d3',-.22,.22)
+    const sections = wing === 'A' ? ['A2','A6'] : [wing]
+    for (const section of sections) {
+      const layout = floorLayout(section,view.level)
+      if (!layout) continue
+      const { world, vertical, length, depth, passage, bank, mid, stair, lift, shaftLength } = layout
+      function panel(u,v,long,wide,height,y,color) {
+        return box(...world(u,v), vertical ? wide : long, vertical ? long : wide,height,y,color)
+      }
+      panel(length/2,mid,length,passage,.05,0,'#f1eee6')
+      function wall(u0,u1,v,width = .14) {
+        if (u1-u0 > .04) panel((u0+u1)/2,v,u1-u0,width,.68,.05,'#626b6c')
+      }
+      function doorway(u,v,bay) {
+        const opening = Math.min(.92,bay*.55)
+        wall(u-bay/2,u-opening/2,v)
+        wall(u+opening/2,u+bay/2,v)
+        panel(u,v,opening,.12,.025,.055,'#bba583')
+        panel(u-opening/2,v+.24,.055,.52,.22,.075,'#bba583')
+      }
+      for (const cell of layout.rooms) {
+        const { room, u, v, bay, far, point } = cell
+        const shade = selectionColor(room.id) || { LAB:'#dee9e3', LECTURE:'#ede3d0' }[room.type] || '#e8e9e5'
+        panel(u,v,bay-.04,bank-.04,.05,0,shade)
+        wall(u-bay/2,u+bay/2,far ? depth-.08 : .08)
+        panel(u-bay/2,v,.14,bank,.68,.05,'#626b6c')
+        panel(u+bay/2,v,.14,bank,.68,.05,'#626b6c')
+        doorway(u,far ? depth-bank : bank,bay)
+        label(room.name,...point,.12,Math.max(2,Math.min(bay,bank)*.9 + .7),'#414b52')
+      }
+      if (stair) {
+        const low = stair.u-shaftLength/2
+        const width = Math.min(bank-.25,2.9)
+        const flight = (width-.23)/2
+        const tread = (shaftLength - Math.min(shaftLength*.26,1.1))/9
+        const landing = shaftLength - tread*9
+        panel(stair.u,stair.v,shaftLength,width,.06,0,'#d0cdc2')
+        panel(low+tread*9+landing/2,stair.v,landing,width,.1,.16,'#b4b4aa')
+        for (let i=0;i<9;i++) {
+          panel(low+(i+.5)*tread,stair.v-flight/2-.07,tread+.012,flight,.067,i*.022+.07,'#e0ded4')
+          panel(low+(i+.5)*tread,stair.v+flight/2+.07,tread+.012,flight,.067,(17-i)*.022+.07,'#d2d2c8')
         }
-        label(kind,x,z,2.15,3.2,kind === 'Stair' ? '#365d43' : '#43576a')
+        panel(stair.u,stair.v,shaftLength-.05,.06,.3,.14,'#777e7d')
+        wall(low,low+shaftLength,stair.v-width/2)
+        panel(low+shaftLength,stair.v,.14,width,.68,.05,'#626b6c')
+        doorway(stair.u,bank,shaftLength)
+        label('Stairs',...world(stair.u,stair.v),.66,2.8,'#444f52')
+      }
+      if (lift) {
+        const width = Math.min(bank,2.2)
+        panel(lift.u,lift.v,width,width,.06,0,'#cbd6db')
+        for (const v of [lift.v-width/2,lift.v+width/2]) wall(lift.u-width/2,lift.u+width/2,v)
+        panel(lift.u+width/2,lift.v,.14,width,.68,.05,'#626b6c')
+        doorway(lift.u,depth-bank,shaftLength)
+        label('Lift',...world(lift.u,lift.v),.15,2.8,'#444f52')
+      }
+    }
+    const steps = activeStep == null ? route?.steps ?? [] : [route?.steps[activeStep]].filter(Boolean)
+    for (const step of steps) {
+      if (step.view?.level !== view.level || step.view?.building !== b || step.section && campusWing(step.section) !== wing) continue
+      if (!step.section && wing !== wings[0]) continue
+      for (let i=1;i<step.path.length;i++) {
+        const [x0,z0] = step.path[i-1], [x1,z1] = step.path[i]
+        const length = Math.hypot(x1-x0,z1-z0)
+        const line = box((x0+x1)/2,(z0+z1)/2,.34,length+.16,.04,.10,'#b54d1e')
+        line.rotation.y = Math.atan2(x1-x0,z1-z0)
       }
     }
   }
 
-  if (active) interior()
-  else exterior()
-  const target = active ? center(active.rings[0]) : center(map.boundary)
-  const extent = active ? bounds(active.rings[0]) : bounds(map.boundary)
+  if (cutaway) wings.forEach(interior)
+  else {
+    exterior()
+    pinsAndRoute()
+  }
+  const currentStep = route?.steps[activeStep]
+  const stepWing = cutaway && currentStep?.section && currentStep.view.building === b && currentStep.view.level === view.level
+    ? footprints.get(campusWing(currentStep.section)) : null
+  const framePoints = stepWing?.rings[0] ?? (focused.length ? focused.flatMap(({ rings }) => rings[0]) : map.boundary)
+  const target = center(framePoints)
+  const extent = bounds(framePoints)
   const range = Math.max(extent[2]-extent[0],extent[3]-extent[1])
+  const worldFrame = framePoints.map(([x,z]) => new THREE.Vector3(x,0,z))
   let aspect = 1
-  function render() { renderer.render(scene,camera) }
+  function render() {
+    camera.updateMatrixWorld()
+    let half = 0
+    for (const point of worldFrame) {
+      const resolved = point.clone().applyMatrix4(camera.matrixWorldInverse)
+      half = Math.max(half,Math.abs(resolved.y),Math.abs(resolved.x)/aspect)
+    }
+    const vertical = half * (b ? 1.18 : 1.045)
+    camera.left = -vertical*aspect
+    camera.right = vertical*aspect
+    camera.top = vertical
+    camera.bottom = -vertical
+    camera.updateProjectionMatrix()
+    renderer.render(scene,camera)
+  }
   function cameraView(top) {
     controls.target.set(target[0],0,target[1])
     const distance = Math.max(range*1.1,100)
     camera.position.set(target[0]+(top ? 0 : distance*.4),distance*(top ? 1 : .78),target[1]+(top ? .01 : distance*.62))
     camera.zoom = 1
     camera.lookAt(controls.target)
-    camera.updateProjectionMatrix()
     controls.update()
     render()
   }
@@ -281,26 +302,19 @@ export function createCampusScene(canvas, view, endpoints, onBuilding) {
     const width = canvas.clientWidth, height = canvas.clientHeight
     if (!width || !height) return
     aspect = width/height
-    const half = range*(active ? .63 : .57)
-    const vertical = half/Math.min(1,aspect)
-    camera.left = -vertical*aspect
-    camera.right = vertical*aspect
-    camera.top = vertical
-    camera.bottom = -vertical
-    camera.updateProjectionMatrix()
     renderer.setSize(width,height,false)
     render()
   }
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   controls.addEventListener('change',render)
+  cameraView(!cutaway)
   resize()
-  cameraView(false)
   const ray = new THREE.Raycaster()
   let pointer
   function start(event) { pointer = [event.clientX,event.clientY] }
   function open(event) {
-    if (!pointer || b || Math.hypot(event.clientX-pointer[0],event.clientY-pointer[1]) > 5) return
+    if (!pointer || cutaway || Math.hypot(event.clientX-pointer[0],event.clientY-pointer[1]) > 5) return
     const area = canvas.getBoundingClientRect()
     ray.setFromCamera(new THREE.Vector2(2*(event.clientX-area.left)/area.width-1,1-2*(event.clientY-area.top)/area.height),camera)
     const hit = ray.intersectObjects(picks,false)[0]
@@ -310,6 +324,10 @@ export function createCampusScene(canvas, view, endpoints, onBuilding) {
   canvas.addEventListener('pointerup',open)
   return {
     cameraView,
+    zoom(factor) {
+      camera.zoom = THREE.MathUtils.clamp(camera.zoom * factor,controls.minZoom,controls.maxZoom)
+      render()
+    },
     dispose() {
       canvas.removeEventListener('pointerdown',start)
       canvas.removeEventListener('pointerup',open)

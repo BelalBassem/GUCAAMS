@@ -16,3 +16,9 @@ export function floorsFor(building) {
 export function placesOnFloor(building, level) {
   return campusPlaces.filter((place) => campusWing(place.building) === building && place.level === level)
 }
+
+export const campusComplex = (building) => /^[BCD]\d$/.test(building) ? building[0] : campusWing(building)
+export const campusComplexes = [...new Set(buildings.map(campusComplex))]
+export function wingsInComplex(building) {
+  return buildings.filter((wing) => campusComplex(wing) === building)
+}

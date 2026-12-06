@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import campusOverview from '../../assets/guc-campus-overview.jpg'
 import PageHeader from '../../components/PageHeader.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -12,7 +12,10 @@ import { SIGNPOST_PATH } from '../../routes/routeConfig.js'
 import { cn } from '../../utils/cn.js'
 import { CAMPUS_MAP_URL, campusBuildingOptions, campusMarkers, findCampusPlaces, floorLabel } from './campusPlaces.js'
 
-import { buildings, buildingName, campusWing, floorsFor, placesOnFloor } from './campusFloors.js'
+import { buildingName, campusComplex, campusComplexes, floorsFor, placesOnFloor, wingsInComplex } from './campusFloors.js'
+
+import CampusFloorPlan from './CampusFloorPlan.jsx'
+import { campusRoute } from './campusRoutes.js'
 
 const CampusModel = lazy(() => import('./CampusModel.jsx'))
 
@@ -146,12 +149,15 @@ function MapMarker({ marker, label, isDestination }) {
   )
 }
 
-function CampusOverview({ places, view, simple, onView }) {
+function CampusOverview({ places, view, route, activeStep, simple, onView }) {
   const { from, to } = places
   const [modelUnavailable, setModelUnavailable] = useState(false)
-  const rooms = view ? placesOnFloor(view.building, view.level) : []
+  const cutaway = view?.level != null
+  const wings = view ? wingsInComplex(view.building) : []
+  const levels = [...new Set(wings.flatMap(floorsFor))].sort((a, b) => a - b)
+  const rooms = cutaway ? wings.flatMap((wing) => placesOnFloor(wing, view.level)) : []
   const showModel = !simple && !modelUnavailable
-  const openBuilding = (building) => onView(building ? { building, level: 0 } : null)
+  const openBuilding = (building) => onView(building ? { building, level: null } : null)
   const [imageFailed, setImageFailed] = useState(false)
   const sharedMarker = from?.marker && from.marker === to?.marker
 
@@ -167,28 +173,30 @@ function CampusOverview({ places, view, simple, onView }) {
         <Field label="Building" className="w-44">
           {(props) => (
             <Select {...props} placeholder="Entire campus" value={view?.building ?? ''} onChange={(event) => openBuilding(event.target.value)}
-              options={buildings.map((building) => ({ value: building, label: buildingName(building) }))} />
+              options={campusComplexes.map((building) => ({ value: building, label: buildingName(building) }))} />
           )}
         </Field>
         {view ? (
           <Field label="Floor" className="w-36">
             {(props) => (
-              <Select {...props} value={String(view.level)} onChange={(event) => onView({ ...view, level: Number(event.target.value) })}
-                options={floorsFor(view.building).map((level) => ({ value: String(level), label: floorLabel(level) }))} />
+              <Select {...props} placeholder="Exterior" value={view.level == null ? '' : String(view.level)} onChange={(event) => onView({ ...view, level: event.target.value === '' ? null : Number(event.target.value) })}
+                options={levels.map((level) => ({ value: String(level), label: floorLabel(level) }))} />
             )}
           </Field>
         ) : null}
         {Object.entries(places).map(([endpoint, room]) => room ? (
-          <Button key={endpoint} size="sm" variant="ghost" onClick={() => onView(viewFor(room))}>
+          <Button key={endpoint} size="sm" variant="ghost" onClick={() => onView({ building: campusComplex(room.building), level: null })}>
             {endpoints[endpoint].label} · {room.name}
           </Button>
         ) : null)}
       </div>
       {showModel ? (
         <Suspense fallback={<p role="status" className="grid min-h-72 place-items-center text-ink-muted">Loading campus model…</p>}>
-          <CampusModel key={view ? `${view.building}:${view.level}` : 'campus'} view={view} endpoints={places}
+          <CampusModel key={view ? `${view.building}:${view.level}` : 'campus'} view={view} endpoints={places} route={route} activeStep={activeStep < 0 ? null : activeStep}
             onBuilding={openBuilding} onUnavailable={() => setModelUnavailable(true)} />
         </Suspense>
+      ) : cutaway ? (
+        <CampusFloorPlan view={view} route={route} activeStep={activeStep} />
       ) : imageFailed ? (
         <p role="status" className="grid min-h-48 place-items-center bg-surface-sunken p-6 text-center text-body text-ink-muted">Campus overview unavailable.</p>
       ) : (
@@ -205,7 +213,7 @@ function CampusOverview({ places, view, simple, onView }) {
           {to?.marker && !sharedMarker ? <MapMarker marker={to.marker} label="To" isDestination /> : null}
         </div>
       )}
-      {view ? (
+      {cutaway ? (
         <div className="border-t border-line px-4 py-3 sm:px-5">
           <h3 className="text-small font-semibold text-ink-strong">{buildingName(view.building)} · {floorLabel(view.level)}</h3>
           {rooms.length ? (
@@ -223,22 +231,54 @@ function CampusOverview({ places, view, simple, onView }) {
         </div>
       ) : null}
       <figcaption className="border-t border-line px-4 py-3 text-small text-ink-muted sm:px-5">
-        {view ? 'Schematic floor layout. Green marks stairs and light blocks mark elevators.' : 'Estimated exterior · green arrows mark approximate entrances.'} {showModel ? <a href="https://www.openstreetmap.org/copyright" className="underline">© OpenStreetMap contributors</a> : null}
+        {cutaway ? 'Schematic floor plan. Orange lines mark the indoor route through doors and corridors.' :
+          route?.path.length && showModel ? 'Orange line shows the suggested outdoor path. Room pins are approximate.' :
+            'Room pins and entrances are approximate.'} {showModel ? <a href="https://www.openstreetmap.org/copyright" className="underline">© OpenStreetMap contributors</a> : null}
       </figcaption>
     </figure>
   )
 }
 
-function viewFor(room) {
-  return { building: campusWing(room.building), level: room.level }
+function RouteSteps({ route, active, onStep }) {
+  if (!route) return null
+  const { steps, note } = route
+  const started = active >= 0
+  const finished = active >= steps.length
+  return (
+    <div className="border-t border-line pt-4">
+      <h3 className="text-section font-semibold text-ink-strong">Walking directions</h3>
+      <p className="mt-1 text-small text-ink-muted">{note}</p>
+      {steps.length ? (
+        <>
+          <ol className="mt-3 space-y-2 pl-5 text-small marker:font-medium list-decimal">
+            {steps.map((step, index) => (
+              <li key={index} aria-current={index === active ? 'step' : undefined}
+                className={cn('rounded-md px-2 py-1', index === active ? 'bg-ember-50 font-medium text-ember-ink' : 'text-ink')}>
+                {step.text}
+              </li>
+            ))}
+          </ol>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {started && !finished && active > 0 ? <Button size="sm" onClick={() => onStep(active - 1)}>Back</Button> : null}
+            <Button size="sm" variant="primary" onClick={() => onStep(finished ? 0 : active + 1)}>
+              {finished ? 'Restart directions' : !started ? 'Start directions' : active === steps.length - 1 ? 'Finish' : 'Next step'}
+            </Button>
+            {finished ? <span role="status" className="text-small">Directions complete</span> : null}
+          </div>
+        </>
+      ) : null}
+    </div>
+  )
 }
 
 export default function CampusDirectionsPage() {
   const [places, setPlaces] = useState({ from: null, to: null })
   const [view, setView] = useState(null)
+  const [activeStep, setActiveStep] = useState(-1)
   const [editing, setEditing] = useState(null)
   const pickerTrigger = useRef(null)
   const simple = useSimpleView()
+  const route = useMemo(() => campusRoute(places.from, places.to), [places])
   const otherPlace = editing === 'from' ? places.to : places.from
 
   function closePicker() {
@@ -250,8 +290,14 @@ export default function CampusDirectionsPage() {
   function selectPlace(place) {
     if (place.id === otherPlace?.id) return
     setPlaces((previous) => ({ ...previous, [editing]: place }))
-    setView(viewFor(place))
+    setView(null)
+    setActiveStep(-1)
     closePicker()
+  }
+
+  function showStep(index) {
+    setActiveStep(index)
+    if (route?.steps[index]) setView(route.steps[index].view)
   }
 
   return (
@@ -267,7 +313,11 @@ export default function CampusDirectionsPage() {
               icon="swap"
               aria-label="Swap starting point and destination"
               disabled={!places.from || !places.to}
-              onClick={() => setPlaces(({ from, to }) => ({ from: to, to: from }))}
+              onClick={() => {
+                setPlaces(({ from, to }) => ({ from: to, to: from }))
+                setActiveStep(-1)
+                setView(null)
+              }}
             >Swap</Button>
           </div>
           {Object.keys(endpoints).map((endpoint) => (
@@ -279,15 +329,19 @@ export default function CampusDirectionsPage() {
                 pickerTrigger.current = event.currentTarget
                 setEditing(endpoint)
               }}
-              onClear={() => setPlaces((previous) => ({ ...previous, [endpoint]: null }))}
+              onClear={() => {
+                setPlaces((previous) => ({ ...previous, [endpoint]: null }))
+                setActiveStep(-1)
+              }}
             />
           ))}
+          <RouteSteps key={`${places.from?.id ?? ''}:${places.to?.id ?? ''}`} route={route} active={activeStep} onStep={showStep} />
           <p role="status" className="sr-only">
             {places.from ? `From ${places.from.name}.` : 'Starting point unset.'}{' '}
             {places.to ? `To ${places.to.name}.` : 'Destination unset.'}
           </p>
         </section>
-        <CampusOverview places={places} view={view} simple={simple} onView={setView} />
+        <CampusOverview places={places} view={view} route={route} activeStep={activeStep} simple={simple} onView={setView} />
       </div>
       {editing ? <PlacePicker endpoint={editing} otherPlace={otherPlace} onClose={closePicker} onSelect={selectPlace} /> : null}
     </>
