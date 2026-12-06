@@ -6,39 +6,58 @@ import { readFile } from 'node:fs/promises';
 import roomRoutes from '../routes/roomRoutes.js';
 import User, { ROLES } from '../models/userModel.js';
 import Room, { ROOM_TYPES } from '../models/roomModel.js';
-import { ROOM_SEED, seedRooms } from '../seedRooms.js';
+import { ROOM_SEED, seedRooms } from '../seeds/seedRooms.js';
 
-test('room catalog has the requested types and a unique 179-location seed', async (t) => {
+test('room catalog contains the 237 distinct GUC schedule location codes', async () => {
   const byType = Object.groupBy(ROOM_SEED, (room) => room.roomType);
   assert.deepEqual(ROOM_TYPES, ['LECTURE', 'TUTORIAL', 'LAB']);
-  assert.equal(byType.LECTURE.length, 11);
-  assert.equal(byType.TUTORIAL.length, 108);
-  assert.equal(byType.LAB.length, 60);
-  assert.equal(ROOM_SEED.length, 179);
-  assert.equal(new Set(ROOM_SEED.map((room) => room.roomLocation)).size, 179);
-  for (const location of ['C7.218', 'C7.220', 'C7.320']) {
+  assert.equal(byType.LECTURE.length, 20);
+  assert.equal(byType.TUTORIAL.length, 126);
+  assert.equal(byType.LAB.length, 91);
+  assert.equal(ROOM_SEED.length, 237);
+  assert.equal(new Set(ROOM_SEED.map((room) => room.roomLocation)).size, 237);
+  for (const location of ['C7.119', 'C7.220', 'D2.102-MD', 'B6.0X1']) {
     assert.ok(ROOM_SEED.some((room) => room.roomType === 'LAB' && room.roomLocation === location));
   }
-  assert.equal(ROOM_SEED[0].roomLocation, 'H5');
-  assert.equal(ROOM_SEED[10].roomLocation, 'H15');
+  assert.equal(ROOM_SEED[0].roomLocation, 'H1');
+  assert.equal(ROOM_SEED[19].roomLocation, 'H21');
 
   await assert.doesNotReject(new Room({ roomType: 'LECTURE', roomLocation: 'H5' }).validate());
   await assert.rejects(new Room({ roomType: 'OFFICE', roomLocation: 'A1' }).validate());
+});
 
-  const calls = [];
-  t.mock.method(Room, 'bulkWrite', async (operations, options) => {
-    calls.push({ operations, options });
-    return { upsertedCount: 0 };
+test('room seed renames by ID, inserts missing codes, and can be rerun', async (t) => {
+  const legacy = { _id: new mongoose.Types.ObjectId(), roomType: 'TUTORIAL', roomLocation: 'C4.102' };
+  const exact = { _id: new mongoose.Types.ObjectId(), roomType: 'LECTURE', roomLocation: 'H5' };
+  const rooms = [legacy, exact];
+  const session = {};
+  t.mock.method(Room.db, 'transaction', async (callback) => callback(session));
+  t.mock.method(Room, 'find', () => ({ session: () => ({ lean: async () => rooms }) }));
+  const write = t.mock.method(Room, 'bulkWrite', async (operations, options) => {
+    assert.equal(options.session, session);
+    assert.equal(options.ordered, true);
+    assert.equal(operations.length, 236);
+    const [{ updateOne: rename }, ...inserts] = operations;
+    assert.deepEqual(rename.filter, { _id: legacy._id, roomLocation: 'C4.102', roomType: 'TUTORIAL' });
+    assert.deepEqual(rename.update, { $set: { roomLocation: 'C2.102' } });
+    legacy.roomLocation = rename.update.$set.roomLocation;
+    for (const { updateOne } of inserts) {
+      assert.equal(updateOne.upsert, true);
+      assert.equal(updateOne.filter.roomLocation, updateOne.update.$setOnInsert.roomLocation);
+      rooms.push({ _id: new mongoose.Types.ObjectId(), ...updateOne.update.$setOnInsert });
+    }
+    return { modifiedCount: 1, upsertedCount: inserts.length };
   });
-  await seedRooms();
-  await seedRooms();
-  assert.equal(calls.length, 2);
-  for (const { operations } of calls) {
-    assert.equal(operations.length, 179);
-    assert.ok(operations.every(({ updateOne }) => updateOne.upsert === true));
-    assert.equal(new Set(operations.map(({ updateOne }) => updateOne.filter.roomLocation)).size, 179);
-  }
-  assert.deepEqual(calls[0].operations, calls[1].operations);
+  assert.deepEqual(await seedRooms({ preview: true }), { renamedCount: 1, insertedCount: 235 });
+  assert.equal(write.mock.callCount(), 0);
+  assert.deepEqual(await seedRooms(), { renamedCount: 1, insertedCount: 235 });
+  assert.deepEqual(await seedRooms(), { renamedCount: 0, insertedCount: 0 });
+  assert.equal(write.mock.callCount(), 1);
+  assert.equal(new Set(rooms.map((room) => room.roomLocation)).size, 237);
+
+  rooms.push({ _id: new mongoose.Types.ObjectId(), roomType: 'TUTORIAL', roomLocation: 'C4.102' });
+  await assert.rejects(seedRooms(), /C4\.102 cannot be renamed to C2\.102/);
+  assert.equal(write.mock.callCount(), 1);
 });
 
 test('GET /api/rooms requires authentication but allows every authenticated role', async (t) => {
@@ -79,9 +98,8 @@ test('GET /api/rooms requires authentication but allows every authenticated role
   assert.equal((await request(undefined, '')).statusCode, 401);
   assert.equal((await request(undefined, 'Bearer invalid')).statusCode, 401);
 
-  const routes = roomRoutes.stack.filter((layer) => layer.route);
-  assert.equal(routes.length, 1);
-  assert.deepEqual(Object.keys(routes[0].route.methods), ['get']);
+  const listRoute = roomRoutes.stack.find((layer) => layer.route?.path === '/');
+  assert.deepEqual(Object.keys(listRoute.route.methods), ['get']);
   const server = await readFile(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(server, /app\.use\('\/api\/rooms', roomRoutes\)/);
 });

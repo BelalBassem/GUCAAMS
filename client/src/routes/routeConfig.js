@@ -100,6 +100,9 @@ export const ROUTES = [
   { path: '/teams', load: () => import('../pages/teams/TeamFinderPage.jsx'), roles: STUDENT_ROLES, label: 'Team Finder', group: 'Campus', icon: 'users', reqs: 'Sprint 3: Project Team Finder' },
   { path: '/teams/:courseId', load: () => import('../pages/teams/CourseTeamBoardPage.jsx'), roles: STUDENT_ROLES, label: 'Course Team Board', reqs: 'Sprint 3: Project Team Finder' },
 
+  // ---- Campus wayfinding, normal students only
+  { path: '/campus/directions', load: () => import('../pages/campus/CampusDirectionsPage.jsx'), roles: [NORMAL_STUDENT], label: 'Campus Directions', group: 'Campus', icon: 'flag' },
+
   // ---- Everyone (reached from the top bar, not the sidebar)
   { path: SIGNPOST_PATH, load: () => import('../pages/campus/CampusSignpostPage.jsx'), roles: ALL_ROLES, label: 'Campus', signpost: true, owner: 'Omar' },
   { path: '/profile', load: () => import('../pages/account/ProfilePage.jsx'), roles: ALL_ROLES, label: 'Profile', owner: 'Loay', reqs: '4, 15' },
