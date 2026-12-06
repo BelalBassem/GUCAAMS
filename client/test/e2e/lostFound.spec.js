@@ -39,7 +39,7 @@ const pendingClaim = (item) => ({
 })
 
 // Signs in as `user` and answers the API. Returns the requests sent, by path.
-async function setup(page, { user, access, items = [], claims = {} }) {
+async function setup(page, { user, access, items = [], claims = {}, studentItems = [], myClaims = [] }) {
   const sent = []
   await page.addInitScript((session) => sessionStorage.setItem('acl.session', JSON.stringify(session)), { token: 'browser-test-token', user })
   await page.route('**/api/**', async (route) => {
@@ -62,6 +62,30 @@ async function setup(page, { user, access, items = [], claims = {} }) {
     if (detail) {
       const item = items.find((entry) => entry.id === detail[1])
       return item ? json({ item, claims: claims[item.id] ?? [] }) : json({ error: 'Item not found', code: 'ITEM_NOT_FOUND' }, 404)
+    }
+    if (path === '/lost-found/items' && method === 'GET') {
+      const building = url.searchParams.get('building')
+      const shown = studentItems.filter((item) => !building || item.roomBuilding === building)
+      return json({ items: shown, page: 1, limit: Number(url.searchParams.get('limit')) || 20, total: shown.length })
+    }
+    const studentDetail = path.match(/^\/lost-found\/items\/([a-f0-9]{24})$/)
+    if (studentDetail && method === 'GET') {
+      const item = studentItems.find((entry) => entry.id === studentDetail[1])
+      return item ? json({ item }) : json({ error: 'Item not found', code: 'ITEM_NOT_FOUND' }, 404)
+    }
+    const claimPost = path.match(/^\/lost-found\/items\/([a-f0-9]{24})\/claims$/)
+    if (claimPost && method === 'POST') {
+      const item = studentItems.find((entry) => entry.id === claimPost[1])
+      if (item.myClaim?.status === 'PENDING') return json({ error: 'You already have a pending claim for this item', code: 'CLAIM_ALREADY_PENDING' }, 409)
+      const claim = { id: id(400 + myClaims.length), status: 'PENDING', requestedAt: '2026-12-06T11:00:00.000Z', decidedAt: null, decisionNote: null, item: { id: item.id, name: item.name, category: item.category, categoryLabel: item.categoryLabel, roomBuilding: item.roomBuilding } }
+      myClaims.unshift(claim)
+      item.myClaim = { id: claim.id, status: 'PENDING', requestedAt: claim.requestedAt }
+      return json({ claim }, 201)
+    }
+    if (path === '/lost-found/claims/me') {
+      const status = url.searchParams.get('status')
+      const shown = myClaims.filter((claim) => !status || claim.status === status)
+      return json({ claims: shown, page: 1, limit: Number(url.searchParams.get('limit')) || 20, total: shown.length })
     }
     if (path === '/lost-found/items' && method === 'POST') {
       const body = request.postDataJSON()
@@ -164,4 +188,84 @@ test('Staff without a Lost & Found room are told they have no access', async ({ 
   await page.goto('/lost-found')
   await expect(page.getByText("You don't have Lost & Found access")).toBeVisible()
   await expect(page.getByRole('link', { name: 'Inventory' })).toHaveCount(0)
+})
+
+// ---- Students
+
+const student = { id: id(7), fullName: 'Youssef Adel', email: 'youssef.adel@student.guc.edu.eg', role: 'NORMAL_STUDENT', studentId: '58-1234', currentSemester: 5 }
+const STUDENT = me({ canBrowse: true, canClaim: true })
+const studentItem = (number, overrides = {}) => ({
+  id: id(200 + number), name: `Found item ${number}`, category: 'ELECTRONICS', categoryLabel: 'Electronics', description: 'Black scientific calculator, scratched lid',
+  roomBuilding: 'B', foundBuilding: 'C', locationDetails: 'Near the lecture hall entrance', dateFound: '2026-12-04', dateReceived: '2026-12-05T08:00:00.000Z',
+  hasPendingClaims: false, myClaim: null, ...overrides,
+})
+
+test('a student filters items, requests a claim and sees it in My claims', async ({ page }) => {
+  // The second item wrongly carries staff-only fields: the page must still never show them.
+  const items = [studentItem(1), studentItem(2, { roomBuilding: 'A', inventoryReference: 'A42', registeredBy: { fullName: 'Hisham Fouad' } })]
+  const sent = await setup(page, { user: student, access: STUDENT, studentItems: items })
+  await page.goto('/lost-found')
+
+  await expect(page).toHaveURL(/\/lost-found\/browse$/)
+  await expect(page.getByRole('link', { name: 'My claims' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Inventory' })).toHaveCount(0)
+  await expect(page.getByText('Found item 2')).toBeVisible()
+  await expect(page.getByText('A42')).toHaveCount(0)
+  await expect(page.getByText('Hisham Fouad')).toHaveCount(0)
+
+  await page.getByLabel('Lost on').fill('2026-12-01')
+  await expect.poll(() => sent.some((request) => request.path === '/lost-found/items' && request.query.dateLost === '2026-12-01')).toBe(true)
+  await page.getByRole('combobox', { name: 'Room' }).selectOption('B')
+  await expect.poll(() => sent.some((request) => request.path === '/lost-found/items' && request.query.building === 'B' && request.query.dateLost === '2026-12-01')).toBe(true)
+  await expect(page.getByText('Found item 2')).toHaveCount(0)
+
+  await page.getByRole('link', { name: 'Open Found item 1' }).click()
+  await expect(page.getByRole('heading', { name: /Found item 1/ })).toBeVisible()
+  await expect(page.getByText('Collect from the Building B Lost & Found room')).toBeVisible()
+  await page.getByRole('button', { name: 'Request claim' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Request "Found item 1"?' })
+  await expect(dialog).toContainText('Go to the Building B Lost & Found room.')
+  await dialog.getByRole('button', { name: 'Request claim' }).click()
+
+  await expect(page.getByText('Claim requested')).toBeVisible()
+  await expect(page.getByText(/You requested this item on/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /Request claim/ })).toBeDisabled()
+  const post = sent.find((request) => request.method === 'POST')
+  expect(post.path).toBe(`/lost-found/items/${items[0].id}/claims`)
+  expect(post.body).toBeNull()
+
+  await page.getByRole('link', { name: 'Browse items' }).first().click()
+  await page.getByRole('link', { name: 'My claims' }).click()
+  await expect(page.getByRole('cell', { name: /Found item 1/ })).toBeVisible()
+  await expect(page.getByText('Bring proof of ownership to the room')).toBeVisible()
+})
+
+test("a refused claim shows the server's reason in the dialog", async ({ page }) => {
+  const item = studentItem(3)
+  await setup(page, { user: student, access: STUDENT, studentItems: [item] })
+  await page.route(`**/api/lost-found/items/${item.id}/claims`, (route) =>
+    route.fulfill({ status: 409, json: { error: 'This item has already been claimed', code: 'ITEM_NOT_AVAILABLE' } }),
+  )
+  await page.goto(`/lost-found/items/${item.id}`)
+  await page.getByRole('button', { name: 'Request claim' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Request claim' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('This item has already been claimed')
+  await expect(page.getByText('Claim requested')).toHaveCount(0)
+})
+
+test('a student without a student ID can browse but not request a claim', async ({ page }) => {
+  const item = studentItem(4)
+  await setup(page, { user: student, access: me({ canBrowse: true, canClaim: false }), studentItems: [item] })
+  await page.goto('/lost-found/browse')
+  await expect(page.getByText('You can browse items but not request claims.')).toBeVisible()
+  await page.goto(`/lost-found/items/${item.id}`)
+  await expect(page.getByRole('button', { name: /Request claim/ })).toBeDisabled()
+})
+
+test('a claimed item opened later says it is no longer listed', async ({ page }) => {
+  await setup(page, { user: student, access: STUDENT, studentItems: [] })
+  await page.goto(`/lost-found/items/${id(299)}`)
+  await expect(page.getByText('This item is no longer listed')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Go to My claims' })).toBeVisible()
 })

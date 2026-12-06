@@ -8,6 +8,7 @@ import Card from '../../components/ui/Card.jsx'
 import { useLostFoundAccess } from '../../hooks/useLostFoundAccess.js'
 import { LOST_FOUND_PATH, LOST_FOUND_TABS, hubTabsFor } from '../../utils/lostFound.js'
 import StaffItemDetail from './StaffItemDetail.jsx'
+import StudentItemDetail from './StudentItemDetail.jsx'
 
 const TAB_LABELS = {
   [LOST_FOUND_TABS.BROWSE]: 'Browse items',
@@ -52,6 +53,7 @@ export default function LostFoundItemPage() {
 
   const back = backFor(params.get('from'), access)
   if (access.inventoryBuildings.length) return <StaffItemDetail itemId={itemId} access={access} back={back} />
+  if (access.canBrowse) return <StudentItemDetail itemId={itemId} access={access} back={back} />
 
   return (
     <>

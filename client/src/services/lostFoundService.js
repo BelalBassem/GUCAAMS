@@ -1,5 +1,5 @@
 import apiClient from './apiClient.js'
-import { toAccess, toStaffClaim, toStaffItem } from '../utils/lostFound.js'
+import { toAccess, toMyClaim, toStaffClaim, toStaffItem, toStudentItem } from '../utils/lostFound.js'
 
 // Lost & Found Hub (Sprint 3). Contract status for every function in this file:
 // agreed with Habiba (read from server/routes/lostFoundRoutes.js and the
@@ -20,6 +20,46 @@ export async function getLostFoundAccess() {
 // Query values left empty are not sent: the server answers 400 INVALID_QUERY
 // for an empty filter value.
 const queryParams = (params) => Object.fromEntries(Object.entries(params).filter(([, value]) => value !== '' && value != null))
+
+// ---- Students: available items and their own claims
+
+// GET /lost-found/items (students)
+// Query:    search (name, description or category label), category, building (the
+//   Lost & Found room), foundBuilding, dateLost ('YYYY-MM-DD': items found on or
+//   after it, using the Cairo day received when dateFound is missing), sort
+//   (newest | oldest), page, limit <= 100
+// Response: { items: [studentItem], page, limit, total }. FOUND items within
+//   retention only, never references, staff or claimants.
+// Errors:   400 INVALID_QUERY; 403 (not a student; may carry no code)
+export async function getAvailableItems(params = {}) {
+  const { data } = await apiClient.get('/lost-found/items', { params: queryParams(params) })
+  return { items: (data.items ?? []).map(toStudentItem), page: data.page, limit: data.limit, total: data.total ?? 0 }
+}
+
+// GET /lost-found/items/:id (students)
+// Response: { item: studentItem } with myClaim { id, status, requestedAt } | null
+// Errors:   400 INVALID_ID; 404 ITEM_NOT_FOUND (also claimed or past retention)
+export async function getAvailableItem(itemId) {
+  const { data } = await apiClient.get(`/lost-found/items/${encodeURIComponent(itemId)}`)
+  return toStudentItem(data.item)
+}
+
+// POST /lost-found/items/:id/claims (students; empty body)
+// Response: 201 { claim: myClaim }. The item stays FOUND until the room's staff accept a claim.
+// Errors:   404 ITEM_NOT_FOUND; 409 ITEM_NOT_AVAILABLE, CLAIM_ALREADY_PENDING,
+//   STUDENT_ID_MISSING
+export async function submitClaim(itemId) {
+  const { data } = await apiClient.post(`/lost-found/items/${encodeURIComponent(itemId)}/claims`)
+  return toMyClaim(data.claim)
+}
+
+// GET /lost-found/claims/me (students)
+// Query:    status (PENDING | ACCEPTED | REJECTED), page, limit <= 100
+// Response: { claims: [myClaim], page, limit, total }, newest first
+export async function getMyClaims(params = {}) {
+  const { data } = await apiClient.get('/lost-found/claims/me', { params: queryParams(params) })
+  return { claims: (data.claims ?? []).map(toMyClaim), page: data.page, limit: data.limit, total: data.total ?? 0 }
+}
 
 // ---- Staff: registration and inventory
 

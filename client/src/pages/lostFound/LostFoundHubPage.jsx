@@ -12,7 +12,9 @@ import { useAuth } from '../../hooks/useAuth.js'
 import { useLostFoundAccess } from '../../hooks/useLostFoundAccess.js'
 import { LOST_FOUND_PATH, LOST_FOUND_TABS, buildingLabel, buildingList, hubTabsFor, isReadOnlyViewer } from '../../utils/lostFound.js'
 import { landingPathFor } from '../../utils/roles.js'
+import BrowseItemsTab from './BrowseItemsTab.jsx'
 import InventoryTab from './InventoryTab.jsx'
+import MyClaimsTab from './MyClaimsTab.jsx'
 
 // Lost & Found Hub (Sprint 3, frontend: Mariam, backend: Habiba). One page for
 // students, the Staff member running each building's Lost & Found room and
@@ -22,6 +24,8 @@ import InventoryTab from './InventoryTab.jsx'
 //
 // Each tab's panel receives the access object: <Panel access={access} />.
 const PANELS = {
+  [LOST_FOUND_TABS.BROWSE]: BrowseItemsTab,
+  [LOST_FOUND_TABS.MY_CLAIMS]: MyClaimsTab,
   [LOST_FOUND_TABS.INVENTORY]: InventoryTab,
 }
 

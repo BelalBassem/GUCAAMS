@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   EMPTY_ITEM_FORM, ITEM_LIMITS, LOST_FOUND_TABS, buildingList, cairoToday, canManageBuilding, dateOnlyAsLocal, hasLostFoundAccess,
   hubTabsFor, isDateOnly, isReadOnlyViewer, itemPayload, toAccess, toStaffClaim, toStaffItem, validateItemForm,
+  claimAvailability, toMyClaim, toStudentItem,
 } from '../src/utils/lostFound.js'
 import { LOST_ITEM_STATUS, statusMeta } from '../src/utils/statuses.js'
 import { appLinkFor, sidebarFor } from '../src/routes/routeConfig.js'
@@ -204,4 +205,35 @@ test('the staff claim adapter keeps the claimant and the decision', () => {
   assert.equal(claim.item.inventoryReference, 'B7')
   assert.equal(claim.resolution, 'ITEM_CLAIMED_BY_ANOTHER')
   assert.deepEqual(claim.decidedBy, { id: 'w1', fullName: 'Walid Saber' })
+})
+
+// ---- Commit 3: student browsing and claims
+
+test('the student item adapter never carries references, staff, claimants or retention', () => {
+  // Even a response that wrongly included private fields must not reach a student screen.
+  const item = toStudentItem({ ...serverStaffItem, myClaim: { id: 'c1', status: 'PENDING', requestedAt: '2026-12-06T09:00:00.000Z' } })
+  const text = JSON.stringify(item)
+  for (const secret of ['B7', 'Walid Saber', 'Youssef Adel', '58-1234', '2031-12-05']) assert.ok(!text.includes(secret), secret)
+  for (const key of ['inventoryReference', 'registeredBy', 'claimedBy', 'handedOverBy', 'retainUntil', 'status', 'academicTerm']) assert.ok(!(key in item), key)
+  assert.deepEqual(Object.keys(item).sort(), ['category', 'categoryLabel', 'dateFound', 'dateReceived', 'description', 'foundBuilding', 'hasPendingClaims', 'id', 'locationDetails', 'myClaim', 'name', 'roomBuilding'])
+  assert.deepEqual(item.myClaim, { id: 'c1', status: 'PENDING', requestedAt: '2026-12-06T09:00:00.000Z' })
+  assert.equal(toStudentItem({ ...serverStaffItem, myClaim: null }).myClaim, null)
+})
+
+test('the my-claim adapter keeps the decision and the item it is for', () => {
+  const claim = toMyClaim({
+    id: 'c1', status: 'REJECTED', requestedAt: '2026-12-05T09:00:00.000Z', decidedAt: '2026-12-06T10:00:00.000Z', decisionNote: 'Wrong colour',
+    item: { id: 'item1', name: 'Calculator', category: 'ELECTRONICS', categoryLabel: 'Electronics', roomBuilding: 'B', inventoryReference: 'B7' },
+  })
+  assert.equal(claim.decisionNote, 'Wrong colour')
+  assert.deepEqual(claim.item, { id: 'item1', name: 'Calculator', category: 'ELECTRONICS', categoryLabel: 'Electronics', roomBuilding: 'B' })
+})
+
+test('Request claim is offered only when the student may claim and has no pending claim', () => {
+  const student = toAccess(me({ canBrowse: true, canClaim: true }))
+  assert.deepEqual(claimAvailability(student, { myClaim: null }), { allowed: true })
+  assert.deepEqual(claimAvailability(student, { myClaim: { status: 'REJECTED' } }), { allowed: true })
+  assert.equal(claimAvailability(student, { myClaim: { status: 'PENDING' } }).allowed, false)
+  assert.equal(claimAvailability(toAccess(me({ canBrowse: true, canClaim: false })), { myClaim: null }).allowed, false)
+  assert.equal(claimAvailability(toAccess(me({ inventoryBuildings: BUILDINGS })), { myClaim: null }).allowed, false)
 })

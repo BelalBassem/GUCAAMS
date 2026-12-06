@@ -162,6 +162,53 @@ export function toStaffClaim(claim) {
   }
 }
 
+// ---- Student records (GET /lost-found/items[/:id], claims/me)
+// Built field by field from the student contract, so an inventory reference,
+// staff identity, claimant or retention deadline can never reach a student
+// screen, even if a response carried one.
+export function toStudentItem(item) {
+  const myClaim = item.myClaim && typeof item.myClaim === 'object'
+    ? { id: idOf(item.myClaim), status: item.myClaim.status ?? null, requestedAt: item.myClaim.requestedAt ?? null }
+    : null
+  return {
+    id: idOf(item),
+    name: item.name ?? '',
+    category: item.category ?? null,
+    categoryLabel: item.categoryLabel ?? item.category ?? '',
+    description: item.description ?? '',
+    roomBuilding: item.roomBuilding ?? null,
+    foundBuilding: item.foundBuilding ?? null,
+    locationDetails: item.locationDetails ?? null,
+    dateFound: isDateOnly(item.dateFound) ? item.dateFound : null,
+    dateReceived: item.dateReceived ?? null,
+    hasPendingClaims: item.hasPendingClaims === true,
+    myClaim,
+  }
+}
+
+// myClaim: the student's own claim and the item it is for.
+export function toMyClaim(claim) {
+  return {
+    id: idOf(claim),
+    status: claim.status ?? null,
+    requestedAt: claim.requestedAt ?? null,
+    decidedAt: claim.decidedAt ?? null,
+    decisionNote: claim.decisionNote ?? null,
+    item: claim.item
+      ? { id: idOf(claim.item), name: claim.item.name ?? '', category: claim.item.category ?? null, categoryLabel: claim.item.categoryLabel ?? claim.item.category ?? '', roomBuilding: claim.item.roomBuilding ?? null }
+      : null,
+  }
+}
+
+// Whether this student may request this item now, and why not.
+// { allowed: true } or { allowed: false, reason }
+export function claimAvailability(access, item) {
+  if (!access?.canBrowse) return { allowed: false, reason: 'Only students can request items.' }
+  if (!access.canClaim) return { allowed: false, reason: 'A claim needs the student ID on your account, and yours has none yet.' }
+  if (item?.myClaim?.status === 'PENDING') return { allowed: false, reason: 'You already requested this item. The Lost & Found staff will decide.' }
+  return { allowed: true }
+}
+
 // ---- Register Item form (POST /lost-found/items)
 // The server's limits (server/controllers/lostItemController.js registerSchema).
 export const ITEM_LIMITS = { name: 100, description: 1000, locationDetails: 300 }
