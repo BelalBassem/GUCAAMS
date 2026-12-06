@@ -228,3 +228,47 @@ export async function notifyCoordinators(type, { requestId, studentId, advisor, 
     return [];
   }
 }
+
+// Team Finder (Sprint 3) - told after the team action commits; best-effort like the rest.
+// `who` is the other student's display name, `courseCode` names the course board.
+const TEAM_LINK = '/teams';
+const studentLabel = (student) => (student?.studentId ? `${student.fullName} (${student.studentId})` : student?.fullName ?? 'A student');
+
+export function notifyTeamJoinRequested(leaderId, student, courseCode) {
+  return notifyUser({ recipient: leaderId, type: 'TEAM_JOIN_REQUESTED', title: 'New join request',
+    message: `${studentLabel(student)} asked to join your ${courseCode} team.`, link: TEAM_LINK });
+}
+
+export function notifyTeamJoinAccepted(studentId, courseCode) {
+  return notifyUser({ recipient: studentId, type: 'TEAM_REQUEST_ACCEPTED', title: 'Join request accepted',
+    message: `You joined a ${courseCode} team.`, link: TEAM_LINK });
+}
+
+export function notifyTeamInviteAccepted(leaderId, student, courseCode) {
+  return notifyUser({ recipient: leaderId, type: 'TEAM_REQUEST_ACCEPTED', title: 'Invite accepted',
+    message: `${studentLabel(student)} accepted your invite and joined your ${courseCode} team.`, link: TEAM_LINK });
+}
+
+export function notifyTeamJoinRejected(studentId, courseCode) {
+  return notifyUser({ recipient: studentId, type: 'TEAM_REQUEST_REJECTED', title: 'Join request not accepted',
+    message: `Your request to join a ${courseCode} team was not accepted.`, link: TEAM_LINK });
+}
+
+export function notifyTeamInviteReceived(studentId, leader, courseCode) {
+  return notifyUser({ recipient: studentId, type: 'TEAM_INVITE_RECEIVED', title: 'Team invite',
+    message: `${studentLabel(leader)} invited you to their ${courseCode} team.`, link: TEAM_LINK });
+}
+
+export function notifyTeamInviteDeclined(leaderId, student, courseCode) {
+  return notifyUser({ recipient: leaderId, type: 'TEAM_INVITE_DECLINED', title: 'Invite declined',
+    message: `${studentLabel(student)} declined your invite to your ${courseCode} team.`, link: TEAM_LINK });
+}
+
+export async function notifyTeamFull(memberIds, courseCode) {
+  const sent = [];
+  for (const recipient of memberIds) {
+    sent.push(await notifyUser({ recipient, type: 'TEAM_FULL', title: 'Team complete',
+      message: `Your ${courseCode} team is now full.`, link: TEAM_LINK }));
+  }
+  return sent;
+}
