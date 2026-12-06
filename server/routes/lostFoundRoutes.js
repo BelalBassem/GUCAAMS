@@ -5,6 +5,7 @@ import { STUDENT_ROLES } from '../models/userModel.js';
 import { getLostFoundAccess } from '../controllers/lostFoundAccessController.js';
 import { getAvailableItem, listAvailableItems, registerItem } from '../controllers/lostItemController.js';
 import { acceptClaim, listMyClaims, listStaffClaims, rejectClaim, submitClaim } from '../controllers/lostItemClaimController.js';
+import { getStaffItem, listStaffItems } from '../controllers/lostFoundInventoryController.js';
 
 // Lost & Found Hub (Sprint 3), mounted at /api/lost-found. Every route requires a signed-in account, then:
 // staff routes require the building's Lost & Found worker (the controller also checks the item's building),
@@ -27,5 +28,9 @@ router.get('/claims/me', requireStudent, listMyClaims);
 router.get('/staff/claims', requireLostFoundViewer, listStaffClaims);
 router.post('/staff/claims/:id/accept', requireLostFoundStaff, acceptClaim);
 router.post('/staff/claims/:id/reject', requireLostFoundStaff, rejectClaim);
+
+// Staff inventory and claimed-item history: workers read their own building, Coordinators all four
+router.get('/staff/items', requireLostFoundViewer, listStaffItems);
+router.get('/staff/items/:id', requireLostFoundViewer, getStaffItem);
 
 export default router;

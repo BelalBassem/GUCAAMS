@@ -51,7 +51,7 @@ function myClaim(claim, item = claim.item) {
       : null,
   };
 }
-function staffClaim(claim) {
+export function staffClaim(claim) {
   const { student, item } = claim;
   return {
     id: idOf(claim), status: claim.status, building: claim.building, requestedAt: claim.createdAt,
@@ -61,7 +61,7 @@ function staffClaim(claim) {
     decisionNote: claim.decisionNote ?? null, resolution: claim.resolution ?? null,
   };
 }
-const populated = (query) => query.populate('student', 'fullName email').populate('item', 'name category inventoryReference status')
+export const populated = (query) => query.populate('student', 'fullName email').populate('item', 'name category inventoryReference status')
   .populate('decidedBy', 'fullName').lean();
 const loadStaffClaim = async (id) => staffClaim(await populated(LostItemClaim.findOne({ _id: id })));
 
