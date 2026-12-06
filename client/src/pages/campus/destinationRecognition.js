@@ -23,12 +23,14 @@ const entrances = [...footprints.keys()].filter((building) => /^[A-DGNH]\d*$/.te
 const normalize = (value) => value.toLowerCase().replace(/[\s-]+/g, ' ').trim()
 const terms = (value) => normalize(value).replace(/[^a-z0-9]+/g, ' ').trim()
 const contains = (command, phrase) => ` ${command} `.includes(` ${terms(phrase)} `)
+const minimumSimilarity = 0.45
+const ambiguityMargin = 0.08
 
 function exactMatches(command) {
   const text = terms(command)
   const rooms = campusPlaces.filter(({ name, type }) => type && (
     contains(text, name) || contains(text, name.replace(/([a-z])(?=\d)/gi, '$1 ')) ||
-    contains(text, name.replace(/[.\-]/g, ''))
+    contains(text, name.replace(/[.-]/g, ''))
   ))
   const named = services.filter(({ id, name }) =>
     [name, ...servicePhrases[id].slice(0, 2)].some((alias) => contains(text, alias)))
@@ -68,7 +70,8 @@ export async function detectDestination(command) {
     /^(?:(?:please|can you|could you|would you) )*(?:show me (?:the way|how to get) to|take me to|navigate to|i want to go to|where is|how do i get to|directions to) +(?:the )?/,
     '',
   )
-  if (!query || /\b(?:building|room|hall|cafeteria|canteen)\b/.test(query)) return []
+  if (!query || /\b(?:building|room|hall|cafeteria|canteen|bookstore|bookshop)\b/.test(query) ||
+    /\b(?:buy|purchase)\b.*\bbooks?\b/.test(query)) return []
   const { examples, vectors, embed } = await initializeDestinationModel()
   const [vector] = await embed([query])
   const scores = new Map()
@@ -78,6 +81,6 @@ export async function detectDestination(command) {
   })
   const ranked = [...scores].sort((a, b) => b[1] - a[1])
   const best = ranked[0][1]
-  if (best < 0.55) return []
-  return ranked.filter(([, score]) => best - score < 0.08).map(([place]) => place)
+  if (best < minimumSimilarity) return []
+  return ranked.filter(([, score]) => best - score < ambiguityMargin).map(([place]) => place)
 }

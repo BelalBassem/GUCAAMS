@@ -16,5 +16,6 @@ test('exact matching distinguishes GUC room codes and similar building names', a
 test('unmapped or negated destinations are not silently substituted', async () => {
   assert.deepEqual(await detectDestination('Take me to Building X'), [])
   assert.deepEqual(await detectDestination('Take me to the cafeteria'), [])
+  assert.deepEqual(await detectDestination('Where can I buy books?'), [])
   assert.deepEqual(await detectDestination('Do not take me to the library'), [])
 })

@@ -34,7 +34,7 @@ export async function transcribe(recording) {
   return result.text.trim()
 }
 
-export async function recordCommand(signal) {
+export async function recordCommand(signal, onStart) {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     throw new Error('Microphone recording requires a supported browser on HTTPS or localhost.')
   }
@@ -45,6 +45,7 @@ export async function recordCommand(signal) {
     const stop = () => {
       if (recorder.state !== 'inactive') recorder.stop()
     }
+    let timeout
     await new Promise((resolve, reject) => {
       recorder.ondataavailable = ({ data }) => chunks.push(data)
       recorder.onstop = resolve
@@ -52,7 +53,12 @@ export async function recordCommand(signal) {
       if (signal.aborted) return resolve()
       recorder.start()
       signal.addEventListener('abort', stop, { once: true })
-    }).finally(() => signal.removeEventListener('abort', stop))
+      timeout = setTimeout(stop, 12000)
+      onStart()
+    }).finally(() => {
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', stop)
+    })
     return new Blob(chunks, { type: recorder.mimeType })
   } finally {
     stream.getTracks().forEach((track) => track.stop())

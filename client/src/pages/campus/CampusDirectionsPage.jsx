@@ -16,6 +16,8 @@ import { buildingName, campusComplex, campusComplexes, floorsFor, placesOnFloor,
 
 import CampusFloorPlan from './CampusFloorPlan.jsx'
 import { campusRoute } from './campusRoutes.js'
+import VoiceDestination from './VoiceDestination.jsx'
+import { speakDirections, stopSpeaking } from './voiceNavigation.js'
 
 const CampusModel = lazy(() => import('./CampusModel.jsx'))
 
@@ -276,6 +278,7 @@ export default function CampusDirectionsPage() {
   const [view, setView] = useState(null)
   const [activeStep, setActiveStep] = useState(-1)
   const [editing, setEditing] = useState(null)
+  const [readSteps, setReadSteps] = useState(false)
   const pickerTrigger = useRef(null)
   const simple = useSimpleView()
   const route = useMemo(() => campusRoute(places.from, places.to), [places])
@@ -289,6 +292,8 @@ export default function CampusDirectionsPage() {
 
   function selectPlace(place) {
     if (place.id === otherPlace?.id) return
+    stopSpeaking()
+    if (editing === 'to') setReadSteps(false)
     setPlaces((previous) => ({ ...previous, [editing]: place }))
     setView(null)
     setActiveStep(-1)
@@ -298,6 +303,18 @@ export default function CampusDirectionsPage() {
   function showStep(index) {
     setActiveStep(index)
     if (route?.steps[index]) setView(route.steps[index].view)
+    if (readSteps) speakDirections(route?.steps[index]?.text ?? 'Directions complete.')
+  }
+
+  function selectVoiceDestination(place, spoken) {
+    if (place.id === places.from?.id) return `${place.name} is already your starting point. Choose another destination.`
+    setPlaces((previous) => ({ ...previous, to: place }))
+    setView(null)
+    setActiveStep(-1)
+    setReadSteps(spoken)
+    if (!places.from) return `Destination set to ${place.name}. Choose a starting point to get directions.`
+    const nextRoute = campusRoute(places.from, place)
+    return nextRoute?.steps.length ? `Showing directions to ${place.name}.` : `I could not find a route to ${place.name}.`
   }
 
   return (
@@ -314,6 +331,8 @@ export default function CampusDirectionsPage() {
               aria-label="Swap starting point and destination"
               disabled={!places.from || !places.to}
               onClick={() => {
+                stopSpeaking()
+                setReadSteps(false)
                 setPlaces(({ from, to }) => ({ from: to, to: from }))
                 setActiveStep(-1)
                 setView(null)
@@ -330,11 +349,14 @@ export default function CampusDirectionsPage() {
                 setEditing(endpoint)
               }}
               onClear={() => {
+                stopSpeaking()
+                if (endpoint === 'to') setReadSteps(false)
                 setPlaces((previous) => ({ ...previous, [endpoint]: null }))
                 setActiveStep(-1)
               }}
             />
           ))}
+          <VoiceDestination onDestination={selectVoiceDestination} />
           <RouteSteps key={`${places.from?.id ?? ''}:${places.to?.id ?? ''}`} route={route} active={activeStep} onStep={showStep} />
           <p role="status" className="sr-only">
             {places.from ? `From ${places.from.name}.` : 'Starting point unset.'}{' '}

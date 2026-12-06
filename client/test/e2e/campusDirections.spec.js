@@ -25,6 +25,24 @@ async function signIn(page, { role = ROLES.NORMAL_STUDENT, simple = false } = {}
   return otherRequests
 }
 
+test('a destination request clarifies a campus complex and shows directions to the chosen entrance', async ({ page }) => {
+  await signIn(page, { simple: true })
+  await page.goto(directionsPath)
+  await page.getByRole('button', { name: 'Choose a starting point' }).click()
+  const search = page.getByRole('searchbox', { name: 'Search places' })
+  await search.fill('B2.211')
+  await search.press('Enter')
+
+  await page.getByRole('textbox', { name: 'Destination request' }).fill('Take me to the C building')
+  await page.getByRole('button', { name: 'Find destination' }).click()
+  await expect(page.getByText('Which destination did you mean?')).toBeVisible()
+  await page.getByRole('button', { name: 'Building C1 entrance' }).click()
+  await expect(page.getByText('Showing directions to Building C1 entrance.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Change to location, Building C1 entrance' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Walking directions' })).toBeVisible()
+  await expect(page.getByText('Follow the highlighted outdoor paths to the Building C1 entrance.')).toBeVisible()
+})
+
 test('opens from the signpost and selects, swaps, and clears static locations', async ({ page }) => {
   const otherRequests = await signIn(page)
   await page.goto('/campus')

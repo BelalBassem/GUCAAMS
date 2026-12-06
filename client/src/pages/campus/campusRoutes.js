@@ -150,19 +150,21 @@ function walkIndoors(section, fromLevel, from, toLevel, to, arrival) {
 export function campusRoute(from, to) {
   if (!from || !to || from.id === to.id) return null
   const a = campusWing(from.building), b = campusWing(to.building)
-  const arrival = `Follow the highlighted corridor to ${to.name}.`
+  const arrival = to.entrance ? `Follow campus signs to the ${to.name}.` : `Follow the highlighted corridor to ${to.name}.`
   const note = 'Indoor routes and entrances are schematic. Follow posted room and exit signs on campus.'
+  const origin = from.entrance ? null : from
+  const destination = to.entrance ? null : to
   const section = (room) => room.building === 'A' ? 'A2' : room.building
   if (section(from) === section(to)) {
-    return { path: [], steps: walkIndoors(section(from), from.level, from, to.level, to, arrival), note }
+    return { path: [], steps: walkIndoors(section(from), from.level, origin, to.level, destination, arrival), note }
   }
   if (a === b) {
     return {
       path: [],
       steps: [
-        ...walkIndoors(from.building, from.level, from, 0, null, `Follow the corridor to the ${from.building} ground-floor entrance.`),
+        ...(origin ? walkIndoors(from.building, from.level, origin, 0, null, `Follow the corridor to the ${from.building} ground-floor entrance.`) : []),
         { text: `Follow Building A signage from ${from.building} to ${to.building}. The link between these sections is unverified.`, view: { building: 'A', level: null }, path: [] },
-        ...walkIndoors(to.building, 0, null, to.level, to, arrival),
+        ...(destination ? walkIndoors(to.building, 0, null, to.level, destination, arrival) : []),
       ],
       note,
     }
@@ -172,9 +174,9 @@ export function campusRoute(from, to) {
   return {
     path,
     steps: [
-      ...walkIndoors(from.building, from.level, from, 0, null, 'Follow the highlighted corridor toward the building exit.'),
-      { text: 'Follow the highlighted outdoor paths to the destination building.', view: null, path: [] },
-      ...walkIndoors(to.building, 0, null, to.level, to, arrival),
+      ...(origin ? walkIndoors(from.building, from.level, origin, 0, null, 'Follow the highlighted corridor toward the building exit.') : []),
+      { text: destination ? 'Follow the highlighted outdoor paths to the destination building.' : `Follow the highlighted outdoor paths to the ${to.name}.`, view: null, path: [] },
+      ...(destination ? walkIndoors(to.building, 0, null, to.level, destination, arrival) : []),
     ],
     note,
   }
