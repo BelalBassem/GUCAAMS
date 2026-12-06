@@ -119,6 +119,8 @@ export const ROOM_AVAILABILITY = {
 export const ROOM_BOOKING_STATUS = {
   ACTIVE: 'ACTIVE',
   CANCELLED: 'CANCELLED',
+  // Shown for an ACTIVE booking whose slot is over (the server sends `ended`).
+  ENDED: 'ENDED',
 }
 
 export const SETTLEMENT_STATUS = {
@@ -342,6 +344,7 @@ export const STATUS_META = {
 
   [ROOM_AVAILABILITY.FREE]: S('Free', TONES.SUCCESS),
   [ROOM_AVAILABILITY.BUSY]: S('Busy', TONES.NEUTRAL),
+  [ROOM_BOOKING_STATUS.ENDED]: S('Ended', TONES.OUTLINE),
 }
 
 export function statusMeta(status) {

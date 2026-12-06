@@ -6,6 +6,7 @@ import FilterBar from '../../components/FilterBar.jsx'
 import PageHeader from '../../components/PageHeader.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import Alert from '../../components/ui/Alert.jsx'
+import BookRoomDialog from './BookRoomDialog.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Field from '../../components/ui/Field.jsx'
@@ -156,6 +157,7 @@ function SlotChooser({ today, chosen, initialDate, initialSlot, onShow, onBackTo
 export default function RoomFinderPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
+  const [booking, setBooking] = useState(null)
   const chosenDate = params.get('date') ?? ''
   const chosenSlot = Number(params.get('slot')) || null
   const chosen = Boolean(chosenDate && chosenSlot)
@@ -219,6 +221,21 @@ export default function RoomFinderPage() {
   const rows = data?.rooms ?? []
   const state = atState(at)
   const nothingShown = Boolean(notice)
+  const rules = data?.rules ?? nowQuery.data?.rules ?? null
+  // Administrators (canBook false) never see a Book button.
+  const columns = rules?.canBook
+    ? [...COLUMNS, {
+        key: 'book',
+        header: 'Book',
+        srOnly: true,
+        align: 'right',
+        render: (room) => (room.canBook ? (
+          <Button size="sm" variant="secondary" icon="plus" onClick={(event) => { event.stopPropagation(); setBooking(room) }}>
+            Book
+          </Button>
+        ) : null),
+      }]
+    : COLUMNS
 
   return (
     <>
@@ -262,9 +279,19 @@ export default function RoomFinderPage() {
         onClear={() => update({ ...Object.fromEntries(FILTER_KEYS.map((key) => [key, ''])), status: ROOM_STATUS_FILTER.ALL })}
       />
 
+      <BookRoomDialog
+        open={Boolean(booking)}
+        onClose={() => setBooking(null)}
+        room={booking}
+        rules={rules}
+        today={today}
+        date={at?.date}
+        slot={at?.slot}
+      />
+
       <DataTable
         caption="Rooms"
-        columns={COLUMNS}
+        columns={columns}
         rows={rows}
         rowKey={(room) => room.id}
         onRowClick={(room) => navigate(`/rooms/${room.id}`)}
