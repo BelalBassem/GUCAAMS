@@ -109,6 +109,18 @@ export const EXTRA_HOURS_DECISION = {
 }
 
 // How an approved extra-hours charge was settled (88-102, 127).
+// GUC Room Finder (Sprint 3): whether a room is free in the chosen slot, and the
+// statuses a room booking can have (ACTIVE and CANCELLED reuse the entries above).
+export const ROOM_AVAILABILITY = {
+  FREE: 'FREE',
+  BUSY: 'BUSY',
+}
+
+export const ROOM_BOOKING_STATUS = {
+  ACTIVE: 'ACTIVE',
+  CANCELLED: 'CANCELLED',
+}
+
 export const SETTLEMENT_STATUS = {
   AWAITING_PAYMENT_CHOICE: 'AWAITING_PAYMENT_CHOICE',
   PAID: 'PAID',
@@ -327,6 +339,9 @@ export const STATUS_META = {
 
   [VALIDATION_SEVERITY.BLOCKING]: S('Blocking', TONES.DANGER),
   [VALIDATION_SEVERITY.WARNING]: S('Warning', TONES.WARNING),
+
+  [ROOM_AVAILABILITY.FREE]: S('Free', TONES.SUCCESS),
+  [ROOM_AVAILABILITY.BUSY]: S('Busy', TONES.NEUTRAL),
 }
 
 export function statusMeta(status) {
