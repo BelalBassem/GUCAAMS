@@ -96,6 +96,10 @@ export const ROUTES = [
   { path: '/room-bookings', load: () => import('../pages/rooms/MyRoomBookingsPage.jsx'), roles: [NORMAL_STUDENT, ADVISING_STUDENT, ROLES.STAFF, ADVISOR, COORDINATOR], label: 'My Room Bookings', group: 'Campus', icon: 'calendar', owner: 'Alaa', reqs: 'Sprint 3: GUC Room Finder' },
   { path: '/rooms/:roomId', load: () => import('../pages/rooms/RoomDetailPage.jsx'), roles: ALL_ROLES, label: 'Room', owner: 'Alaa', reqs: 'Sprint 3: GUC Room Finder' },
 
+  // ---- Project Team Finder (Sprint 3), students only
+  { path: '/teams', load: () => import('../pages/teams/TeamFinderPage.jsx'), roles: STUDENT_ROLES, label: 'Team Finder', group: 'Campus', icon: 'users', reqs: 'Sprint 3: Project Team Finder' },
+  { path: '/teams/:courseId', load: () => import('../pages/teams/CourseTeamBoardPage.jsx'), roles: STUDENT_ROLES, label: 'Course Team Board', reqs: 'Sprint 3: Project Team Finder' },
+
   // ---- Everyone (reached from the top bar, not the sidebar)
   { path: SIGNPOST_PATH, load: () => import('../pages/campus/CampusSignpostPage.jsx'), roles: ALL_ROLES, label: 'Campus', signpost: true, owner: 'Omar' },
   { path: '/profile', load: () => import('../pages/account/ProfilePage.jsx'), roles: ALL_ROLES, label: 'Profile', owner: 'Loay', reqs: '4, 15' },
