@@ -93,6 +93,7 @@ export const ROUTES = [
 
   // ---- GUC Room Finder (Sprint 3), every role
   { path: '/rooms', load: () => import('../pages/rooms/RoomFinderPage.jsx'), roles: ALL_ROLES, label: 'Room Finder', group: 'Campus', icon: 'search', owner: 'Alaa', reqs: 'Sprint 3: GUC Room Finder' },
+  { path: '/room-bookings', load: () => import('../pages/rooms/MyRoomBookingsPage.jsx'), roles: [NORMAL_STUDENT, ADVISING_STUDENT, ROLES.STAFF, ADVISOR, COORDINATOR], label: 'My Room Bookings', group: 'Campus', icon: 'calendar', owner: 'Alaa', reqs: 'Sprint 3: GUC Room Finder' },
   { path: '/rooms/:roomId', load: () => import('../pages/rooms/RoomDetailPage.jsx'), roles: ALL_ROLES, label: 'Room', owner: 'Alaa', reqs: 'Sprint 3: GUC Room Finder' },
 
   // ---- Everyone (reached from the top bar, not the sidebar)

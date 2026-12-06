@@ -10,6 +10,7 @@ import Button from '../../components/ui/Button.jsx'
 import Card from '../../components/ui/Card.jsx'
 import ConfirmDialog from '../../components/ui/ConfirmDialog.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
+import BookRoomDialog from './BookRoomDialog.jsx'
 import { useToast } from '../../hooks/useToast.js'
 import {
   cancelRoomBooking,
@@ -21,7 +22,7 @@ import {
 } from '../../services/roomFinderService.js'
 import { ROLE_LABELS } from '../../utils/roles.js'
 import { groupLabel } from '../../utils/templates.js'
-import { WEEK_PATTERNS } from '../../utils/timetable.js'
+import { SESSION_TYPES, WEEK_PATTERNS } from '../../utils/timetable.js'
 
 // One room of the GUC Room Finder (Sprint 3), every role: its weekly classes
 // for odd or even teaching weeks, and its upcoming bookings, with Cancel on the
@@ -157,6 +158,7 @@ function UpcomingBookings({ data }) {
 
 export default function RoomDetailPage() {
   const { roomId } = useParams()
+  const [booking, setBooking] = useState(false)
   const query = useQuery({
     queryKey: roomFinderKeys.timetable(roomId),
     queryFn: () => getRoomTimetable(roomId),
@@ -182,15 +184,21 @@ export default function RoomDetailPage() {
     )
   }
 
+  // Lecture halls are for coordinators only; administrators never book.
+  const bookable = data.rules.canBook && (data.room.type !== SESSION_TYPES.LECTURE || data.rules.canBookHalls)
+    && Boolean(data.rules.lastBookableDate && data.today && data.rules.lastBookableDate >= data.today)
+
   return (
     <>
       <PageHeader
         back={back}
         title={<span className="font-mono">{data.room.location}</span>}
         meta={[ROOM_TYPE_LABELS[data.room.type] ?? data.room.type, placeLabel(data.room), data.term?.name ?? null]}
+        actions={bookable ? <Button variant="primary" icon="plus" onClick={() => setBooking(true)}>Book this room</Button> : null}
       />
       <Timetable key={data.currentWeek?.weekParity ?? 'none'} data={data} />
       <UpcomingBookings data={data} />
+      <BookRoomDialog open={booking} onClose={() => setBooking(false)} room={data.room} rules={data.rules} today={data.today} />
     </>
   )
 }
