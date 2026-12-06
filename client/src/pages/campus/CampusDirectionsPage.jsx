@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import campusOverview from '../../assets/guc-campus-overview.jpg'
 import PageHeader from '../../components/PageHeader.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -10,7 +10,11 @@ import Select from '../../components/ui/Select.jsx'
 import { useSimpleView } from '../../context/simpleView.js'
 import { SIGNPOST_PATH } from '../../routes/routeConfig.js'
 import { cn } from '../../utils/cn.js'
-import { CAMPUS_MAP_URL, campusBuildingOptions, campusMarkers, findCampusPlaces } from './campusPlaces.js'
+import { CAMPUS_MAP_URL, campusBuildingOptions, campusMarkers, findCampusPlaces, floorLabel } from './campusPlaces.js'
+
+import { buildings, buildingName, campusWing, floorsFor, placesOnFloor } from './campusFloors.js'
+
+const CampusModel = lazy(() => import('./CampusModel.jsx'))
 
 const endpoints = {
   from: { label: 'From', prompt: 'Choose a starting point', color: 'bg-graphite-900' },
@@ -142,7 +146,12 @@ function MapMarker({ marker, label, isDestination }) {
   )
 }
 
-function CampusOverview({ from, to }) {
+function CampusOverview({ places, view, simple, onView }) {
+  const { from, to } = places
+  const [modelUnavailable, setModelUnavailable] = useState(false)
+  const rooms = view ? placesOnFloor(view.building, view.level) : []
+  const showModel = !simple && !modelUnavailable
+  const openBuilding = (building) => onView(building ? { building, level: 0 } : null)
   const [imageFailed, setImageFailed] = useState(false)
   const sharedMarker = from?.marker && from.marker === to?.marker
 
@@ -154,7 +163,33 @@ function CampusOverview({ from, to }) {
           Official GUC map <Icon name="arrow-right" size={13} />
         </a>
       </div>
-      {imageFailed ? (
+      <div className="flex flex-wrap items-end gap-3 border-b border-line px-4 py-3 sm:px-5">
+        <Field label="Building" className="w-44">
+          {(props) => (
+            <Select {...props} placeholder="Entire campus" value={view?.building ?? ''} onChange={(event) => openBuilding(event.target.value)}
+              options={buildings.map((building) => ({ value: building, label: buildingName(building) }))} />
+          )}
+        </Field>
+        {view ? (
+          <Field label="Floor" className="w-36">
+            {(props) => (
+              <Select {...props} value={String(view.level)} onChange={(event) => onView({ ...view, level: Number(event.target.value) })}
+                options={floorsFor(view.building).map((level) => ({ value: String(level), label: floorLabel(level) }))} />
+            )}
+          </Field>
+        ) : null}
+        {Object.entries(places).map(([endpoint, room]) => room ? (
+          <Button key={endpoint} size="sm" variant="ghost" onClick={() => onView(viewFor(room))}>
+            {endpoints[endpoint].label} · {room.name}
+          </Button>
+        ) : null)}
+      </div>
+      {showModel ? (
+        <Suspense fallback={<p role="status" className="grid min-h-72 place-items-center text-ink-muted">Loading campus model…</p>}>
+          <CampusModel key={view ? `${view.building}:${view.level}` : 'campus'} view={view} endpoints={places}
+            onBuilding={openBuilding} onUnavailable={() => setModelUnavailable(true)} />
+        </Suspense>
+      ) : imageFailed ? (
         <p role="status" className="grid min-h-48 place-items-center bg-surface-sunken p-6 text-center text-body text-ink-muted">Campus overview unavailable.</p>
       ) : (
         <div className="relative">
@@ -170,15 +205,37 @@ function CampusOverview({ from, to }) {
           {to?.marker && !sharedMarker ? <MapMarker marker={to.marker} label="To" isDestination /> : null}
         </div>
       )}
+      {view ? (
+        <div className="border-t border-line px-4 py-3 sm:px-5">
+          <h3 className="text-small font-semibold text-ink-strong">{buildingName(view.building)} · {floorLabel(view.level)}</h3>
+          {rooms.length ? (
+            <ul className="mt-2 flex flex-wrap gap-2" aria-label="Places on this floor">
+              {rooms.map((room) => {
+                const selected = Object.entries(places).filter(([, value]) => value?.id === room.id).map(([key]) => endpoints[key].label)
+                return (
+                  <li key={room.id} className={cn('rounded-md border px-2 py-1 text-caption', selected.length ? 'border-ember-300 bg-ember-50 text-ember-ink' : 'border-line text-ink')}>
+                    {room.name}{selected.length ? ` · ${selected.join(' / ')}` : ''}
+                  </li>
+                )
+              })}
+            </ul>
+          ) : <p className="mt-1 text-small text-ink-muted">No catalog rooms on this floor.</p>}
+        </div>
+      ) : null}
       <figcaption className="border-t border-line px-4 py-3 text-small text-ink-muted sm:px-5">
-        Markers show the building or hall for each selected location.
+        {view ? 'Schematic floor layout. Green marks stairs and light blocks mark elevators.' : 'Estimated exterior · green arrows mark approximate entrances.'} {showModel ? <a href="https://www.openstreetmap.org/copyright" className="underline">© OpenStreetMap contributors</a> : null}
       </figcaption>
     </figure>
   )
 }
 
+function viewFor(room) {
+  return { building: campusWing(room.building), level: room.level }
+}
+
 export default function CampusDirectionsPage() {
   const [places, setPlaces] = useState({ from: null, to: null })
+  const [view, setView] = useState(null)
   const [editing, setEditing] = useState(null)
   const pickerTrigger = useRef(null)
   const simple = useSimpleView()
@@ -193,6 +250,7 @@ export default function CampusDirectionsPage() {
   function selectPlace(place) {
     if (place.id === otherPlace?.id) return
     setPlaces((previous) => ({ ...previous, [editing]: place }))
+    setView(viewFor(place))
     closePicker()
   }
 
@@ -229,7 +287,7 @@ export default function CampusDirectionsPage() {
             {places.to ? `To ${places.to.name}.` : 'Destination unset.'}
           </p>
         </section>
-        <CampusOverview from={places.from} to={places.to} />
+        <CampusOverview places={places} view={view} simple={simple} onView={setView} />
       </div>
       {editing ? <PlacePicker endpoint={editing} otherPlace={otherPlace} onClose={closePicker} onSelect={selectPlace} /> : null}
     </>

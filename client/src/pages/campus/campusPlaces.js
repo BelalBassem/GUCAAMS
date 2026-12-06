@@ -38,16 +38,21 @@ export const campusMarkers = {
   C5: [20.9, 41.7], C6: [11.2, 39.1], C7: [7.8, 44.8],
   D1: [60.1, 25.2], D2: [53.5, 27.5], D3: [55.2, 22.9], D4: [48.9, 24.9],
   D5: [66.1, 23.6], D6: [66.3, 27.9], D7: [72.4, 26.9],
-  G: [28.7, 13.7], H3: [43, 83.7], H4: [37.2, 80.1], H5: [31.3, 83.4], admission: [24.5, 16],
+  G: [28.7, 13.7], N: [38.1, 9], H22: [85.8, 34.4], H3: [43, 83.7], H4: [37.2, 80.1], H5: [31.3, 83.4], admission: [24.5, 16],
 }
 
 const hallBuildings = {
-  H1: 'B4', H2: 'B3', H6: 'B2', H7: 'B2', H8: 'C2', H9: 'C2', H10: 'C2', H11: 'C2',
-  H12: 'C4', H13: 'C4', H14: 'C7', H15: 'C7', H16: 'D4', H17: 'D2', H18: 'D5', H19: 'D7', H21: 'A',
+  H1: 'B4', H2: 'B3', H3: 'H3', H4: 'H4', H5: 'H5', H6: 'B2', H7: 'B2', H8: 'C2', H9: 'C2', H10: 'C2', H11: 'C2',
+  H12: 'C4', H13: 'C4', H14: 'C7', H15: 'C7', H16: 'D4', H17: 'D2', H18: 'D5', H19: 'D7', H20: 'N', H21: 'A', H22: 'A',
 }
 
 const typeLabels = { LECTURE: 'Lecture hall', TUTORIAL: 'Tutorial room', LAB: 'Lab' }
 const codeOrder = new Intl.Collator('en', { numeric: true })
+
+export function floorLabel(level) {
+  if (level === 0) return 'Ground floor'
+  return level < 0 ? `Level −${-level}` : `Floor ${level}`
+}
 
 function toPlace(code, type) {
   const [section, room] = code.split('.')
@@ -55,11 +60,11 @@ function toPlace(code, type) {
   const building = isHall ? (hallBuildings[code] ?? 'H') : section
   const area = building[0]
   const marker = isHall && Object.hasOwn(campusMarkers, code) ? code : area === 'A' ? area : building
-  const level = /^(\d)\d{2}(?:-[A-Z]+)?$/.exec(room ?? '')?.[1]
-  const floor = level === '0' ? 'Ground floor' : level ? `Floor ${level}` : null
+  const level = isHall || room.startsWith('0') ? 0 : Number(room[0])
+  const floor = floorLabel(level)
   const location = area === 'H' ? 'Lecture hall complex' : `Building ${building}`
   const detail = [location, floor, typeLabels[type]].filter(Boolean).join(' · ')
-  return { id: code, name: code, area, detail, marker: Object.hasOwn(campusMarkers, marker) ? marker : null }
+  return { id: code, name: code, area, building, level, type, detail, marker: Object.hasOwn(campusMarkers, marker) ? marker : null }
 }
 
 const rooms = Object.entries(locationsByType).flatMap(([type, locations]) =>
@@ -68,13 +73,14 @@ const rooms = Object.entries(locationsByType).flatMap(([type, locations]) =>
 
 // Use the dedicated GUC library and clinic pages for their building and floor.
 const services = [
-  { id: 'admission', name: 'Admission Office', area: 'admission', detail: 'Admissions annex', marker: 'admission' },
-  { id: 'clinic', name: 'Health Clinic', area: 'B', detail: 'Building B1 · Ground floor', marker: 'B1' },
-  { id: 'library', name: 'Library', area: 'C', detail: 'Building C1 · Level −1', marker: 'C1' },
-  { id: 'student-affairs', name: 'Student Affairs', area: 'B', detail: 'Building B4', marker: 'B4' },
+  { id: 'admission', name: 'Admission Office', area: 'admission', building: 'admission', level: 0, detail: 'Admissions annex', marker: 'admission' },
+  { id: 'clinic', name: 'Health Clinic', area: 'B', building: 'B1', level: 0, detail: 'Building B1 · Ground floor', marker: 'B1' },
+  { id: 'library', name: 'Library', area: 'C', building: 'C1', level: -1, detail: 'Building C1 · Level −1', marker: 'C1' },
+  { id: 'student-affairs', name: 'Student Affairs', area: 'B', building: 'B4', level: 0, detail: 'Building B4', marker: 'B4' },
 ]
 
-const places = [...services, ...rooms]
+export const campusPlaces = [...services, ...rooms, ...['H20', 'H22'].map((code) => toPlace(code, 'LECTURE'))]
+const places = campusPlaces
 const areaLabels = { H: 'Lecture hall complex', admission: 'Admissions annex' }
 export const campusBuildingOptions = [...new Set(places.map((place) => place.area))].sort(codeOrder.compare).map((area) => ({
   value: area,

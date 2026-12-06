@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { ALL_ROLES, landingPathFor, ROLES } from '../../src/utils/roles.js'
 
+test.use({ launchOptions: { args: ['--enable-unsafe-swiftshader'] } })
+
 const directionsPath = '/campus/directions'
 
 async function signIn(page, { role = ROLES.NORMAL_STUDENT, simple = false } = {}) {
@@ -29,6 +31,7 @@ test('opens from the signpost and selects, swaps, and clears static locations', 
   await expect(page).toHaveURL(directionsPath)
   await expect(page.getByRole('heading', { name: 'Campus Directions' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Campus Directions', exact: true })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'Interactive 3D campus exterior' })).toBeVisible()
 
   const from = page.getByRole('button', { name: 'Choose a starting point' })
   await from.focus()
@@ -48,15 +51,24 @@ test('opens from the signpost and selects, swaps, and clears static locations', 
   await expect(page.getByRole('button', { name: 'Change to location, Library' })).toBeVisible()
 
   const map = page.locator('figure')
-  await expect(map.getByText('From', { exact: true })).toBeVisible()
-  await expect(map.getByText('To', { exact: true })).toBeVisible()
-  expect(await map.getByRole('img').evaluate((image) => image.naturalWidth)).toBe(609)
+  await expect(map.getByRole('img', { name: 'Schematic 3D floor cutaway' })).toBeVisible()
+  await expect(map.getByLabel('Floor', { exact: true })).toHaveValue('-1')
+  await expect(map.getByRole('list', { name: 'Places on this floor' })).toContainText('Library · To')
+  await map.getByRole('button', { name: 'From · B2.211' }).click()
+  await expect(map.getByLabel('Building', { exact: true })).toHaveValue('B2')
+  await expect(map.getByLabel('Floor', { exact: true })).toHaveValue('2')
+  await expect(map.getByRole('list', { name: 'Places on this floor' })).toContainText('B2.211 · From')
+  await map.getByRole('button', { name: 'Top view' }).click()
+  await expect(map.getByRole('button', { name: 'Angled view' })).toBeVisible()
+  await map.getByLabel('Floor', { exact: true }).selectOption('0')
+  await expect(map.getByRole('list', { name: 'Places on this floor' })).toContainText('H6')
+  await map.getByLabel('Building', { exact: true }).selectOption('')
+  await expect(map.getByRole('img', { name: 'Interactive 3D campus exterior' })).toBeVisible()
   await page.getByRole('button', { name: 'Swap starting point and destination' }).click()
   await expect(page.getByRole('button', { name: 'Change from location, Library' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Change to location, B2.211' })).toBeVisible()
   await page.getByRole('button', { name: 'Clear from location' }).click()
   await expect(from).toBeFocused()
-  await expect(map.getByText('From', { exact: true })).toHaveCount(0)
   expect(otherRequests).toEqual([])
 })
 
@@ -65,7 +77,7 @@ test('filters places by building and shares a marker for the same building on mo
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(directionsPath)
   await page.getByRole('button', { name: 'Choose a starting point' }).click()
-  await page.getByLabel('Building', { exact: true }).selectOption('B')
+  await page.getByRole('dialog').getByLabel('Building', { exact: true }).selectOption('B')
   const search = page.getByRole('searchbox', { name: 'Search places' })
   await search.fill('Library')
   await expect(page.getByText('No matching places.')).toBeVisible()
@@ -75,10 +87,28 @@ test('filters places by building and shares a marker for the same building on mo
   await page.getByRole('button', { name: 'Choose a destination' }).click()
   await search.fill('B2.212')
   await search.press('Enter')
-  await expect(page.locator('figure').getByText('From · To', { exact: true })).toBeVisible()
+  const figure = page.locator('figure')
+  await expect(figure.getByText('From · To', { exact: true })).toBeVisible()
+  await expect(figure.getByLabel('Floor', { exact: true })).toHaveValue('2')
+  await expect(figure.getByRole('list', { name: 'Places on this floor' })).toContainText('B2.212 · To')
   await expect(page.getByRole('button', { name: 'Change from location, H6' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Change to location, B2.212' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('keeps room floors available when WebGL is unavailable', async ({ page }) => {
+  await signIn(page)
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+      return kind.startsWith('webgl') ? null : original.call(this, kind, ...args)
+    }
+  })
+  await page.goto(directionsPath)
+  await expect(page.locator('figure img')).toBeVisible()
+  await page.getByLabel('Building', { exact: true }).selectOption('C1')
+  await page.getByLabel('Floor', { exact: true }).selectOption('-1')
+  await expect(page.getByRole('list', { name: 'Places on this floor' })).toContainText('Library')
 })
 
 for (const role of ALL_ROLES.filter((role) => role !== ROLES.NORMAL_STUDENT)) {

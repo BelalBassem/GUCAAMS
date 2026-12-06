@@ -1,0 +1,18 @@
+import { campusPlaces } from './campusPlaces.js'
+
+export const campusWing = (building) => /^A\d/.test(building) ? 'A' : building
+export const buildings = [...new Set(campusPlaces.map(({ building }) => campusWing(building)))]
+  .sort(new Intl.Collator('en', { numeric: true }).compare)
+
+export const buildingName = (building) => building === 'admission' ? 'Admissions annex' :
+  /^H\d/.test(building) ? `Hall ${building}` : `Building ${building}`
+
+export function floorsFor(building) {
+  const levels = campusPlaces.filter((place) => campusWing(place.building) === building).map(({ level }) => level)
+  return Array.from({ length: Math.max(0, ...levels) - Math.min(0, ...levels) + 1 },
+    (_, index) => index + Math.min(0, ...levels))
+}
+
+export function placesOnFloor(building, level) {
+  return campusPlaces.filter((place) => campusWing(place.building) === building && place.level === level)
+}
