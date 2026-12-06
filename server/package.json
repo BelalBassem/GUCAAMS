@@ -23,7 +23,7 @@
     "seed:electives": "node seeds/seedElectives.js",
     "verify:electives": "node seeds/verifyElectives.js",
     "test:electives": "node --import ./test/noDatabase.js --test test/electives.test.js",
-    "test:lost-found": "node --import ./test/noDatabase.js --test test/lostFoundConfig.test.js test/lostFoundCounter.test.js"
+    "test:lost-found": "node --import ./test/noDatabase.js --test test/lostFoundConfig.test.js test/lostFoundCounter.test.js test/lostFoundItemModel.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
