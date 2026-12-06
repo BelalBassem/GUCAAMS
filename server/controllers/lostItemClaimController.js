@@ -46,6 +46,7 @@ function myClaim(claim, item = claim.item) {
   return {
     id: idOf(claim), status: claim.status, requestedAt: claim.createdAt,
     decidedAt: claim.decidedAt ?? null, decisionNote: claim.decisionNote ?? null,
+    resolution: claim.resolution ?? null,
     item: item?._id
       ? { id: idOf(item), name: item.name, category: item.category, categoryLabel: categoryLabel(item.category), roomBuilding: item.roomBuilding }
       : null,
@@ -216,6 +217,8 @@ export async function acceptClaim(req, res) {
   } finally {
     await session.endSession();
   }
+  // After commit: load display names for the response (read-only)
+  await item.populate([{ path: 'registeredBy', select: 'fullName' }, { path: 'claimedBy', select: 'fullName' }, { path: 'handedOverBy', select: 'fullName' }]);
   return res.json({
     claim: await loadStaffClaim(claim._id),
     item: staffItem(item.toObject()),
