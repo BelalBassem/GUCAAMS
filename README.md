@@ -104,6 +104,7 @@ Versions below are the declared dependency ranges in the package manifests. The 
 | Graduation planning          | Graduation-plan drafts, submission/review, and exit-exam requests and decisions.                                                                                           |
 | Notifications and monitoring | In-app notifications, advising deadline reminders, academic warning emails, pending-work views, and scheduling activity history.                                           |
 | Calendar integration         | Connect/disconnect Google Calendar and synchronize eligible schedules when configured.                                                                                     |
+| AI Advisor Assistant         | For an advising student's Advisor: an agent proposes three valid schedules (built by a rule-checked engine), ranks electives with reasons, and proposes a graduation plan; the Advisor applies a suggestion in one step. Runs on a local Ollama model or engine-only. |
 
 ## Code Examples
 
@@ -211,6 +212,11 @@ PAYMOB_PUBLIC_KEY=your-paymob-test-public-key
 PAYMOB_API_KEY=your-paymob-test-api-key
 PAYMOB_HMAC_SECRET=your-paymob-test-hmac-secret
 PAYMOB_INTEGRATION_ID=your-paymob-test-integration-id
+
+# Optional AI Advisor Assistant (see "5. Optional: AI Advisor Assistant"):
+AI_PROVIDER=ollama
+AI_BASE_URL=http://localhost:11434
+AI_MODEL=qwen3:8b
 ```
 
 The local MongoDB example assumes an already initialized replica set named `rs0`; use your actual connection string if your setup differs. Generate the JWT secret and calendar key separately with:
@@ -249,6 +255,23 @@ npm --prefix server run seed:users
 This command writes to the configured database and can update existing seed accounts. Use it on your development dataset. The seed defines the demonstration password `Test@1234`; for example, it includes `ahmed.hosny@student.guc.edu.eg` and `mohamed.goudat@guc.edu.eg`. These accounts exist only after a successful seed run, and their credentials may subsequently be changed.
 
 Other seed and backfill scripts are listed in [server/package.json](server/package.json). Read their prerequisites before using them; `seed:users` does not populate the full course catalogue, academic history, terms, or schedules.
+
+## 5. Optional: AI Advisor Assistant
+
+The **AI Assistant** tab of an advising student (Advisors only) suggests three schedules, ranks electives and proposes a graduation plan. A deterministic engine builds every schedule under the advising rules and checks it with the builder's own validation; the language model only chooses goals, picks among the engine's candidates and explains them. Nothing is saved until the Advisor applies a suggestion.
+
+It works without any model: leave `AI_PROVIDER` unset (or `none`) and the engine produces the suggestions with preset goals. To run it with a local model, which keeps student data on the machine:
+
+```bash
+# Install Ollama from https://ollama.com, then:
+ollama pull qwen3:8b          # about 5 GB; 16 GB of RAM is enough
+npm --prefix server run seed:course-profiles             # preview elective descriptions and topics
+npm --prefix server run seed:course-profiles -- --apply  # write them (used to explain elective rankings)
+```
+
+If the tab says the model failed with `llama-server process has terminated` (Ollama's log shows `Unable to reach MTLCompilerService`), quit Ollama from the menu bar and open it again. Its background server has lost the macOS GPU compiler; a fresh one works. On an Apple M-series Mac a suggestion run takes about 40–50 seconds.
+
+Set `AI_PROVIDER=ollama`, `AI_BASE_URL` and `AI_MODEL` in `server/.env` as shown above. To use a hosted or GPU-served model instead, set `AI_PROVIDER=openai-compatible`, `AI_BASE_URL` (for example a vLLM server's `/v1` URL) and `AI_MODEL`, plus `AI_API_KEY` if the server needs one. `AI_MAX_CONCURRENT_RUNS` (default 2) and `AI_RUN_TIMEOUT_MS` (default 90000) limit the load on the model. Tests: `npm --prefix server run test:assistant`.
 
 ### Project structure
 
@@ -321,6 +344,10 @@ Authenticated requests use `Authorization: Bearer <token>`. Request bodies use J
 | `GET`    | `/schedule/download`                                     | Student; schedule must be exportable                | Download the schedule PDF.                                                                                        |
 | `GET`    | `/extra-hours/me`                                        | Advising student                                    | List approved extra-hours charges.                                                                                |
 | `POST`   | `/extra-hours/requests/:requestId/pay`                   | Advising student                                    | Pay an owned approved charge; wallet example: `{ "method": "WALLET" }`.                                         |
+| `GET`    | `/advisor-assistant/status`                                 | Advisor                                             | AI Advisor Assistant: which model is configured and whether it is reachable (`available: false` means engine-only suggestions). |
+| `POST`   | `/advisor-assistant/runs`                                   | Assigned Advisor                                    | Start a run: `{ "studentId": "<user id>", "kind": "SCHEDULE", "interests": "machine learning" }`; `kind` is `SCHEDULE`, `ELECTIVES` or `GRADUATION_PLAN`. Returns `202 { run }`. |
+| `GET`    | `/advisor-assistant/runs/:runId`, `/advisor-assistant/runs?studentId=&kind=` | Assigned Advisor                     | Poll one run (status, agent steps, result, model and token usage) or list the latest runs.                       |
+| `POST`   | `/advisor-assistant/runs/:runId/options/:optionId/apply`    | Assigned Advisor                                    | Apply a suggested schedule to the draft in one transaction: `{ "expectedRevision": 3 }`. The server revalidates it fully. |
 
 Always use the latest returned `revision` for builder writes. Example revision values above illustrate the request format and should not be hardcoded. Course/term payload validation is defined in the corresponding controllers; the complete route collection is in [server/routes](server/routes).
 

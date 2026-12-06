@@ -92,7 +92,7 @@ async function confirmedSummerTerms(terms, courses) {
 }
 
 // Saved plans retain their four terms and their starting semester.
-async function loadPlanningContext(student, plan = null) {
+export async function loadPlanningContext(student, plan = null) {
   if (!mongoose.isValidObjectId(student.major)) throw httpError(409, 'Student major reference is missing or invalid');
   if (!Number.isInteger(student.currentSemester) || student.currentSemester < 1) {
     throw httpError(409, 'Student current semester is missing or invalid');
