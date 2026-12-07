@@ -89,9 +89,9 @@ export const campusBuildingOptions = [...new Set(places.map((place) => place.are
 
 const searchableCode = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '')
 
-export function findCampusPlaces(query, area) {
+export function findCampusPlaces(query, area, locations=places) {
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean).map((text) => ({ text, code: searchableCode(text) }))
-  return places.filter((place) => {
+  return locations.filter((place) => {
     if (area && area !== place.area) return false
     const searchableText = `${place.name} ${place.detail}`.toLowerCase()
     const code = searchableCode(place.name)

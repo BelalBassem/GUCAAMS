@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/ui/Button.jsx'
 import { createBuildingCScene } from './buildingCScene.js'
+import { floorLabel } from './campusPlaces.js'
 
 export default function CampusModel({ level,places,route,activeStep,replay,selected,onPick,onUnavailable }) {
   const canvas=useRef(null)
   const scene=useRef(null)
   const callbacks=useRef({onPick,onUnavailable})
-  const overhead=useRef(false)
-  const [top,setTop]=useState(false)
+  const overhead=useRef(true)
+  const [top,setTop]=useState(true)
 
   useEffect(()=>{
     callbacks.current={onPick,onUnavailable}
@@ -38,7 +39,7 @@ export default function CampusModel({ level,places,route,activeStep,replay,selec
 
   return (
     <div className="relative">
-      <canvas ref={canvas} role="img" aria-label={`3D model of Building C, Floor ${level}`}
+      <canvas ref={canvas} role="img" aria-label={`3D model of Building C, ${floorLabel(level)}`}
         className="block h-[clamp(24rem,62vh,43rem)] w-full touch-none bg-[#e8eeef]" />
       <div className="absolute right-3 top-3 flex gap-1 sm:gap-1.5">
         <Button size="sm" onClick={()=>scene.current?.zoom(1.24)} aria-label="Zoom in">+</Button>

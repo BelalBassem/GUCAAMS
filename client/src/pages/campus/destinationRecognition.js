@@ -1,6 +1,5 @@
-import { buildingName } from './campusFloors.js'
-import { campusMarkers, campusPlaces } from './campusPlaces.js'
-import { footprints } from './campusSite.js'
+import { campusEntrances } from './campusFloors.js'
+import { campusPlaces } from './campusPlaces.js'
 
 const services = campusPlaces.filter((place) => !place.type)
 const servicePhrases = {
@@ -9,16 +8,6 @@ const servicePhrases = {
   library: ['library', 'university library', 'borrow books'],
   'student-affairs': ['student affairs', 'student affairs office', 'student services'],
 }
-
-const entrances = [...footprints.keys()].filter((building) => /^[A-DGNH]\d*$/.test(building))
-  .map((building) => ({
-    id: `entrance:${building}`,
-    name: `${buildingName(building)} entrance`,
-    building,
-    marker: campusMarkers[building] ? building : null,
-    level: 0,
-    entrance: true,
-  }))
 
 const normalize = (value) => value.toLowerCase().replace(/[\s-]+/g, ' ').trim()
 const terms = (value) => normalize(value).replace(/[^a-z0-9]+/g, ' ').trim()
@@ -34,12 +23,12 @@ function exactMatches(command) {
   ))
   const named = services.filter(({ id, name }) =>
     [name, ...servicePhrases[id].slice(0, 2)].some((alias) => contains(text, alias)))
-  const buildings = entrances.filter(({ building, name }) =>
+  const buildings = campusEntrances.filter(({ building, name }) =>
     [name, `building ${building}`, `${building} building`, `building ${building.replace(/(\D)(\d)/, '$1 $2')}`].some((alias) => contains(text, alias)))
   for (const [, after, before] of text.matchAll(/\bbuilding ([bcd])(?! \d)\b|\b([bcd]) building\b/g)) {
     // A building letter refers to a complex with several entrances.
     const complex = (after ?? before).toUpperCase()
-    buildings.push(...entrances.filter(({ building }) => building.startsWith(complex)))
+    buildings.push(...campusEntrances.filter(({ building }) => building.startsWith(complex)))
   }
   return [...new Set([...rooms, ...named, ...buildings.filter(({ building }) =>
     !rooms.some((room) => room.building === building))])]

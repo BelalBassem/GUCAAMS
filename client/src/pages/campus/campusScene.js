@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { map, footprints, bounds, center, hubRing, pointInRing, STOREY } from './campusSite.js'
-import { complexFloor, floorLayout } from './campusInterior.js'
+import { complexFloor } from './campusInterior.js'
 import { campusComplex, campusComplexes, campusWing, wingsInComplex } from './campusFloors.js'
 import { exteriorColors as colors, fieldMarkings, landSurfaces, pavedAreas, plantings, roofColor, solarArrays, trackRing } from './campusExterior.js'
 import { animateRoute } from './campusRouteTrace.js'
@@ -292,14 +292,15 @@ export function createCampusScene(canvas,view,endpoints,route,activeStep,onBuild
       const key = campusWing(place.building)
       const wing = footprints.get(key)
       if (!wing) continue
-      const position = map.points[place.id] ?? floorLayout(place.building,place.level)?.rooms
-        .find(({ room }) => room.id === place.id)?.point ?? center(wing.rings[0])
+      const access = route?.path?.at(role === 'from' ? 0 : -1)
+      const position = access ?? map.points[place.id] ?? center(wing.rings[0])
       const color = role === 'from' ? '#23485f' : '#a13c1c'
       const shared = Object.values(endpoints).filter((entry) => entry && campusWing(entry.building) === key).length > 1
       const spread = shared ? (role === 'from' ? -10 : 10) : 0
-      label(`${role === 'from' ? 'From' : 'To'} · ${place.name}`,position[0]+spread,position[1]-6,wing.height+4,building ? 27 : 48,color)
+      const height = access ? 3 : wing.height+1.9
+      label(`${role === 'from' ? 'From' : 'To'} · ${place.name}`,position[0]+spread,position[1]-6,height+2,building ? 27 : 48,color)
       const pin = new THREE.Mesh(new THREE.SphereGeometry(1.9,16,12),material(color))
-      pin.position.set(position[0],wing.height+1.9,position[1])
+      pin.position.set(position[0],height,position[1])
       scene.add(pin)
     }
   }

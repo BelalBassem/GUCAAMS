@@ -8,6 +8,17 @@ export const buildings = [...new Set(campusPlaces.map(({ building }) => campusWi
 export const buildingName = (building) => building === 'admission' ? 'Admissions annex' :
   /^H\d/.test(building) ? `Hall ${building}` : `Building ${building}`
 
+export const campusEntrances = [...footprints.keys()].filter((building) => /^[A-DGNH]\d*$/.test(building))
+  .map((building) => ({
+    id: `entrance:${building}`,
+    name: `${buildingName(building)} entrance`,
+    detail: 'Outdoor access',
+    area: building[0],
+    building,
+    level: 0,
+    entrance: true,
+  }))
+
 export function floorsFor(building) {
   const levels = campusPlaces.filter((place) => campusWing(place.building) === building).map(({ level }) => level)
   return Array.from({ length: Math.max(0, ...levels) - Math.min(0, ...levels) + 1 },

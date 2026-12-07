@@ -1,6 +1,8 @@
 import { campusComplex, campusWing } from './campusFloors.js'
 import { bounds, entrances, footprints, hubRing, map, pointInRing, STOREY } from './campusSite.js'
 import { floorLabel } from './campusPlaces.js'
+import { buildingCRoute } from './buildingCRoutes.js'
+import { groundExits, perimeterOpening, unitsPerMetre } from './buildingC.js'
 
 import { complexFloor, corridorLine, floorEntry, floorLayout } from './campusInterior.js'
 
@@ -94,9 +96,40 @@ function entranceLinks(building) {
   return result
 }
 
+function groundEntranceLinks(exit) {
+  if (accessCache.has(exit.id)) return accessCache.get(exit.id)
+  const ring=footprints.get(exit.building).rings[0]
+  const [x,z]=exit.point
+  const estimated=[-329.5+(x-105)/unitsPerMetre,32.8+(z-85)/unitsPerMetre]
+  const {inward}=perimeterOpening(exit)
+  let door, apron, closest=3
+  for (let i=1;i<ring.length;i++) {
+    const a=ring[i-1], b=ring[i]
+    const dx=b[0]-a[0], dz=b[1]-a[1]
+    const t=Math.max(0,Math.min(1,((estimated[0]-a[0])*dx+(estimated[1]-a[1])*dz)/(dx*dx+dz*dz || 1)))
+    const candidate=offset(a,b,t)
+    const deviation=distance(estimated,candidate)
+    if (deviation>=closest) continue
+    const outside=candidate.map((value,axis)=>value-inward[axis]*.8)
+    if (!walkable(outside,outside)) continue
+    closest=deviation
+    door=candidate
+    apron=outside
+  }
+  const links=door ? graph.map(({point},index)=>({index,point,length:distance(apron,point)}))
+    .filter(({length})=>length<=32)
+    .sort((a,b)=>a.length-b.length)
+    .filter(({point})=>walkable(apron,point))
+    .slice(0,3)
+    .map(({index,length})=>({index,point:door,apron,length:length+.8})) : []
+  accessCache.set(exit.id,links)
+  return links
+}
+
 function routeOutside(from, to) {
   graph ??= makeGraph()
-  const starts = entranceLinks(from), ends = entranceLinks(to)
+  const links=(entry)=>typeof entry==='string' ? entranceLinks(entry) : groundEntranceLinks(entry)
+  const starts = links(from), ends = links(to)
   if (!starts.length || !ends.length) return null
   const costs = new Float64Array(graph.length).fill(Infinity)
   const previous = new Int32Array(graph.length).fill(-1)
@@ -117,13 +150,14 @@ function routeOutside(from, to) {
   }
   const end = ends.reduce((best, row) => !best || costs[row.index] + row.length < costs[best.index] + best.length ? row : best, null)
   if (!Number.isFinite(costs[end.index])) return null
-  const path = [end.point]
+  const path = [end.point,...(end.apron ? [end.apron] : [])]
   let cursor = end.index
   while (previous[cursor] !== -1) {
     path.push(graph[cursor].point)
     cursor = previous[cursor]
   }
-  path.push(graph[cursor].point, starts.find(({ index }) => index === cursor).point)
+  const start=starts.find(({index})=>index===cursor)
+  path.push(graph[cursor].point,...(start.apron ? [start.apron] : []),start.point)
   return path.reverse()
 }
 
@@ -213,6 +247,41 @@ function outdoorSteps(path, text) {
     text: index === stages.length-1 ? text : 'Continue along the highlighted outdoor path.',
     view: null,path,outdoor: true,
   }))
+}
+
+export function directionsRoute(from, to) {
+  if (!from || !to || from.id === to.id) return null
+  if (from.spaceId && to.spaceId) return buildingCRoute(from, to)
+  const a = campusWing(from.building), b = campusWing(to.building)
+  if (a === b && !from.spaceId && !to.spaceId) {
+    return { path: [], steps: [], message: `Both locations use the same building entrance. Follow posted signs inside for ${to.name}.` }
+  }
+  const options=from.spaceId && !from.entrance ? groundExits : to.spaceId && !to.entrance ? groundExits : [null]
+  let best, bestCost=Infinity
+  for (const exit of options) {
+    const start=from.spaceId ? from.entrance ? from : exit : a
+    const finish=to.spaceId ? to.entrance ? to : exit : b
+    const path=routeOutside(start,finish)
+    if (!path) continue
+    const outside=path.slice(1).reduce((sum,p,i)=>sum+distance(path[i],p),0)
+    if (outside>=bestCost) continue
+    const inside=exit ? (from.spaceId ? buildingCRoute(from,exit) : buildingCRoute(exit,to)) : null
+    if (exit && !inside?.steps.length) continue
+    const cost=outside+(inside?.distance ?? 0)+(inside?.steps.filter(step=>step.kind==='stairs').length ?? 0)*12
+    if (cost>=bestCost) continue
+    const entrance=typeof finish==='string' ? `${finish} entrance` : finish.name
+    const text=to.spaceId && !to.entrance ? `Follow the highlighted path to the ${entrance}, then enter Building C.` : to.entrance
+      ? `Follow the highlighted path to the ${entrance}.`
+      : `Follow the highlighted path to the ${entrance}, then follow posted signs to ${to.name}.`
+    const stages=outdoorSteps(path,text)
+    if (exit && from.spaceId) {
+      stages[0].text=`Exit through the ${exit.name}. ${stages[0].text}`
+    }
+    best={path,steps:from.spaceId ? [...(inside?.steps ?? []),...stages] : [...stages,...(inside?.steps ?? [])],
+      distance:Math.round(outside+(inside?.distance ?? 0)),handoff:exit?.name}
+    bestCost=cost
+  }
+  return best ?? {path:[],steps:[],message:'A connected route through the mapped entrances is unavailable for these locations.'}
 }
 
 export function campusRoute(from, to) {

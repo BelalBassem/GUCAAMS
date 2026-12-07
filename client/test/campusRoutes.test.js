@@ -1,10 +1,38 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { campusPlaces } from '../src/pages/campus/campusPlaces.js'
-import { campusRoute } from '../src/pages/campus/campusRoutes.js'
+import { campusRoute,directionsRoute } from '../src/pages/campus/campusRoutes.js'
+import { buildingCRooms,groundExits } from '../src/pages/campus/buildingC.js'
 import { campusComplex, wingsInComplex } from '../src/pages/campus/campusFloors.js'
 
 const place = (id) => campusPlaces.find((row) => row.id === id)
+
+test('student directions keep B and D on the outdoor map',()=>{
+  const a=place('B2.211'), b=place('D4.210')
+  const route=directionsRoute(a,b)
+  assert.ok(route.path.length>2)
+  assert.ok(route.steps.every(step=>step.outdoor && step.path.length>1))
+  assert.deepEqual(directionsRoute(b,a).path,[...route.path].reverse())
+  assert.equal(directionsRoute(place('B2.211'),place('B2.212')).steps.length,0)
+})
+
+test('routes between an upper-floor C room and D use a ground-floor door in both directions',()=>{
+  const from=buildingCRooms.find(room=>room.id==='C4.110')
+  const to=place('D4.210')
+  const route=directionsRoute(from,to)
+  const exit=groundExits.find(exit=>exit.name===route.handoff)
+  const firstOutdoor=route.steps.findIndex(step=>step.outdoor)
+  assert.ok(firstOutdoor>0)
+  assert.ok(route.steps.some(step=>step.kind==='stairs' && step.nextFloor===0))
+  assert.deepEqual(route.steps[firstOutdoor-1].path.at(-1),exit.point)
+  assert.deepEqual(route.steps[firstOutdoor].path[0],route.path[0])
+  const inbound=directionsRoute(to,from)
+  assert.equal(inbound.steps[0].outdoor,true)
+  const firstIndoor=inbound.steps.findIndex(step=>!step.outdoor)
+  assert.equal(inbound.steps[firstIndoor].level,0)
+  assert.deepEqual(inbound.steps[firstIndoor].path[0],groundExits.find(exit=>exit.name===inbound.handoff).point)
+  assert.equal(inbound.steps.at(-1).level,from.level)
+})
 
 test('outdoor routes follow connected paths and reverse when endpoints swap', () => {
   const from = place('B2.211'), to = place('library')

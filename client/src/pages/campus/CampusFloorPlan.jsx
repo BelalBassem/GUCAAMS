@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/ui/Button.jsx'
-import { bounds, center, courtyard, floorBounds, floorPlans, floorWalls, inside, mapPalette as colors, opening,
-  outline,reserved,unitsPerMetre,visibleRouteParts,wingPositions } from './buildingC.js'
+import { bounds, center, distance, floorBounds, floorPlans, floorVoid, floorWalls, inside, mapPalette as colors, opening,
+  outline,perimeterOpening,unitsPerMetre,visibleRouteParts,wingPositions } from './buildingC.js'
+import { floorLabel } from './campusPlaces.js'
 import { animateRoute } from './campusRouteTrace.js'
 
 export default function CampusFloorPlan({ level,places,route,activeStep,replay,selected,onPick }) {
@@ -72,8 +73,8 @@ export default function CampusFloorPlan({ level,places,route,activeStep,replay,s
       for (const [role,place] of Object.entries(places)) {
         if (place?.level!==level) continue
         const room=plan.spaces.find(space=>space.id===place.spaceId)
-        if (!room) continue
-        const point=center(room.polygon)
+        const point=room ? center(room.polygon) : plan.exits?.find(exit=>exit.id===place.spaceId)?.point
+        if (!point) continue
         ctx.beginPath()
         ctx.arc(...project(point),4.5,0,2*Math.PI)
         ctx.fillStyle=colors[role]
@@ -82,7 +83,8 @@ export default function CampusFloorPlan({ level,places,route,activeStep,replay,s
       }
       if (selected) {
         const space=plan.spaces.find(space=>space.id===selected.spaceId)
-        if (space) label(ctx,selected.name,center(space.polygon),'#fff','#35544f',12)
+        const point=space ? center(space.polygon) : plan.exits?.find(exit=>exit.id===selected.spaceId)?.point
+        if (point) label(ctx,selected.name,point,'#fff','#35544f',12)
       }
     }
     function rebuild() {
@@ -110,7 +112,8 @@ export default function CampusFloorPlan({ level,places,route,activeStep,replay,s
       shape(outline,colors.slab)
       for (const {points,width} of plan.corridors) trace(bg,points,colors.walk,width*scale)
       for (const area of plan.openAreas) shape(area,colors.walk)
-      shape(level===3 ? reserved : courtyard,level===3 ? colors.reserved : colors.backdrop)
+      const hole=floorVoid(level)
+      if (hole) shape(hole,level===3 ? colors.reserved : colors.backdrop)
       for (const room of plan.spaces) {
         shape(room.polygon,colors[room.type] ?? colors.room)
         if (room.type==='stairs') {
@@ -125,16 +128,21 @@ export default function CampusFloorPlan({ level,places,route,activeStep,replay,s
         }
       }
       for (const {a,b,kind,width} of walls) trace(bg,[a,b],kind==='restricted' ? colors.closed : colors.wall,Math.max(.9,width*scale))
+      for (const exit of plan.exits ?? []) {
+        const {a,b}=perimeterOpening(exit)
+        trace(bg,[a,b],colors.from,2.5)
+      }
       for (const room of plan.spaces) {
         const title=room.labels.join(' / ') || {bathroom:'WC',elevator:'Lift',mpc:'MPC'}[room.type]
         if (!title) continue
         const [a,,c]=bounds(room.polygon)
-        if ((c-a)*scale > title.length*4.6) label(bg,title,center(room.polygon),'#314943',null,10)
+        if (room.walkThrough || (c-a)*scale > title.length*4.6) label(bg,title,center(room.polygon),'#314943',null,room.walkThrough ? 13 : 10)
       }
       for (const [wing,point] of wingPositions) {
-        if (wing!=='C1' || level!==3) label(bg,wing,point,'#34534e','#f5f8f7',11)
+        if (wing!=='C1' || (level>0 && level<3)) label(bg,wing,point,'#34534e','#f5f8f7',11)
       }
       if (level===3) label(bg,'Reserved · No access',[603,569],'#fff','#7b5349',13)
+      if (level===0) label(bg,'Blocked',[570,762],'#fff','#7b5349',10)
       render()
     }
     const observer=new ResizeObserver(rebuild)
@@ -158,7 +166,7 @@ export default function CampusFloorPlan({ level,places,route,activeStep,replay,s
 
   return (
     <div className="relative">
-      <canvas ref={canvasRef} role="img" aria-label={`Floor plan of Building C, Floor ${level}`}
+      <canvas ref={canvasRef} role="img" aria-label={`Floor plan of Building C, ${floorLabel(level)}`}
         className="block h-[clamp(23rem,62vh,43rem)] w-full touch-none bg-[#e8eeef]"
         onPointerDown={(event)=>{
           interaction.current={start:[event.clientX,event.clientY],pan}
@@ -177,7 +185,9 @@ export default function CampusFloorPlan({ level,places,route,activeStep,replay,s
           const rect=event.currentTarget.getBoundingClientRect()
           const {offset,scale}=transform.current
           const point=[event.clientX-rect.left,event.clientY-rect.top].map((v,i)=>(v-offset[i])/scale)
-          onPick(floorPlans.get(level).spaces.find(space=>space.type==='room' && inside(point,space.polygon))?.id ?? null)
+          const plan=floorPlans.get(level)
+          const exit=plan.exits?.find(exit=>distance(point,exit.point)<exit.width/2+7)
+          onPick(exit?.id ?? plan.spaces.find(space=>(space.type==='room' || space.walkThrough) && inside(point,space.polygon))?.id ?? null)
         }}
         onPointerCancel={()=>{ interaction.current=null }} />
       <span aria-hidden="true" className="pointer-events-none absolute left-3 top-3 rounded-full border border-[#aabbb7] bg-white/90 px-2.5 py-1 text-xs font-semibold text-[#42605a]">N ↑</span>

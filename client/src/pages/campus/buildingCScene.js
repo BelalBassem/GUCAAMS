@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { bounds, center, courtyard, distance, floorBounds, floorPlans, floorWalls, inside, mapPalette as colors, opening,
-  outline, reserved, unitsPerMetre, visibleRouteParts, wingPositions } from './buildingC.js'
+  outline, perimeterOpening, reserved, unitsPerMetre, visibleRouteParts, wingPositions } from './buildingC.js'
 import { animateRoute } from './campusRouteTrace.js'
 
 const [minX,minZ,maxX,maxZ]=floorBounds
@@ -128,25 +128,26 @@ export function createBuildingCScene(canvas,{ level,top,onPick }) {
     list.push({...label,pixels,at})
   }
 
-  surface(outline,-.75,colors.slab,level===3 ? [] : [courtyard],.69)
+  const hasCourtyard=level>0 && level<3
+  surface(outline,-.75,colors.slab,hasCourtyard ? [courtyard] : [],.69)
   for (const {points,width} of plan.corridors) {
     points.slice(1).forEach((point,i)=>segment(points[i],point,width/unitsPerMetre,-.045,.068,colors.walk))
   }
   for (const [index,area] of plan.openAreas.entries()) {
-    const holes=level<3 && courtyard.every(point=>inside(point,area)) ? [courtyard] : []
+    const holes=hasCourtyard && courtyard.every(point=>inside(point,area)) ? [courtyard] : []
     surface(area,.03+index*.0009,colors.walk,holes)
   }
   if (level===3) surface(reserved,.10,colors.reserved)
   for (const space of plan.spaces) {
     const shade=colors[space.type] ?? colors.room
     const room=surface(space.polygon,.10,shade)
-    if (space.type==='room') {
+    if (space.type==='room' || space.walkThrough) {
       room.userData.spaceId=space.id
       pickables.push(room)
       if (space.labels.length) {
         const label=space.labels.join(' / ')
         const [a,b,c,d]=bounds(space.polygon)
-        addLabel(label,center(space.polygon),.22,{text:'#324944'},roomLabels,10,Math.min(c-a,d-b))
+        addLabel(label,center(space.polygon),.22,{text:'#324944'},roomLabels,space.walkThrough ? 16 : 10,Math.min(c-a,d-b))
       }
     }
     if (space.type==='stairs') {
@@ -166,6 +167,13 @@ export function createBuildingCScene(canvas,{ level,top,onPick }) {
       addLabel(title,center(space.polygon),.34,{text:'#3f5858'},roomLabels,10,31)
     }
   }
+  for (const exit of plan.exits ?? []) {
+    const {a,b,inward}=perimeterOpening(exit)
+    const outside=point=>point.map((value,axis)=>value-inward[axis]*6)
+    const sill=surface([a,b,outside(b),outside(a)],.08,colors.from)
+    sill.userData.spaceId=exit.id
+    pickables.push(sill)
+  }
   for (const edge of floorWalls(plan)) {
     const high=edge.kind==='rail' ? .64 : edge.kind==='perimeter' ? 1.95 : edge.kind==='restricted' ? 1.65 : wallHeight
     const color=edge.kind==='restricted' ? colors.closed : edge.kind==='rail' ? '#7f8f86' : colors.wall
@@ -177,10 +185,11 @@ export function createBuildingCScene(canvas,{ level,top,onPick }) {
     model.add(mesh)
   }
   for (const [wing,point] of wingPositions) {
-    if (wing==='C1' && level===3) continue
+    if (wing==='C1' && (level===0 || level===3)) continue
     addLabel(wing,point,wing==='C1' ? .8 : 2.2,{fill:'#f5f8f7',text:'#34534e'},wingLabels,16)
   }
   if (level===3) addLabel('Reserved · No access',[603,569],2,{fill:'#7b5349',text:'#fffaf6'},wingLabels,22)
+  if (level===0) addLabel('Blocked',[570,762],2,{fill:'#7b5349',text:'#fffaf6'},wingLabels,12)
 
   const framePoints=outline.flatMap(point=>[-.75,2].map(y=>new THREE.Vector3(...toWorld(point,y))))
   function frame() {
@@ -284,8 +293,8 @@ export function createBuildingCScene(canvas,{ level,top,onPick }) {
     for (const [key,place] of Object.entries(places)) {
       if (place?.level!==level) continue
       const room=plan.spaces.find(space=>space.id===place.spaceId)
-      if (!room) continue
-      const pos=center(room.polygon)
+      const pos=room ? center(room.polygon) : plan.exits?.find(exit=>exit.id===place.spaceId)?.point
+      if (!pos) continue
       const dot=new THREE.Mesh(new THREE.SphereGeometry(.42,14,10),overlay(colors[key]))
       dot.position.set(...toWorld(pos,.38))
       dot.renderOrder=18
@@ -295,8 +304,9 @@ export function createBuildingCScene(canvas,{ level,top,onPick }) {
     }
     if (selected) {
       const space=plan.spaces.find(space=>space.id===selected.spaceId)
-      if (space) {
-        const [x,z]=center(space.polygon)
+      const point=space ? center(space.polygon) : plan.exits?.find(exit=>exit.id===selected.spaceId)?.point
+      if (point) {
+        const [x,z]=point
         addLabel(selected.name,[x,z-10],2.3,{fill:'#35544f',text:'#fff'},routeLabels,20)
       }
     }

@@ -9,12 +9,25 @@ import Select from '../../components/ui/Select.jsx'
 import { useSimpleView } from '../../context/simpleView.js'
 import { SIGNPOST_PATH } from '../../routes/routeConfig.js'
 import { cn } from '../../utils/cn.js'
-import { buildingCFloors, buildingCRooms, findBuildingCRooms, matchBuildingCRequest } from './buildingC.js'
+import { buildingCFloors, buildingCRooms, groundExits, matchBuildingCRequest } from './buildingC.js'
 import CampusFloorPlan from './CampusFloorPlan.jsx'
-import { buildingCRoute } from './buildingCRoutes.js'
+import CampusOverviewMap from './CampusOverviewMap.jsx'
+import { campusEntrances } from './campusFloors.js'
+import { CAMPUS_MAP_URL, campusBuildingOptions, campusPlaces, findCampusPlaces, floorLabel } from './campusPlaces.js'
+import { directionsRoute } from './campusRoutes.js'
+import { detectDestination } from './destinationRecognition.js'
 import VoiceDestination from './VoiceDestination.jsx'
 
 const CampusModel = lazy(() => import('./CampusModel.jsx'))
+const CampusExteriorModel = lazy(() => import('./CampusExteriorModel.jsx'))
+const roomsById=new Map(buildingCRooms.map(room=>[room.id,room]))
+const locations=[...buildingCRooms,...campusPlaces.filter(place=>!roomsById.has(place.id)),...groundExits,...campusEntrances]
+
+async function matchCampusRequest(request) {
+  const rooms=matchBuildingCRequest(request)
+  if (rooms.length) return rooms
+  return (await detectDestination(request)).map(place=>roomsById.get(place.id) ?? place)
+}
 
 const endpoints = {
   from: { label: 'From', prompt: 'Choose a starting point', color: 'bg-graphite-900' },
@@ -66,11 +79,11 @@ function EndpointField({ endpoint, place, onChoose, onClear }) {
 
 function PlacePicker({ endpoint, otherPlace, onClose, onSelect }) {
   const [query,setQuery]=useState('')
-  const [floor,setFloor]=useState('')
+  const [area,setArea]=useState('')
   const searchInput=useRef(null)
-  const rooms=findBuildingCRooms(query,Number(floor))
-  const exact=rooms.find(room=>room.id.toLowerCase().replace('.','')===query.toLowerCase().replace(/[^a-z0-9]/g,''))
-  const only=exact ?? (rooms.length===1 ? rooms[0] : null)
+  const rooms=findCampusPlaces(query,area,locations)
+  const exact=rooms.filter(room=>room.name.toLowerCase().replace(/[^a-z0-9]/g,'')===query.toLowerCase().replace(/[^a-z0-9]/g,''))
+  const only=exact.length===1 ? exact[0] : rooms.length===1 ? rooms[0] : null
 
   useEffect(()=>{
     const frame=requestAnimationFrame(()=>searchInput.current?.focus())
@@ -80,8 +93,8 @@ function PlacePicker({ endpoint, otherPlace, onClose, onSelect }) {
   return (
     <Modal open title={endpoints[endpoint].prompt} onClose={onClose}>
       <div className="grid gap-2 sm:grid-cols-[1fr_9rem]">
-        <Field label="Search rooms">
-          {(props)=><Input {...props} ref={searchInput} type="search" icon="search" placeholder="Room code, e.g. C5.108"
+        <Field label="Search locations">
+          {(props)=><Input {...props} ref={searchInput} type="search" icon="search" placeholder="Room, hall, or entrance"
             value={query} onChange={(event)=>setQuery(event.target.value)}
             onKeyDown={(event)=>{
               if (event.key==='Enter' && only && only.id!==otherPlace?.id) {
@@ -90,13 +103,13 @@ function PlacePicker({ endpoint, otherPlace, onClose, onSelect }) {
               }
             }} />}
         </Field>
-        <Field label="Floor">
-          {(props)=><Select {...props} placeholder="All floors" value={floor} onChange={(event)=>setFloor(event.target.value)}
-            options={buildingCFloors.map(level=>({value:String(level),label:`Floor ${level}`}))} />}
+        <Field label="Building">
+          {(props)=><Select {...props} placeholder="All buildings" value={area} onChange={(event)=>setArea(event.target.value)}
+            options={campusBuildingOptions} />}
         </Field>
       </div>
       {rooms.length ? (
-        <ul className="mt-3 max-h-[min(24rem,45vh)] divide-y divide-line overflow-y-auto rounded-md border border-line p-1" aria-label="Matching rooms">
+        <ul className="mt-3 max-h-[min(24rem,45vh)] divide-y divide-line overflow-y-auto rounded-md border border-line p-1" aria-label="Matching locations">
           {rooms.map(room=>(
             <li key={room.id}>
               <button type="button" disabled={room.id===otherPlace?.id} onClick={()=>onSelect(room)}
@@ -110,7 +123,7 @@ function PlacePicker({ endpoint, otherPlace, onClose, onSelect }) {
             </li>
           ))}
         </ul>
-      ) : <p role="status" className="mt-3 rounded-md border border-line bg-surface-sunken px-3 py-4 text-body text-ink-muted">No matching rooms in Building C.</p>}
+      ) : <p role="status" className="mt-3 rounded-md border border-line bg-surface-sunken px-3 py-4 text-body text-ink-muted">No matching locations.</p>}
     </Modal>
   )
 }
@@ -126,7 +139,7 @@ function RouteControls({ route, active, onStep, onReplay }) {
         <h3 className="text-body font-semibold text-ink-strong">Walking directions</h3>
         {current ? (
           <div aria-current="step" aria-live="polite" className="mt-1">
-            <p className="text-caption font-semibold text-ink-muted">Step {active+1} of {steps.length} · Floor {current.level}</p>
+            <p className="text-caption font-semibold text-ink-muted">Step {active+1} of {steps.length} · {current.outdoor ? 'Outdoors' : floorLabel(current.level)}</p>
             <p className="mt-1 text-small text-ink">{current.text}</p>
           </div>
         ) : <p className="mt-1 text-small text-ink-muted" role="status">
@@ -146,6 +159,36 @@ function RouteControls({ route, active, onStep, onReplay }) {
   )
 }
 
+function CampusOverview({ places,route,activeStep,replay,simple }) {
+  const [modelUnavailable,setModelUnavailable]=useState(false)
+  const [usePlan,setUsePlan]=useState(false)
+  const index=route?.steps.length ? Math.min(activeStep,route.steps.length-1) : activeStep
+  const mapStep=route?.steps[index]?.outdoor ? index : -1
+  const mapProps={places,route,activeStep:mapStep,replay}
+  const fallback=<CampusOverviewMap {...mapProps} />
+  return (
+    <figure className="min-w-0 overflow-hidden rounded-xl border border-line bg-surface shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
+        <h2 className="text-section font-semibold text-ink-strong">New Cairo campus</h2>
+        <a href={CAMPUS_MAP_URL} className="inline-flex items-center gap-1 text-small text-ink-muted no-underline hover:underline">
+          Official GUC map <Icon name="arrow-right" size={13} />
+        </a>
+      </div>
+      {simple || modelUnavailable || usePlan ? fallback : (
+        <Suspense fallback={fallback}>
+          <CampusExteriorModel key={`${places.from?.id}:${places.to?.id}`} {...mapProps} onUnavailable={setModelUnavailable} />
+        </Suspense>
+      )}
+      <figcaption className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-4 py-2.5 sm:px-5">
+        <p className="text-caption text-ink-muted">Outdoor routes connect mapped building entrances. <a href="https://www.openstreetmap.org/copyright" className="underline">© OpenStreetMap contributors</a></p>
+        {!simple && !modelUnavailable ? <Button size="sm" variant="ghost" aria-pressed={usePlan} onClick={()=>setUsePlan(!usePlan)}>
+          {usePlan ? 'Switch to 3D campus' : 'Switch to 2D campus map'}
+        </Button> : null}
+      </figcaption>
+    </figure>
+  )
+}
+
 function BuildingOverview({ places,level,route,activeStep,replay,simple,selected,onFloor,onPick,onSetPlace,onCloseSelection }) {
   const [modelUnavailable,setModelUnavailable]=useState(false)
   const [usePlan,setUsePlan]=useState(false)
@@ -158,14 +201,14 @@ function BuildingOverview({ places,level,route,activeStep,replay,simple,selected
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
         <div>
           <h2 className="text-section font-semibold text-ink-strong">Building C</h2>
-          <p className="text-small text-ink-muted">Indoor map · Floors 1–3</p>
+          <p className="text-small text-ink-muted">Indoor map</p>
         </div>
         <div role="group" aria-label="Floor" className="flex gap-0.5 rounded-lg border border-line bg-surface-sunken p-1">
           {buildingCFloors.map(floor=>(
             <button key={floor} type="button" aria-pressed={floor===level} onClick={()=>onFloor(floor)}
               className={cn('min-h-8 whitespace-nowrap rounded-md px-2.5 text-small font-semibold sm:px-3',
                 floor===level ? 'bg-surface text-ink-strong shadow-sm' : 'text-ink-muted hover:bg-surface hover:text-ink')}>
-              Floor {floor}
+              {floor===0 ? 'Ground' : floorLabel(floor)}
             </button>
           ))}
         </div>
@@ -191,7 +234,7 @@ function BuildingOverview({ places,level,route,activeStep,replay,simple,selected
         ) : null}
       </div>
       <figcaption className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-4 py-2.5 sm:px-5">
-        <p className="text-caption text-ink-muted">Schematic from the Building C floor sketches. {level===3 ? 'C1 hub is reserved.' : 'Routes use mapped stairs.'}</p>
+        <p className="text-caption text-ink-muted">{level===0 ? 'Ground floor sketch. The direct passage from the cafeteria to C5 is closed.' : level===3 ? 'C1 hub is reserved.' : 'Routes use mapped stairs.'}</p>
         {!simple && !modelUnavailable ? <Button size="sm" variant="ghost" aria-pressed={usePlan} onClick={()=>setUsePlan(!usePlan)}>
           {usePlan ? 'Switch to 3D model' : 'Switch to 2D plan'}
         </Button> : null}
@@ -202,6 +245,7 @@ function BuildingOverview({ places,level,route,activeStep,replay,simple,selected
 
 export default function CampusDirectionsPage() {
   const [places,setPlaces]=useState({from:null,to:null})
+  const [view,setView]=useState('campus')
   const [level,setLevel]=useState(1)
   const [active,setActive]=useState(-1)
   const [replay,setReplay]=useState(0)
@@ -209,7 +253,7 @@ export default function CampusDirectionsPage() {
   const [selected,setSelected]=useState(null)
   const pickerTrigger=useRef(null)
   const simple=useSimpleView()
-  const route=useMemo(()=>buildingCRoute(places.from,places.to),[places])
+  const route=useMemo(()=>directionsRoute(places.from,places.to),[places])
 
   function closePicker() {
     const trigger=pickerTrigger.current
@@ -217,18 +261,26 @@ export default function CampusDirectionsPage() {
     requestAnimationFrame(()=>trigger?.focus({preventScroll:true}))
   }
 
-  function setPlace(role,room) {
-    if (places[role==='from' ? 'to' : 'from']?.id===room.id) return
-    setPlaces(previous=>({...previous,[role]:room}))
-    setLevel(room.level)
+  function updatePlaces(next) {
+    setPlaces(next)
+    const mapped=next.from && next.to ? next.from.spaceId && next.to.spaceId : (next.from ?? next.to)?.spaceId
+    setView(mapped ? 'building' : 'campus')
+    if (mapped) setLevel((next.from ?? next.to).level)
     setActive(-1)
     setSelected(null)
+  }
+
+  function setPlace(role,place) {
+    if (places[role==='from' ? 'to' : 'from']?.id!==place.id) updatePlaces({...places,[role]:place})
   }
 
   function showStep(index) {
     setActive(index)
     setSelected(null)
-    if (route?.steps[index]) setLevel(route.steps[index].level)
+    const step=route?.steps[index] ?? route?.steps.at(-1)
+    if (!step) return
+    setView(step.outdoor ? 'campus' : 'building')
+    if (!step.outdoor) setLevel(step.level)
   }
 
   function selectVoiceDestination(room) {
@@ -245,12 +297,7 @@ export default function CampusDirectionsPage() {
           <div className="flex items-center justify-between gap-2">
             <h2 id="campus-locations" className="text-section font-semibold text-ink-strong">Plan a route</h2>
             <Button size="sm" variant="ghost" icon="swap" aria-label="Swap starting point and destination" disabled={!places.from || !places.to}
-              onClick={()=>{
-                setPlaces({from:places.to,to:places.from})
-                setLevel(places.to.level)
-                setActive(-1)
-                setSelected(null)
-              }}>Swap</Button>
+              onClick={()=>updatePlaces({from:places.to,to:places.from})}>Swap</Button>
           </div>
           {Object.keys(endpoints).map(endpoint=>(
             <EndpointField key={endpoint} endpoint={endpoint} place={places[endpoint]}
@@ -258,10 +305,7 @@ export default function CampusDirectionsPage() {
                 pickerTrigger.current=event.currentTarget
                 setEditing(endpoint)
               }}
-              onClear={()=>{
-                setPlaces(previous=>({...previous,[endpoint]:null}))
-                setActive(-1)
-              }} />
+              onClear={()=>updatePlaces({...places,[endpoint]:null})} />
           ))}
           <RouteControls route={route} active={active} onStep={showStep} onReplay={()=>{
             showStep(active)
@@ -269,13 +313,23 @@ export default function CampusDirectionsPage() {
           }} />
           <details className="border-t border-line pt-3">
             <summary className="cursor-pointer text-small font-medium text-ink-muted">Voice or typed request</summary>
-            <VoiceDestination onDestination={selectVoiceDestination} matchDestination={matchBuildingCRequest} placeholder="Take me to C5.108" />
+            <VoiceDestination onDestination={selectVoiceDestination} matchDestination={matchCampusRequest} placeholder="Take me to C5.108" />
           </details>
         </section>
-        <BuildingOverview places={places} level={level} route={route} activeStep={active} replay={replay} simple={simple} selected={selected}
-          onFloor={floor=>{ setLevel(floor);setSelected(null) }}
-          onPick={id=>setSelected(buildingCRooms.find(room=>room.level===level && room.spaceId===id) ?? null)}
-          onSetPlace={setPlace} onCloseSelection={()=>setSelected(null)} />
+        <div className="min-w-0">
+          <div role="group" aria-label="Map view" className="mb-2 flex flex-wrap gap-1">
+            <Button size="sm" aria-pressed={view==='campus'} variant={view==='campus' ? 'primary' : 'secondary'}
+              onClick={()=>setView('campus')}>Campus exterior</Button>
+            <Button size="sm" aria-pressed={view==='building'} variant={view==='building' ? 'primary' : 'secondary'}
+              onClick={()=>setView('building')}>Building C interior</Button>
+          </div>
+          {view==='campus' ? <CampusOverview places={places} route={route} activeStep={active} replay={replay} simple={simple} /> : (
+            <BuildingOverview places={places} level={level} route={route} activeStep={active} replay={replay} simple={simple} selected={selected}
+              onFloor={floor=>{ setLevel(floor);setSelected(null) }}
+              onPick={id=>setSelected(roomsById.get(id) ?? locations.find(room=>room.level===level && room.spaceId===id) ?? null)}
+              onSetPlace={setPlace} onCloseSelection={()=>setSelected(null)} />
+          )}
+        </div>
       </div>
       {editing ? <PlacePicker endpoint={editing} otherPlace={editing==='from' ? places.to : places.from} onClose={closePicker} onSelect={room=>{
         setPlace(editing,room)

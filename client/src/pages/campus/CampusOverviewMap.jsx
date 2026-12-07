@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { animateRoute } from './campusRouteTrace.js'
 import { campusWing } from './campusFloors.js'
-import { floorLayout } from './campusInterior.js'
 import { bounds, center, footprints, map } from './campusSite.js'
 import { exteriorColors as colors, fieldMarkings, landSurfaces, pavedAreas, plantings, roofColor, solarArrays, trackRing } from './campusExterior.js'
 import { cn } from '../../utils/cn.js'
@@ -135,7 +134,7 @@ export default function CampusOverviewMap({ places,route,activeStep,replay }) {
         const key = campusWing(place.building)
         const footprint = footprints.get(key)
         if (!footprint) return null
-        const location = map.points[place.id] ?? floorLayout(place.building,place.level)?.rooms.find(({ room }) => room.id === place.id)?.point ?? center(footprint.rings[0])
+        const location = route?.path?.at(role === 'from' ? 0 : -1) ?? map.points[place.id] ?? center(footprint.rings[0])
         const [x,y] = position(location)
         return (
           <span key={role} className={cn('pointer-events-none absolute -translate-1/2 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-caption font-semibold text-white shadow-sm',role === 'to' ? 'bg-ember-600' : 'bg-graphite-900')}

@@ -1,14 +1,20 @@
 import geometry from './buildingCGeometry.json' with { type: 'json' }
-import { campusPlaces } from './campusPlaces.js'
+import { campusPlaces, floorLabel } from './campusPlaces.js'
+import { groundPlan } from './buildingCGround.js'
+
+export { groundExits } from './buildingCGround.js'
 
 export const { outline, courtyard, reserved, unitsPerMetre } = geometry
-export const buildingCFloors = geometry.floors.map(({ level }) => level)
-export const floorPlans = new Map(geometry.floors.map((floor) => [floor.level, floor]))
+const floors=[groundPlan(outline),...geometry.floors.map(floor=>floor.level!==1 ? floor : {
+  ...floor,spaces:floor.spaces.map(space=>space.id==='C4-45' ? {...space,stairKey:'C4'} : space),
+})]
+export const buildingCFloors = floors.map(({ level }) => level)
+export const floorPlans = new Map(floors.map((floor) => [floor.level, floor]))
 export const floorBounds = bounds(outline)
 
 export const mapPalette = {
   backdrop: '#e8eeef', slab: '#d3d8d3', walk: '#f5f4ee', wall: '#627371',
-  room: '#e1e9e5', bathroom: '#d6e5e8', elevator: '#bdcdd0', stairs: '#d9ddd4',
+  room: '#e1e9e5', cafeteria: '#ede3cd', bathroom: '#d6e5e8', elevator: '#bdcdd0', stairs: '#d9ddd4',
   unmapped: '#eaece6', mpc: '#dbe4dd', reserved: '#d9c6bf', closed: '#9d7467',
   from: '#1d665d', to: '#b94726', route: '#d45526', preview: '#977154', visited: '#a78974',
 }
@@ -54,6 +60,15 @@ export function opening(space) {
   return { point,inward,width,a:interpolate(a,b,at-width/(2*length)),b:interpolate(a,b,at+width/(2*length)) }
 }
 
+export function perimeterOpening(exit) {
+  const a=outline[exit.edge], b=outline[(exit.edge+1)%outline.length]
+  const length=distance(a,b), dx=(b[0]-a[0])/length, dz=(b[1]-a[1])/length
+  const [x,z]=exit.point, half=exit.width/2
+  return {a:[x-dx*half,z-dz*half],b:[x+dx*half,z+dz*half],inward:[-dz,dx]}
+}
+
+export const floorVoid=(level)=>level===3 ? reserved : level>0 ? courtyard : null
+
 export function floorWalls(plan) {
   const unique=new Map()
   const add=(a,b,width=1.5,kind='wall') => {
@@ -61,11 +76,20 @@ export function floorWalls(plan) {
     const key=[a.join(','),b.join(',')].sort().join('|')
     if (!unique.has(key) || unique.get(key).width<width) unique.set(key,{a,b,width,kind})
   }
-  const border=plan.level===3 ? reserved : courtyard
-  outline.forEach((a,i)=>add(a,outline[(i+1)%outline.length],3,'perimeter'))
-  border.forEach((a,i)=>add(a,border[(i+1)%border.length],2,plan.level===3 ? 'restricted' : 'rail'))
-  plan.walls.forEach(({points,width})=>points.slice(1).forEach((b,i)=>add(points[i],b,width)))
+  const border=floorVoid(plan.level)
+  outline.forEach((a,i)=>{
+    const b=outline[(i+1)%outline.length]
+    const exit=plan.exits?.find(exit=>exit.edge===i)
+    if (exit) {
+      const gap=perimeterOpening(exit)
+      add(a,gap.a,3,'perimeter')
+      add(gap.b,b,3,'perimeter')
+    } else add(a,b,3,'perimeter')
+  })
+  border?.forEach((a,i)=>add(a,border[(i+1)%border.length],2,plan.level===3 ? 'restricted' : 'rail'))
+  plan.walls.forEach(({points,width,kind})=>points.slice(1).forEach((b,i)=>add(points[i],b,width,kind)))
   for (const space of plan.spaces) {
+    if (space.walkThrough) continue
     const door=opening(space)
     space.polygon.forEach((a,i)=>{
       const b=space.polygon[(i+1)%space.polygon.length]
@@ -80,25 +104,31 @@ export function floorWalls(plan) {
 
 const catalog = new Map(campusPlaces.map(place=>[place.id,place]))
 const order=new Intl.Collator('en',{numeric:true})
-export const buildingCRooms = geometry.floors.flatMap(({level,spaces})=>spaces.flatMap(space=>
+const upperRooms = geometry.floors.flatMap(({level,spaces})=>spaces.flatMap(space=>
   space.labels.filter(label=>/^C[1-7]\.[123]\d\d$/.test(label) && Number(label.split('.')[1][0])===level).map((id)=>({
-    id,name:id,level,wing:space.wing,spaceId:space.id,type:catalog.get(id)?.type,
+    id,name:id,level,wing:space.wing,building:space.wing,area:'C',spaceId:space.id,type:catalog.get(id)?.type,
     detail:`Wing ${space.wing} · Floor ${level}`,
   })),
 )).filter((room,_,rooms)=>rooms.filter(other=>other.id===room.id).length===1)
-  .sort((a,b)=>order.compare(a.id,b.id))
+const groundRooms=floorPlans.get(0).spaces.filter(space=>space.labels.length).map(space=>({
+  id:space.id,name:space.labels[0],level:0,wing:space.wing,building:space.wing,area:'C',spaceId:space.id,
+  detail:[`Wing ${space.wing}`,floorLabel(0),space.detail].filter(Boolean).join(' · '),
+}))
+export const buildingCRooms=[...groundRooms,...upperRooms].sort((a,b)=>order.compare(a.name,b.name))
 
 export function findBuildingCRooms(query, floor) {
   const code=query.toLowerCase().replace(/[^a-z0-9]/g,'')
   return buildingCRooms.filter(room=>(!floor || floor===room.level) &&
-    (!code || room.id.toLowerCase().replace('.','').includes(code)))
+    (!code || room.name.toLowerCase().replace(/[^a-z0-9]/g,'').includes(code)))
 }
 
 export function matchBuildingCRequest(command) {
   if (/\b(?:not|don't|do not|never)\b/i.test(command)) return []
   const codes=new Set([...command.matchAll(/\bc\s*([1-7])\s*[.\-\s]?\s*([1-3])\s*(\d)\s*(\d)\b/gi)]
     .map(([,wing,floor,a,b])=>`C${wing}.${floor}${a}${b}`))
-  return buildingCRooms.filter(room=>codes.has(room.id))
+  const normal=command.toLowerCase().replace(/[^a-z0-9]/g,'')
+  return buildingCRooms.filter(room=>codes.has(room.id) ||
+    (room.level===0 && normal.endsWith(room.name.toLowerCase().replace(/[^a-z0-9]/g,''))))
 }
 
 export const wingPositions = [
