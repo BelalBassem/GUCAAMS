@@ -1,7 +1,7 @@
 import { useId } from 'react'
 import { isValidDateRange } from '../utils/dateRange.js'
 import Icon from './ui/Icon.jsx'
-import Input from './ui/Input.jsx'
+import DateFilterInput from './DateFilterInput.jsx'
 
 /**
  * A from-to date filter, placed in FilterBar's `children` slot:
@@ -31,28 +31,26 @@ export default function DateRangeFilter({ label = 'Date', value = {}, onChange }
       <span className="text-small font-medium text-ink">{label}</span>
       {/* The wrappers set the width: the control's own w-full would beat a width class passed to Input. */}
       <span className="w-38">
-        <Input
+        <DateFilterInput
           size="sm"
-          type="date"
           aria-label={`${label} from`}
           aria-describedby={describedBy}
           invalid={invalid}
           value={from}
           max={to || undefined}
-          onChange={(event) => onChange({ from: event.target.value, to })}
+          onChange={(next) => onChange({ from: next, to })}
         />
       </span>
       <span className="text-small text-ink-muted">to</span>
       <span className="w-38">
-        <Input
+        <DateFilterInput
           size="sm"
-          type="date"
           aria-label={`${label} to`}
           aria-describedby={describedBy}
           invalid={invalid}
           value={to}
           min={from || undefined}
-          onChange={(event) => onChange({ from, to: event.target.value })}
+          onChange={(next) => onChange({ from, to: next })}
         />
       </span>
       {invalid ? (

@@ -46,7 +46,10 @@ import swapRequestRoutes from './routes/swapRequestRoutes.js';
 import slotChangeRequestRoutes from './routes/slotChangeRequestRoutes.js';
 import scheduleActivityRoutes from './routes/scheduleActivityRoutes.js';
 import dashboardRoutes from './routes/dashboardRoutes.js';
+
+import lostFoundRoutes from './routes/lostFoundRoutes.js';
 import teamFinderRoutes from './routes/teamFinderRoutes.js';
+
 import './models/studentScheduleModel.js';
 
 //Initialize app
@@ -97,7 +100,10 @@ app.use('/api/swap-requests', swapRequestRoutes);
 app.use('/api/slot-change-requests', slotChangeRequestRoutes);
 app.use('/api/schedule-activity', scheduleActivityRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+
+app.use('/api/lost-found', lostFoundRoutes);
 app.use('/api/teams', teamFinderRoutes); // Team Finder (Sprint 3)
+
 
 //Error handling
 app.use((req, res) => {

@@ -48,12 +48,14 @@ function FilterSelect({ filter, value, onChange }) {
       <span>{filter.label}</span>
       {active ? <span className="min-w-0 truncate text-side-ink">{selected?.shortLabel ?? selected?.label}</span> : null}
       <Icon name="chevron-down" size={12} className={cn('pointer-events-none absolute right-2.5', active ? 'text-side-muted' : 'text-ink-muted')} />
-      {/* The real control sits invisibly on top, so the pill behaves like a native select. */}
+      {/* The real control sits invisibly on top, so the pill behaves like a native select.
+          Its own colours are set: the open list is drawn with them, and an active pill's
+          white text would otherwise make every option invisible on the list's white background. */}
       <select
         aria-label={filter.label}
         value={value ?? ''}
         onChange={(event) => onChange(filter.key, event.target.value)}
-        className="absolute inset-0 w-full cursor-pointer appearance-none opacity-0"
+        className="absolute inset-0 w-full cursor-pointer appearance-none bg-surface text-ink opacity-0 [&_option]:bg-surface [&_option]:text-ink"
       >
         <option value="">Any {filter.label.toLowerCase()}</option>
         <OptionList options={filter.options} />

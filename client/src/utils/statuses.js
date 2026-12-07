@@ -137,6 +137,20 @@ export const TEAM_REQUEST_STATUS = {
   CANCELLED: 'CANCELLED',
 }
 
+// Lost & Found Hub (Sprint 3): an item stays FOUND until a claim is accepted, then
+// CLAIMED; there is no expired status (the server hides items after five years).
+// Claim statuses reuse the PENDING, ACCEPTED and REJECTED entries.
+export const LOST_ITEM_STATUS = {
+  FOUND: 'FOUND',
+  CLAIMED: 'CLAIMED',
+}
+
+export const LOST_ITEM_CLAIM_STATUS = {
+  PENDING: 'PENDING',
+  ACCEPTED: 'ACCEPTED',
+  REJECTED: 'REJECTED',
+}
+
 export const SETTLEMENT_STATUS = {
   AWAITING_PAYMENT_CHOICE: 'AWAITING_PAYMENT_CHOICE',
   PAID: 'PAID',
@@ -368,6 +382,9 @@ export const STATUS_META = {
   [ROOM_BOOKING_STATUS.ENDED]: S('Ended', TONES.OUTLINE),
 
   [TEAM_STATUS.FULL]: S('Full', TONES.DONE),
+
+  [LOST_ITEM_STATUS.FOUND]: S('Found', TONES.READY),
+  [LOST_ITEM_STATUS.CLAIMED]: S('Claimed', TONES.DONE),
 }
 
 export function statusMeta(status) {
