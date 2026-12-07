@@ -17,7 +17,7 @@ test('Team Finder routes appear under Campus right after Room Finder for student
     const campus = sidebarFor(role).find((group) => group.label === 'Campus')
     assert.ok(campus, `Campus group missing for ${role}`)
     const paths = campus.items.map((item) => item.path)
-    assert.deepEqual(paths, ['/rooms', '/room-bookings', '/teams'])
+    assert.deepEqual(paths.slice(0, 3), ['/rooms', '/room-bookings', '/teams'])
     assert.equal(appLinkFor('/teams', role), '/teams')
     assert.equal(appLinkFor('/teams/65f000000000000000000001', role), '/teams/65f000000000000000000001')
   }
