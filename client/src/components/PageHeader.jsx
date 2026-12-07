@@ -65,7 +65,7 @@ export default function PageHeader({ title, badge, breadcrumbs, back, meta = [],
             {facts.length ? (
               <p className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-body text-ink-muted">
                 {facts.map((fact, index) => (
-                  <span key={index} className="flex items-center gap-3.5">
+                  <span key={index} className="flex min-w-0 max-w-full items-center gap-3.5 wrap-anywhere">
                     {index > 0 ? <span aria-hidden="true" className="size-[3px] rounded-full bg-line-control" /> : null}
                     {fact}
                   </span>

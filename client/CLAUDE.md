@@ -345,6 +345,7 @@ New and changed hub tabs:
 | Extra Hours (`extra-hours`) | Request, history, withdraw | Advisor, Coordinator | advising | 83, 95, 96 | Loay |
 | Graduation Plan (`graduation-plan`) | Plan editor, exit-exam request | Advisor | advising | 103-108 | Alaa |
 | Activity (`activity`) | That student's processing and reopening history | Coordinator, Administrator | advising | 123 | Alaa |
+| AI Assistant (`assistant`) | Sprint 3 extra feature: three engine-built schedule options chosen and explained by the agent, elective ranking, graduation-plan proposal; Apply writes through the server. `pages/assistant/`, `services/advisorAssistantService.js`, `hooks/useAssistantRun.js`; backend contract in `server/CLAUDE.md` | Advisor | advising | — | Omar |
 
 ### Requirement rules the UI must follow (Sprint 2)
 

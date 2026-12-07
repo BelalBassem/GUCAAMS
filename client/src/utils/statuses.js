@@ -179,6 +179,14 @@ export const GRADUATION_PLAN_STATUS = {
   REJECTED: 'REJECTED',
 }
 
+// An AI Advisor Assistant run (Omar, Sprint 3 extra feature). FAILED shares the settlement label.
+export const ASSISTANT_RUN_STATUS = {
+  QUEUED: 'QUEUED',
+  RUNNING: 'RUNNING',
+  SUCCEEDED: 'SUCCEEDED',
+  FAILED: 'FAILED',
+}
+
 // An exit-exam request inside a graduation plan (108, 112, 115).
 export const EXIT_EXAM_STATUS = {
   NOT_REQUESTED: 'NOT_REQUESTED',
@@ -313,6 +321,9 @@ const S = (label, tone) => ({ label, tone })
 
 export const STATUS_META = {
   SCHEDULE_INVALID: S('Schedule needs validation fixes', TONES.WARNING),
+  [ASSISTANT_RUN_STATUS.QUEUED]: S('Waiting for the model', TONES.OUTLINE),
+  [ASSISTANT_RUN_STATUS.RUNNING]: S('Working', TONES.REVIEW),
+  [ASSISTANT_RUN_STATUS.SUCCEEDED]: S('Done', TONES.SUCCESS),
   [ADVISING_STATUS.NOT_STARTED]: S('Not Started', TONES.NEUTRAL),
   [ADVISING_STATUS.DRAFT]: S('Draft', TONES.WARNING),
   [ADVISING_STATUS.READY_FOR_STUDENT_REVIEW]: S('Ready for Student Review', TONES.REVIEW),

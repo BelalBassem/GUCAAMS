@@ -26,6 +26,8 @@ export const STUDENT_TABS = [
   { key: 'builder', label: 'Schedule Builder', roles: ADVISING_STAFF, studentTypes: [ADVISING], load: () => import('../pages/builder/ScheduleBuilderTab.jsx'), owner: 'Omar', reqs: '62, 63, 70-80' },
   { key: 'extra-hours', label: 'Extra Hours', roles: ADVISING_STAFF, studentTypes: [ADVISING], load: () => import('../pages/extraHours/ExtraHoursTab.jsx'), owner: 'Loay', reqs: '83' },
   { key: 'graduation-plan', label: 'Graduation Plan', roles: [ADVISOR], studentTypes: [ADVISING], load: () => import('../pages/graduation/GraduationPlanTab.jsx'), owner: 'Alaa', reqs: '103-108' },
+  // Sprint 3 extra feature (Omar): AI Advisor Assistant
+  { key: 'assistant', label: 'AI Assistant', roles: [ADVISOR], studentTypes: [ADVISING], load: () => import('../pages/assistant/AdvisorAssistantTab.jsx'), owner: 'Omar', reqs: 'Sprint 3 extra' },
   { key: 'activity', label: 'Activity', roles: RECORDS_STAFF, studentTypes: [ADVISING], load: () => import('../pages/activity/StudentActivityTab.jsx'), owner: 'Alaa', reqs: '123' },
 ]
 

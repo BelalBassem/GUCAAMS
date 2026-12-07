@@ -290,6 +290,43 @@ export async function saveCourseSlots(draftId, actor, offeringId, slotIds, expec
   });
 }
 
+// AI Advisor Assistant (Omar, Sprint 3 extra feature): applies a whole proposed selection in one
+// transaction. Same locks, revision check and eligibility rules as saveCourseSlots, but stricter:
+// the resulting schedule must have no validation error at all, because a proposal is a finished schedule.
+export async function replaceScheduleSelection(draftId, actor, selectedMeetings, expectedRevision) {
+  return editBuilder(draftId, actor, expectedRevision, async (context, state, session) => {
+    const before = context.draft;
+    if (before.bachelorProject) throw advisingError(409, 'BACHELOR_PROJECT_TERM', 'Bachelor-project schedules are built in the Schedule Builder');
+    const references = selectedMeetings.map(({ slotId, offeringId }) => ({ slotId: String(slotId), offeringId: idOf(offeringId) }));
+    if (new Set(references.map((row) => row.slotId)).size !== references.length) throw advisingError(409, 'DUPLICATE_SLOT', 'A meeting may only be selected once');
+    for (const offeringId of new Set(references.map((row) => row.offeringId))) {
+      const offering = state.seats.offerings.find((row) => idOf(row) === offeringId);
+      if (!offering?.course || offering.publicationStatus !== 'published' || courseEligibility(offering.course, context, state.academic)
+        || state.academic.mandatoryExemptions.has(idOf(offering.course))) {
+        throw advisingError(409, 'COURSE_INELIGIBLE', 'Choose eligible published courses for this draft');
+      }
+    }
+    if (references.some(({ slotId, offeringId }) => !state.seats.meetings.some((row) => row.slotId === slotId
+      && idOf(row.courseOffering) === offeringId && row.publicationStatus === 'published'))) {
+      throw advisingError(409, 'SLOT_UNAVAILABLE', 'A meeting does not belong to its published course offering');
+    }
+    const mandatory = new Set(); const other = new Set();
+    for (const { offeringId } of references) {
+      const course = state.seats.offerings.find((row) => idOf(row) === offeringId).course;
+      (isMandatory(course, context, state.academic) ? mandatory : other).add(offeringId);
+    }
+    const after = { ...before, selectedMeetings: references, mandatoryOfferingIds: [...mandatory].sort(), nonMandatoryOfferingIds: [...other].sort() };
+    const nextContext = { ...context, draft: after };
+    const blocking = validateBuilder(nextContext, state).issues.filter((issue) => issue.severity === 'ERROR');
+    if (blocking.length) throw advisingError(409, blocking[0].code, blocking[0].message, { issues: blocking });
+    const key = (draft) => JSON.stringify([draft.selectedMeetings.map((row) => row.slotId).sort(),
+      (draft.mandatoryOfferingIds ?? []).map(idOf).sort(), (draft.nonMandatoryOfferingIds ?? []).map(idOf).sort()]);
+    const unchanged = key(before) === key(after);
+    if (!unchanged) nextContext.draft = await persistBuilderDraft(before, after, session);
+    return { ...builderResponse(nextContext, state), unchanged };
+  });
+}
+
 export async function addBachelorProject(sourceDraftId, actor, academicTermId, expectedRevision) {
   const { draft: source } = await readBuilderContext(sourceDraftId, actor);
   const target = await DraftSchedule.findOne({ student: source.student, academicTerm: academicTermId }).select('_id').lean();

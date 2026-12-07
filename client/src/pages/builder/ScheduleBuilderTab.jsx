@@ -417,6 +417,7 @@ export default function ScheduleBuilderTab({ student }) {
               Refresh
             </Button>
           ) : null}
+          {schedule && user.role === ROLES.ADVISOR && !processed && !bachelor ? <Button size="sm" variant="ghost" icon="spark" to={`/students/${student.id}/assistant`}>Ask AI</Button> : null}
           {schedule && user.role === ROLES.ADVISOR ? <Button size="sm" disabledReason={readOnlyReason || (disabled ? 'Finish or refresh the current change first.' : null)} onClick={() => setExtraHoursOpen(true)}>Request extra hours</Button> : null}
           {schedule && !processed ? (
             <Button

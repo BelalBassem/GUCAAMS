@@ -62,6 +62,7 @@ const PATHS = {
   sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4" /></>,
   flag: <path d="M4 22V4s1.5-1 5-1 5 2 8.5 2S21 4 21 4v11s-1.5 1-4.5 1-5-2-8.5-2-4 1-4 1" />,
   menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+  spark: <path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9zM19 3v4M21 5h-4" />,
 }
 
 export default function Icon({ name, size = 16, className, ...rest }) {
