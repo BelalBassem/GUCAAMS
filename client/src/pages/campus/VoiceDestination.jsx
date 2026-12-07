@@ -4,9 +4,8 @@ import Field from '../../components/ui/Field.jsx'
 import Input from '../../components/ui/Input.jsx'
 import { detectDestination } from './destinationRecognition.js'
 import { recordCommand, transcribe } from './speechRecognition.js'
-import { speakDirections, stopSpeaking } from './voiceNavigation.js'
 
-export default function VoiceDestination({ onDestination }) {
+export default function VoiceDestination({ onDestination, matchDestination = detectDestination, placeholder = 'Take me to the library' }) {
   const operation = useRef(null)
   const selectDestination = useRef(onDestination)
   useEffect(() => { selectDestination.current = onDestination }, [onDestination])
@@ -19,17 +18,10 @@ export default function VoiceDestination({ onDestination }) {
     const active = operation.current
     operation.current = null
     active?.abort()
-    stopSpeaking()
   }, [])
-
-  function report(text, spoken) {
-    setMessage(text)
-    if (spoken) speakDirections(text)
-  }
-
-  function choose(place, spoken) {
+  function choose(place) {
     setChoices([])
-    report(selectDestination.current(place, spoken), spoken)
+    setMessage(selectDestination.current(place))
   }
 
   async function run(useMicrophone) {
@@ -38,7 +30,6 @@ export default function VoiceDestination({ onDestination }) {
     operation.current = active
     setChoices([])
     setMessage('')
-    stopSpeaking()
     try {
       let request = command
       if (useMicrophone) {
@@ -47,7 +38,7 @@ export default function VoiceDestination({ onDestination }) {
         const recording = await recordCommand(active.signal, () => setPhase('recording'))
         if (operation.current !== active) return
         if (!recording.size) {
-          report('No audio was recorded. Try again or type your request.', false)
+          setMessage('No audio was recorded. Try again or type your request.')
           return
         }
         setPhase('transcribing')
@@ -56,19 +47,19 @@ export default function VoiceDestination({ onDestination }) {
         setCommand(request)
       }
       setPhase('matching')
-      const matches = await detectDestination(request)
+      const matches = await matchDestination(request)
       if (operation.current !== active) return
       if (matches.length === 1) {
-        choose(matches[0], useMicrophone)
+        choose(matches[0])
       } else {
-        setChoices(matches.map((place) => ({ place, spoken: useMicrophone })))
-        report(matches.length ? 'Which destination did you mean?' : 'I could not identify a destination. Try a room code or use the destination picker.', useMicrophone)
+        setChoices(matches)
+        setMessage(matches.length ? 'Which destination did you mean?' : 'I could not identify a destination. Try a room code or use the destination picker.')
       }
     } catch (error) {
       if (operation.current !== active) return
       const denied = ['NotAllowedError', 'NotFoundError', 'NotReadableError'].includes(error.name)
-      report(denied ? 'Microphone unavailable. Check permissions or type your request.' :
-        'Voice navigation could not complete the request. Check your connection for the first model download or use the destination picker.', false)
+      setMessage(denied ? 'Microphone unavailable. Check permissions or type your request.' :
+        'Voice navigation could not complete the request. Check your connection for the first model download or use the destination picker.')
     } finally {
       if (operation.current === active) {
         operation.current = null
@@ -79,12 +70,12 @@ export default function VoiceDestination({ onDestination }) {
 
   const busy = phase !== 'idle'
   return (
-    <form className="flex flex-col gap-2 border-t border-line pt-4" onSubmit={(event) => {
+    <form className="flex flex-col gap-2 pt-3" onSubmit={(event) => {
       event.preventDefault()
       if (command.trim()) void run(false)
     }}>
       <Field label="Destination request">
-        {(props) => <Input {...props} placeholder="Take me to the library" value={command} disabled={busy}
+        {(props) => <Input {...props} placeholder={placeholder} value={command} disabled={busy}
           onChange={(event) => {
             setCommand(event.target.value)
             setChoices([])
@@ -104,8 +95,8 @@ export default function VoiceDestination({ onDestination }) {
       </p>
       {choices.length > 0 && (
         <div className="flex flex-wrap gap-2" aria-label="Possible destinations" role="group">
-          {choices.map(({ place, spoken }) => (
-            <Button key={place.id} type="button" size="sm" onClick={() => choose(place, spoken)}>{place.name}</Button>
+          {choices.map((place) => (
+            <Button key={place.id} type="button" size="sm" onClick={() => choose(place)}>{place.name}</Button>
           ))}
         </div>
       )}

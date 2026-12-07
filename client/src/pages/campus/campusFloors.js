@@ -1,4 +1,5 @@
 import { campusPlaces } from './campusPlaces.js'
+import { footprints } from './campusSite.js'
 
 export const campusWing = (building) => /^A\d/.test(building) ? 'A' : building
 export const buildings = [...new Set(campusPlaces.map(({ building }) => campusWing(building)))]
@@ -20,5 +21,8 @@ export function placesOnFloor(building, level) {
 export const campusComplex = (building) => /^[BCD]\d$/.test(building) ? building[0] : campusWing(building)
 export const campusComplexes = [...new Set(buildings.map(campusComplex))]
 export function wingsInComplex(building) {
+  if (/^[BCD]$/.test(building)) {
+    return [...footprints.keys()].filter((wing) => campusComplex(wing) === building).sort()
+  }
   return buildings.filter((wing) => campusComplex(wing) === building)
 }

@@ -10,12 +10,26 @@ test('outdoor routes follow connected paths and reverse when endpoints swap', ()
   const from = place('B2.211'), to = place('library')
   const route = campusRoute(from, to)
   assert.ok(route.path.length > 10)
-  assert.deepEqual(route.steps.map(({ view }) => view?.level), [2, 0, undefined, 0, -1])
+  assert.deepEqual(route.steps.map(({ view }) => view?.level), [2, 0, undefined, undefined, 0, -1])
   assert.ok(route.steps.filter(({ view }) => view).every(({ path }) => path.length > 1))
-  assert.match(route.steps[3].text, /level −1/)
+  assert.match(route.steps[4].text, /level −1/)
+  assert.ok(route.steps[0].stair)
+  for (let index = 1; index < route.steps.length; index++) {
+    assert.deepEqual(route.steps[index-1].path.at(-1),route.steps[index].path[0])
+  }
   assert.deepEqual(campusRoute(to, from).path, [...route.path].reverse())
   assert.ok(campusRoute(place('H3'), place('A2.101')).path.length > 2)
   assert.ok(campusRoute(place('clinic'), to).path.length > 2)
+})
+
+test('cross-wing steps stay on the whole building floor and share their endpoints', () => {
+  const route = campusRoute(place('B2.211'),place('B4.201'))
+  assert.ok(route.steps.length > 2)
+  assert.deepEqual(route.path,[])
+  assert.ok(route.steps.every(({ view }) => view.building === 'B' && view.level === 2))
+  for (let index = 1; index < route.steps.length; index++) {
+    assert.deepEqual(route.steps[index-1].path.at(-1),route.steps[index].path[0])
+  }
 })
 
 test('same-wing directions use floor guidance and complex selection keeps every B wing', () => {

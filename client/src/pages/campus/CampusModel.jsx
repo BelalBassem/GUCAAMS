@@ -1,57 +1,56 @@
 import { useEffect, useRef, useState } from 'react'
 import Button from '../../components/ui/Button.jsx'
-import { createCampusScene } from './campusScene.js'
+import { createBuildingCScene } from './buildingCScene.js'
 
-export default function CampusModel({ view, endpoints, route, activeStep, onBuilding, onUnavailable }) {
-  const canvas = useRef(null)
-  const scene = useRef(null)
-  const callbacks = useRef({ onBuilding, onUnavailable })
-  const topView = useRef(true)
-  const [top, setTop] = useState(true)
+export default function CampusModel({ level,places,route,activeStep,replay,selected,onPick,onUnavailable }) {
+  const canvas=useRef(null)
+  const scene=useRef(null)
+  const callbacks=useRef({onPick,onUnavailable})
+  const overhead=useRef(false)
+  const [top,setTop]=useState(false)
 
-  useEffect(() => {
-    callbacks.current = { onBuilding, onUnavailable }
-  }, [onBuilding, onUnavailable])
+  useEffect(()=>{
+    callbacks.current={onPick,onUnavailable}
+  },[onPick,onUnavailable])
 
-  useEffect(() => {
-    const element = canvas.current
-    const lost = (event) => {
+  useEffect(()=>{
+    const element=canvas.current
+    function lost(event) {
       event.preventDefault()
       callbacks.current.onUnavailable()
     }
-    element.addEventListener('webglcontextlost', lost)
+    element.addEventListener('webglcontextlost',lost)
     try {
-      scene.current = createCampusScene(element, view, endpoints, route, activeStep, (building) => callbacks.current.onBuilding(building))
-      scene.current.cameraView(topView.current)
+      scene.current=createBuildingCScene(element,{level,top:overhead.current,onPick:id=>callbacks.current.onPick(id)})
     } catch {
       callbacks.current.onUnavailable()
     }
-    return () => {
-      element.removeEventListener('webglcontextlost', lost)
+    return ()=>{
+      element.removeEventListener('webglcontextlost',lost)
       scene.current?.dispose()
-      scene.current = null
+      scene.current=null
     }
-  }, [view, endpoints, route, activeStep])
+  },[level])
 
-  function changeView() {
-    topView.current = !top
-    scene.current?.cameraView(!top)
-    setTop(!top)
-  }
+  useEffect(()=>{
+    scene.current?.drawRoute({places,route,activeStep,selected})
+  },[level,places,route,activeStep,replay,selected])
 
   return (
     <div className="relative">
-      <canvas
-        ref={canvas}
-        role="img"
-        aria-label={view?.level != null ? 'Schematic 3D floor cutaway' : 'Interactive 3D campus exterior'}
-        className={`block w-full touch-none ${view?.level != null ? 'h-[clamp(20rem,52vh,36rem)]' : 'aspect-[1.07] h-auto'}`}
-      />
-      <div className="absolute right-3 top-3 flex gap-1.5">
-        <Button size="sm" onClick={() => scene.current?.zoom(1 / 1.3)} aria-label="Zoom out">−</Button>
-        <Button size="sm" onClick={() => scene.current?.zoom(1.3)} aria-label="Zoom in">+</Button>
-        <Button size="sm" onClick={changeView}>{top ? 'Angled view' : 'Top view'}</Button>
+      <canvas ref={canvas} role="img" aria-label={`3D model of Building C, Floor ${level}`}
+        className="block h-[clamp(24rem,62vh,43rem)] w-full touch-none bg-[#e8eeef]" />
+      <div className="absolute right-3 top-3 flex gap-1 sm:gap-1.5">
+        <Button size="sm" onClick={()=>scene.current?.zoom(1.24)} aria-label="Zoom in">+</Button>
+        <Button size="sm" onClick={()=>scene.current?.zoom(1/1.24)} aria-label="Zoom out">−</Button>
+        <Button size="sm" onClick={()=>scene.current?.setCamera(top)} aria-label="Fit floor">Fit</Button>
+        <Button size="sm" onClick={()=>{
+          overhead.current=!top
+          setTop(!top)
+          scene.current?.setCamera(!top)
+        }}>{top ? '3D view' : 'Top view'}</Button>
       </div>
+      <span aria-hidden="true" className="pointer-events-none absolute left-3 top-3 rounded-full border border-[#aabbb7] bg-white/90 px-2.5 py-1 text-xs font-semibold text-[#42605a]">N ↑</span>
     </div>
   )
 }

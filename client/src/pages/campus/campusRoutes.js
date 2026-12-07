@@ -1,8 +1,8 @@
 import { campusComplex, campusWing } from './campusFloors.js'
-import { bounds, entrances, footprints, hubRing, map, pointInRing } from './campusSite.js'
+import { bounds, entrances, footprints, hubRing, map, pointInRing, STOREY } from './campusSite.js'
 import { floorLabel } from './campusPlaces.js'
 
-import { corridorLine, floorLayout } from './campusInterior.js'
+import { complexFloor, corridorLine, floorEntry, floorLayout } from './campusInterior.js'
 
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1])
 const offset = (a, b, t) => a.map((value, i) => value + (b[i] - value) * t)
@@ -72,6 +72,7 @@ function entranceLinks(building) {
   }
   const links = new Map()
   function link(point) {
+    if (!floorEntry(building,point)) return
     graph.map(({ point: node }, index) => ({ index, node, length: distance(point, node) }))
       .filter(({ length }) => length <= 32)
       .sort((a, b) => a.length - b.length)
@@ -130,21 +131,88 @@ function indoorStep(place, text, path) {
   return { text, section: place.building, view: { building: campusComplex(place.building), level: place.level }, path }
 }
 
-function walkIndoors(section, fromLevel, from, toLevel, to, arrival) {
+function stairStep(start, origin, connector, approach, toLevel, fromName) {
+  const { first, last, flights, doorU } = connector
+  const [near, far] = toLevel > start.level ? flights : [...flights].reverse()
+  const path = indoorPath(approach, connector)
+  const elevations = Array(path.length).fill(0)
+  const rise = toLevel > start.level ? STOREY : -STOREY
+  const points = [
+    [doorU,near,0], [first,near,0], [last,near,rise/2],
+    [last+connector.landing*.35,near,rise/2], [last+connector.landing*.35,far,rise/2],
+    [last,far,rise/2], [first,far,rise], [doorU,far,rise], [doorU,connector.v,rise],
+  ]
+  for (const [u,v,y] of points) {
+    path.push(origin.world(u,v))
+    elevations.push(y)
+  }
+  return { ...indoorStep(start, `${fromName ? `From ${fromName}, follow` : 'Follow'} the corridor to the stairs. Go to ${floorLabel(toLevel).toLowerCase()}.`, path),
+    elevations, stair: true, nextFloor: toLevel }
+}
+
+function indoorPath(a,b) {
+  return [...(a.approach ? [...a.approach].reverse().slice(0,-1) : []),
+    ...corridorLine(a,b), ...(b.approach?.slice(1) ?? [])]
+}
+
+function walkIndoors(section, fromLevel, from, toLevel, to, arrival, entrance) {
   const start = { building: section, level: fromLevel }
   const end = { building: section, level: toLevel }
   const origin = floorLayout(section, fromLevel)
   const destination = floorLayout(section, toLevel)
-  const a = from ? origin?.rooms.find(({ room }) => room.id === from.id) : origin?.entry
-  const b = to ? destination?.rooms.find(({ room }) => room.id === to.id) : destination?.entry
+  const access = entrance ? floorEntry(section,entrance) : null
+  const a = from ? origin?.rooms.find(({ room }) => room.id === from.id) : access ?? origin?.entry
+  const b = to ? destination?.rooms.find(({ room }) => room.id === to.id) : access ?? destination?.entry
   if (!a || !b) return [indoorStep(end, `Follow campus signs to ${to?.name ?? 'the building exit'}.`, [])]
-  if (fromLevel === toLevel) return [indoorStep(end, arrival, corridorLine(a, b))]
+  if (fromLevel === toLevel) return [indoorStep(end, arrival, indoorPath(a,b))]
   const connector = origin.stair
   if (!connector || !destination.stair) return [indoorStep(end, `Follow campus signs to ${floorLabel(toLevel).toLowerCase()}.`, [])]
   return [
-    indoorStep(start, `${from ? `From ${from.name}, follow` : 'Follow'} the corridor to the stairs. Go to ${floorLabel(toLevel).toLowerCase()}.`, corridorLine(a, connector)),
-    indoorStep(end, arrival, corridorLine(destination.stair, b)),
+    stairStep(start, origin, connector, a, toLevel, from?.name),
+    indoorStep(end, arrival, indoorPath(destination.stair,b)),
   ]
+}
+
+function connectedFloorRoute(from, to) {
+  if (from.entrance || to.entrance || from.level !== to.level || campusComplex(from.building) !== campusComplex(to.building)) return null
+  const { sections, links } = complexFloor(campusComplex(from.building),from.level)
+  const start = sections.find(({ section }) => section === from.building)?.layout.rooms.find(({ room }) => room.id === from.id)
+  const target = sections.find(({ section }) => section === to.building)?.layout.rooms.find(({ room }) => room.id === to.id)
+  if (!start || !target) return null
+  const explored = new Set([from.building])
+  const queue = [{ section: from.building, at: start, steps: [] }]
+  for (const state of queue) {
+    if (state.section === to.building) return [...state.steps,indoorStep(to,`Follow the corridor to ${to.name}.`,corridorLine(state.at,target))]
+    for (const link of links) {
+      const side = link.sections.indexOf(state.section)
+      if (side < 0) continue
+      const next = link.sections[1-side]
+      if (explored.has(next)) continue
+      explored.add(next)
+      const points = side === 0 ? link.path : [...link.path].reverse()
+      const stepPath = [...corridorLine(state.at,side === 0 ? link.from : link.to),...points.slice(1)]
+      queue.push({ section: next, at: side === 0 ? link.to : link.from,
+        steps: [...state.steps,{ ...indoorStep({ building: next, level: to.level },`Continue toward ${next}.`,stepPath), throughWing: next }] })
+    }
+  }
+  return null
+}
+
+function outdoorSteps(path, text) {
+  const stages = []
+  let length = 0, start = 0
+  for (let i=1;i<path.length-1;i++) {
+    length += distance(path[i-1],path[i])
+    if (length < 125 || distance(path[i],path.at(-1)) < 26) continue
+    stages.push(path.slice(start,i+1))
+    start = i
+    length = 0
+  }
+  stages.push(path.slice(start))
+  return stages.map((path,index) => ({
+    text: index === stages.length-1 ? text : 'Continue along the highlighted outdoor path.',
+    view: null,path,outdoor: true,
+  }))
 }
 
 export function campusRoute(from, to) {
@@ -157,6 +225,10 @@ export function campusRoute(from, to) {
   const section = (room) => room.building === 'A' ? 'A2' : room.building
   if (section(from) === section(to)) {
     return { path: [], steps: walkIndoors(section(from), from.level, origin, to.level, destination, arrival), note }
+  }
+  const acrossFloor = connectedFloorRoute(from,to)
+  if (acrossFloor) {
+    return { path: [], steps: acrossFloor, note }
   }
   if (a === b) {
     return {
@@ -174,9 +246,9 @@ export function campusRoute(from, to) {
   return {
     path,
     steps: [
-      ...(origin ? walkIndoors(from.building, from.level, origin, 0, null, 'Follow the highlighted corridor toward the building exit.') : []),
-      { text: destination ? 'Follow the highlighted outdoor paths to the destination building.' : `Follow the highlighted outdoor paths to the ${to.name}.`, view: null, path: [] },
-      ...(destination ? walkIndoors(to.building, 0, null, to.level, destination, arrival) : []),
+      ...(origin ? walkIndoors(from.building, from.level, origin, 0, null, 'Follow the highlighted corridor toward the building exit.',path[0]) : []),
+      ...outdoorSteps(path,destination ? 'Follow the highlighted outdoor paths to the destination building.' : `Follow the highlighted outdoor paths to the ${to.name}.`),
+      ...(destination ? walkIndoors(to.building, 0, null, to.level, destination, arrival,path.at(-1)) : []),
     ],
     note,
   }
