@@ -24,7 +24,8 @@
     "verify:electives": "node seeds/verifyElectives.js",
     "test:electives": "node --import ./test/noDatabase.js --test test/electives.test.js",
     "seed:course-profiles": "node seeds/seedCourseProfiles.js",
-    "test:assistant": "node --import ./test/noDatabase.js --test test/advisorAssistantEngine.test.js test/advisorAssistantAgent.test.js test/advisorAssistantPlanning.test.js"
+    "test:assistant": "node --import ./test/noDatabase.js --test test/advisorAssistantEngine.test.js test/advisorAssistantAgent.test.js test/advisorAssistantPlanning.test.js",
+    "test:lost-found": "node --import ./test/noDatabase.js --test test/lostFoundConfig.test.js test/lostFoundCounter.test.js test/lostFoundItemModel.test.js test/lostFoundClaimModel.test.js test/lostFoundAccess.test.js test/lostFoundItems.test.js test/lostFoundClaims.test.js test/lostFoundStaffInventory.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

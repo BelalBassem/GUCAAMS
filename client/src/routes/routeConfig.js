@@ -25,7 +25,13 @@ import { ALL_ROLES, ROLES, STAFF_ROLES, STUDENT_ROLES } from '../utils/roles.js'
 // `enabled: false`. Omar deletes the flag once the page has merged, never
 // earlier. Page owners may drop it locally to open their page, uncommitted.
 
-const { NORMAL_STUDENT, ADVISING_STUDENT, ADVISOR, COORDINATOR, ADMINISTRATOR } = ROLES
+const { NORMAL_STUDENT, ADVISING_STUDENT, STAFF, ADVISOR, COORDINATOR, ADMINISTRATOR } = ROLES
+
+// Lost & Found Hub (Sprint 3): students, Staff (a building's Lost & Found worker
+// keeps the plain staff role) and Coordinators (read-only). What each one sees
+// inside comes from GET /lost-found/me, not from these roles; Advisors and
+// Administrators never have Lost & Found access on the server.
+const LOST_FOUND_ROLES = [...STUDENT_ROLES, STAFF, COORDINATOR]
 
 // The campus signpost: every page of the user's sidebar as a sign. Signing in
 // through the campus gate lands here (not in Simple view), and the sidebar's
@@ -90,6 +96,22 @@ export const ROUTES = [
   { path: '/financial-records', load: () => import('../pages/finance/FinancialRecordsPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial Records', group: 'Records', icon: 'receipt', owner: 'Loay', reqs: '98, 99, 100, 101, 102, 127' },
   { path: '/financial-records/:recordId', load: () => import('../pages/finance/FinancialRecordDetailPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Financial record', owner: 'Loay', reqs: '98, 99, 100, 101, 102' },
   { path: '/activity-history', load: () => import('../pages/activity/ActivityHistoryPage.jsx'), roles: [COORDINATOR, ADMINISTRATOR], label: 'Activity History', group: 'Records', icon: 'history', owner: 'Alaa', reqs: '123, 124, 125, 126' },
+
+  // ---- GUC Room Finder (Sprint 3), every role
+  { path: '/rooms', load: () => import('../pages/rooms/RoomFinderPage.jsx'), roles: ALL_ROLES, label: 'Room Finder', group: 'Campus', icon: 'search', owner: 'Alaa', reqs: 'Sprint 3: GUC Room Finder' },
+  { path: '/room-bookings', load: () => import('../pages/rooms/MyRoomBookingsPage.jsx'), roles: [NORMAL_STUDENT, ADVISING_STUDENT, ROLES.STAFF, ADVISOR, COORDINATOR], label: 'My Room Bookings', group: 'Campus', icon: 'calendar', owner: 'Alaa', reqs: 'Sprint 3: GUC Room Finder' },
+  { path: '/rooms/:roomId', load: () => import('../pages/rooms/RoomDetailPage.jsx'), roles: ALL_ROLES, label: 'Room', owner: 'Alaa', reqs: 'Sprint 3: GUC Room Finder' },
+
+  // ---- Project Team Finder (Sprint 3), students only
+  { path: '/teams', load: () => import('../pages/teams/TeamFinderPage.jsx'), roles: STUDENT_ROLES, label: 'Team Finder', group: 'Campus', icon: 'users', reqs: 'Sprint 3: Project Team Finder' },
+  { path: '/teams/:courseId', load: () => import('../pages/teams/CourseTeamBoardPage.jsx'), roles: STUDENT_ROLES, label: 'Course Team Board', reqs: 'Sprint 3: Project Team Finder' },
+
+  // ---- Campus wayfinding, normal students only
+  { path: '/campus/directions', load: () => import('../pages/campus/CampusDirectionsPage.jsx'), roles: [NORMAL_STUDENT], label: 'Campus Directions', group: 'Campus', icon: 'flag' },
+  // ---- Lost & Found Hub (Sprint 3). /lost-found opens the user's first tab.
+  { path: '/lost-found', load: () => import('../pages/lostFound/LostFoundHubPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost & Found', group: 'Services', icon: 'inbox', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
+  { path: '/lost-found/:tab', load: () => import('../pages/lostFound/LostFoundHubPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost & Found', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
+  { path: '/lost-found/items/:itemId', load: () => import('../pages/lostFound/LostFoundItemPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost item', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
 
   // ---- Everyone (reached from the top bar, not the sidebar)
   { path: SIGNPOST_PATH, load: () => import('../pages/campus/CampusSignpostPage.jsx'), roles: ALL_ROLES, label: 'Campus', signpost: true, owner: 'Omar' },

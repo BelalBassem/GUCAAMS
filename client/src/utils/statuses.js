@@ -109,6 +109,48 @@ export const EXTRA_HOURS_DECISION = {
 }
 
 // How an approved extra-hours charge was settled (88-102, 127).
+// GUC Room Finder (Sprint 3): whether a room is free in the chosen slot, and the
+// statuses a room booking can have (ACTIVE and CANCELLED reuse the entries above).
+export const ROOM_AVAILABILITY = {
+  FREE: 'FREE',
+  BUSY: 'BUSY',
+}
+
+export const ROOM_BOOKING_STATUS = {
+  ACTIVE: 'ACTIVE',
+  CANCELLED: 'CANCELLED',
+  // Shown for an ACTIVE booking whose slot is over (the server sends `ended`).
+  ENDED: 'ENDED',
+}
+
+// Project Team Finder (Sprint 3): open/full teams and join/invite request states.
+export const TEAM_STATUS = {
+  OPEN: 'OPEN',
+  FULL: 'FULL',
+}
+
+export const TEAM_REQUEST_STATUS = {
+  PENDING: 'PENDING',
+  ACCEPTED: 'ACCEPTED',
+  REJECTED: 'REJECTED',
+  WITHDRAWN: 'WITHDRAWN',
+  CANCELLED: 'CANCELLED',
+}
+
+// Lost & Found Hub (Sprint 3): an item stays FOUND until a claim is accepted, then
+// CLAIMED; there is no expired status (the server hides items after five years).
+// Claim statuses reuse the PENDING, ACCEPTED and REJECTED entries.
+export const LOST_ITEM_STATUS = {
+  FOUND: 'FOUND',
+  CLAIMED: 'CLAIMED',
+}
+
+export const LOST_ITEM_CLAIM_STATUS = {
+  PENDING: 'PENDING',
+  ACCEPTED: 'ACCEPTED',
+  REJECTED: 'REJECTED',
+}
+
 export const SETTLEMENT_STATUS = {
   AWAITING_PAYMENT_CHOICE: 'AWAITING_PAYMENT_CHOICE',
   PAID: 'PAID',
@@ -225,6 +267,7 @@ export const NOTIFICATION_CATEGORIES = [
   { value: 'GRADUATION', label: 'Graduation' },
   { value: 'REQUESTS', label: 'Requests to review' },
   { value: 'ADVISING', label: 'Advising' },
+  { value: 'TEAMS', label: 'Team Finder' },
   { value: 'REMINDERS', label: 'Deadline reminders' },
   { value: 'GENERAL', label: 'General' },
 ]
@@ -254,6 +297,12 @@ export const NOTIFICATION_TYPES = {
   MANDATORY_REMOVAL_REQUESTED: N('Mandatory-course removal requested', 'REQUESTS', 'clipboard'),
   EXTRA_HOURS_REQUESTED: N('Extra hours requested', 'REQUESTS', 'clock'),
   ADVISING_DEADLINE_REMINDER: N('Advising deadline reminder', 'REMINDERS', 'alert', { reminder: true }),
+  TEAM_JOIN_REQUESTED: N('Team join request', 'TEAMS', 'users'),
+  TEAM_REQUEST_ACCEPTED: N('Team request accepted', 'TEAMS', 'check'),
+  TEAM_REQUEST_REJECTED: N('Team request not accepted', 'TEAMS', 'x'),
+  TEAM_INVITE_RECEIVED: N('Team invite', 'TEAMS', 'users'),
+  TEAM_INVITE_DECLINED: N('Team invite declined', 'TEAMS', 'x'),
+  TEAM_FULL: N('Team complete', 'TEAMS', 'check-circle'),
 }
 export const notificationTypeMeta = (type) => NOTIFICATION_TYPES[type] ?? NOTIFICATION_TYPES.GENERAL
 
@@ -338,6 +387,15 @@ export const STATUS_META = {
 
   [VALIDATION_SEVERITY.BLOCKING]: S('Blocking', TONES.DANGER),
   [VALIDATION_SEVERITY.WARNING]: S('Warning', TONES.WARNING),
+
+  [ROOM_AVAILABILITY.FREE]: S('Free', TONES.SUCCESS),
+  [ROOM_AVAILABILITY.BUSY]: S('Busy', TONES.NEUTRAL),
+  [ROOM_BOOKING_STATUS.ENDED]: S('Ended', TONES.OUTLINE),
+
+  [TEAM_STATUS.FULL]: S('Full', TONES.DONE),
+
+  [LOST_ITEM_STATUS.FOUND]: S('Found', TONES.READY),
+  [LOST_ITEM_STATUS.CLAIMED]: S('Claimed', TONES.DONE),
 }
 
 export function statusMeta(status) {

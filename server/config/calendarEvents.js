@@ -7,9 +7,9 @@ const DAY_OFFSET = { saturday: 0, sunday: 1, monday: 2, tuesday: 3, wednesday: 4
 const TYPE_LABEL = { LECTURE: 'Lecture', TUTORIAL: 'Tutorial', LAB: 'Lab' };
 
 export const cairoDay = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: UNIVERSITY_TIME_ZONE }).format(new Date(date));
-const addDays = (day, days) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-// Days since the Saturday of the same week
-const saturdayOffset = (day) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 1) % 7;
+export const addDays = (day, days) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+// Days since the Saturday of the same week (also used by the Room Finder's teaching weeks)
+export const saturdayOffset = (day) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 1) % 7;
 
 // The first date a meeting takes place in the teaching period. Week 1 is the week containing the teaching start;
 // odd-week meetings start in week 1 and even-week meetings in week 2, then repeat every two weeks.
