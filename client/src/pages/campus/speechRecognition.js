@@ -4,7 +4,7 @@ const sampleRate = 16000
 
 export function initializeSpeechModel() {
   model ??= import('@huggingface/transformers')
-    .then(({ pipeline }) => pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny', {
+    .then(({ pipeline }) => pipeline('automatic-speech-recognition', 'onnx-community/whisper-small', {
       device: 'wasm',
       dtype: 'q8',
     }))

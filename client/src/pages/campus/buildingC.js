@@ -116,6 +116,18 @@ const groundRooms=floorPlans.get(0).spaces.filter(space=>space.labels.length).ma
 }))
 export const buildingCRooms=[...groundRooms,...upperRooms].sort((a,b)=>order.compare(a.name,b.name))
 
+export const buildingCFloorLandings = floors.flatMap(({ level, spaces }) => {
+  const landings = new Map()
+  for (const { type, wing, entrance, id } of spaces) {
+    if (type !== 'stairs' || !entrance || landings.has(wing)) continue
+    landings.set(wing, {
+      id: `landing:${wing}:${level}`, name: `${wing} · ${floorLabel(level)}`, building: wing, wing,
+      level, area: 'C', spaceId: id, floorLanding: true, detail: 'Stair landing',
+    })
+  }
+  return [...landings.values()]
+})
+
 export function findBuildingCRooms(query, floor) {
   const code=query.toLowerCase().replace(/[^a-z0-9]/g,'')
   return buildingCRooms.filter(room=>(!floor || floor===room.level) &&

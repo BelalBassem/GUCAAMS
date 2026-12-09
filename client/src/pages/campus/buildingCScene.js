@@ -293,7 +293,7 @@ export function createBuildingCScene(canvas,{ level,top,onPick }) {
     for (const [key,place] of Object.entries(places)) {
       if (place?.level!==level) continue
       const room=plan.spaces.find(space=>space.id===place.spaceId)
-      const pos=room ? center(room.polygon) : plan.exits?.find(exit=>exit.id===place.spaceId)?.point
+      const pos=room ? (place.floorLanding ? opening(room)?.point : center(room.polygon)) : plan.exits?.find(exit=>exit.id===place.spaceId)?.point
       if (!pos) continue
       const dot=new THREE.Mesh(new THREE.SphereGeometry(.42,14,10),overlay(colors[key]))
       dot.position.set(...toWorld(pos,.38))

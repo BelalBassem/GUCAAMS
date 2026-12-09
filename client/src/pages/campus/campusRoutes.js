@@ -128,7 +128,12 @@ function groundEntranceLinks(exit) {
 
 function routeOutside(from, to) {
   graph ??= makeGraph()
-  const links=(entry)=>typeof entry==='string' ? entranceLinks(entry) : groundEntranceLinks(entry)
+  function links(entry) {
+    if (typeof entry === 'string') return entranceLinks(entry)
+    if (!Array.isArray(entry)) return groundEntranceLinks(entry)
+    const index = graph.findIndex(({ point }) => point[0] === entry[0] && point[1] === entry[1])
+    return index < 0 ? [] : [{ index, length: 0 }]
+  }
   const starts = links(from), ends = links(to)
   if (!starts.length || !ends.length) return null
   const costs = new Float64Array(graph.length).fill(Infinity)
@@ -150,14 +155,15 @@ function routeOutside(from, to) {
   }
   const end = ends.reduce((best, row) => !best || costs[row.index] + row.length < costs[best.index] + best.length ? row : best, null)
   if (!Number.isFinite(costs[end.index])) return null
-  const path = [end.point,...(end.apron ? [end.apron] : [])]
+  const path = end.point ? [end.point,...(end.apron ? [end.apron] : [])] : []
   let cursor = end.index
   while (previous[cursor] !== -1) {
     path.push(graph[cursor].point)
     cursor = previous[cursor]
   }
   const start=starts.find(({index})=>index===cursor)
-  path.push(graph[cursor].point,...(start.apron ? [start.apron] : []),start.point)
+  path.push(graph[cursor].point)
+  if (start.point) path.push(...(start.apron ? [start.apron] : []),start.point)
   return path.reverse()
 }
 
@@ -259,8 +265,8 @@ export function directionsRoute(from, to) {
   const options=from.spaceId && !from.entrance ? groundExits : to.spaceId && !to.entrance ? groundExits : [null]
   let best, bestCost=Infinity
   for (const exit of options) {
-    const start=from.spaceId ? from.entrance ? from : exit : a
-    const finish=to.spaceId ? to.entrance ? to : exit : b
+    const start=from.access ?? (from.spaceId ? from.entrance ? from : exit : a)
+    const finish=to.access ?? (to.spaceId ? to.entrance ? to : exit : b)
     const path=routeOutside(start,finish)
     if (!path) continue
     const outside=path.slice(1).reduce((sum,p,i)=>sum+distance(path[i],p),0)
@@ -270,7 +276,7 @@ export function directionsRoute(from, to) {
     const cost=outside+(inside?.distance ?? 0)+(inside?.steps.filter(step=>step.kind==='stairs').length ?? 0)*12
     if (cost>=bestCost) continue
     const entrance=typeof finish==='string' ? `${finish} entrance` : finish.name
-    const text=to.spaceId && !to.entrance ? `Follow the highlighted path to the ${entrance}, then enter Building C.` : to.entrance
+    const text=to.access ? `Follow the highlighted path to ${to.name}.` : to.spaceId && !to.entrance ? `Follow the highlighted path to the ${entrance}, then enter Building C.` : to.entrance
       ? `Follow the highlighted path to the ${entrance}.`
       : `Follow the highlighted path to the ${entrance}, then follow posted signs to ${to.name}.`
     const stages=outdoorSteps(path,text)
@@ -286,6 +292,7 @@ export function directionsRoute(from, to) {
 
 export function campusRoute(from, to) {
   if (!from || !to || from.id === to.id) return null
+  if (from.access || to.access) return directionsRoute(from, to)
   const a = campusWing(from.building), b = campusWing(to.building)
   const arrival = to.entrance ? `Follow campus signs to the ${to.name}.` : `Follow the highlighted corridor to ${to.name}.`
   const note = 'Indoor routes and entrances are schematic. Follow posted room and exit signs on campus.'

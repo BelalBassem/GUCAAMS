@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import PageHeader from '../../components/PageHeader.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Field from '../../components/ui/Field.jsx'
@@ -7,27 +9,26 @@ import Input from '../../components/ui/Input.jsx'
 import Modal from '../../components/ui/Modal.jsx'
 import Select from '../../components/ui/Select.jsx'
 import { useSimpleView } from '../../context/simpleView.js'
+import { useAuth } from '../../hooks/useAuth.js'
+import { myScheduleQuery } from '../../hooks/useMySchedule.js'
 import { SIGNPOST_PATH } from '../../routes/routeConfig.js'
+import { interpretCampusDirections } from '../../services/campusDirectionsService.js'
 import { cn } from '../../utils/cn.js'
-import { buildingCFloors, buildingCRooms, groundExits, matchBuildingCRequest } from './buildingC.js'
+import { isStudent } from '../../utils/roles.js'
+import { buildingCFloorLandings, buildingCFloors, buildingCRooms, groundExits } from './buildingC.js'
 import CampusFloorPlan from './CampusFloorPlan.jsx'
 import CampusOverviewMap from './CampusOverviewMap.jsx'
 import { campusEntrances } from './campusFloors.js'
 import { CAMPUS_MAP_URL, campusBuildingOptions, campusPlaces, findCampusPlaces, floorLabel } from './campusPlaces.js'
 import { directionsRoute } from './campusRoutes.js'
-import { detectDestination } from './destinationRecognition.js'
+import { exactCampusPlaces, planCampusRequest } from './campusRequest.js'
 import VoiceDestination from './VoiceDestination.jsx'
 
 const CampusModel = lazy(() => import('./CampusModel.jsx'))
 const CampusExteriorModel = lazy(() => import('./CampusExteriorModel.jsx'))
 const roomsById=new Map(buildingCRooms.map(room=>[room.id,room]))
-const locations=[...buildingCRooms,...campusPlaces.filter(place=>!roomsById.has(place.id)),...groundExits,...campusEntrances]
-
-async function matchCampusRequest(request) {
-  const rooms=matchBuildingCRequest(request)
-  if (rooms.length) return rooms
-  return (await detectDestination(request)).map(place=>roomsById.get(place.id) ?? place)
-}
+const locations=[...buildingCRooms,...campusPlaces.filter(place=>!roomsById.has(place.id)),...groundExits,...campusEntrances,...buildingCFloorLandings]
+const placeCode = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '')
 
 const endpoints = {
   from: { label: 'From', prompt: 'Choose a starting point', color: 'bg-graphite-900' },
@@ -77,12 +78,12 @@ function EndpointField({ endpoint, place, onChoose, onClear }) {
   )
 }
 
-function PlacePicker({ endpoint, otherPlace, onClose, onSelect }) {
-  const [query,setQuery]=useState('')
+function PlacePicker({ endpoint, otherPlace, initialQuery = '', onClose, onSelect }) {
+  const [query,setQuery]=useState(initialQuery)
   const [area,setArea]=useState('')
   const searchInput=useRef(null)
   const rooms=findCampusPlaces(query,area,locations)
-  const exact=rooms.filter(room=>room.name.toLowerCase().replace(/[^a-z0-9]/g,'')===query.toLowerCase().replace(/[^a-z0-9]/g,''))
+  const exact=rooms.filter(room=>placeCode(room.name)===placeCode(query))
   const only=exact.length===1 ? exact[0] : rooms.length===1 ? rooms[0] : null
 
   useEffect(()=>{
@@ -94,7 +95,7 @@ function PlacePicker({ endpoint, otherPlace, onClose, onSelect }) {
     <Modal open title={endpoints[endpoint].prompt} onClose={onClose}>
       <div className="grid gap-2 sm:grid-cols-[1fr_9rem]">
         <Field label="Search locations">
-          {(props)=><Input {...props} ref={searchInput} type="search" icon="search" placeholder="Room, hall, or entrance"
+          {(props)=><Input {...props} ref={searchInput} type="search" icon="search" placeholder="Room, hall, entrance, or landmark"
             value={query} onChange={(event)=>setQuery(event.target.value)}
             onKeyDown={(event)=>{
               if (event.key==='Enter' && only && only.id!==otherPlace?.id) {
@@ -103,8 +104,8 @@ function PlacePicker({ endpoint, otherPlace, onClose, onSelect }) {
               }
             }} />}
         </Field>
-        <Field label="Building">
-          {(props)=><Select {...props} placeholder="All buildings" value={area} onChange={(event)=>setArea(event.target.value)}
+        <Field label="Area">
+          {(props)=><Select {...props} placeholder="All areas" value={area} onChange={(event)=>setArea(event.target.value)}
             options={campusBuildingOptions} />}
         </Field>
       </div>
@@ -180,7 +181,7 @@ function CampusOverview({ places,route,activeStep,replay,simple }) {
         </Suspense>
       )}
       <figcaption className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-4 py-2.5 sm:px-5">
-        <p className="text-caption text-ink-muted">Outdoor routes connect mapped building entrances. <a href="https://www.openstreetmap.org/copyright" className="underline">© OpenStreetMap contributors</a></p>
+        <p className="text-caption text-ink-muted">Outdoor routes connect mapped building entrances and landmarks. <a href="https://www.openstreetmap.org/copyright" className="underline">© OpenStreetMap contributors</a></p>
         {!simple && !modelUnavailable ? <Button size="sm" variant="ghost" aria-pressed={usePlan} onClick={()=>setUsePlan(!usePlan)}>
           {usePlan ? 'Switch to 3D campus' : 'Switch to 2D campus map'}
         </Button> : null}
@@ -244,14 +245,24 @@ function BuildingOverview({ places,level,route,activeStep,replay,simple,selected
 }
 
 export default function CampusDirectionsPage() {
-  const [places,setPlaces]=useState({from:null,to:null})
-  const [view,setView]=useState('campus')
-  const [level,setLevel]=useState(1)
+  const [params] = useSearchParams()
+  const query = params.get('destination')?.trim() ?? ''
+  const matches = exactCampusPlaces(query, locations)
+  const destination = matches.length === 1 ? matches[0] : null
+  return <CampusDirections key={query} destination={destination} destinationQuery={destination ? '' : query} />
+}
+
+function CampusDirections({ destination, destinationQuery }) {
+  const [places,setPlaces]=useState({from:null,to:destination})
+  const [view,setView]=useState(destination?.spaceId ? 'building' : 'campus')
+  const [level,setLevel]=useState(destination?.spaceId ? destination.level : 1)
   const [active,setActive]=useState(-1)
   const [replay,setReplay]=useState(0)
-  const [editing,setEditing]=useState(null)
+  const [editing,setEditing]=useState(destinationQuery ? 'to' : null)
   const [selected,setSelected]=useState(null)
   const pickerTrigger=useRef(null)
+  const { user } = useAuth()
+  const queryClient = useQueryClient()
   const simple=useSimpleView()
   const route=useMemo(()=>directionsRoute(places.from,places.to),[places])
 
@@ -283,10 +294,21 @@ export default function CampusDirectionsPage() {
     if (!step.outdoor) setLevel(step.level)
   }
 
-  function selectVoiceDestination(room) {
-    if (places.from?.id===room.id) return `${room.name} is already your starting point.`
-    setPlace('to',room)
-    return places.from ? `Destination set to ${room.name}.` : `Destination set to ${room.name}. Choose a starting point to get directions.`
+  function selectVoiceRoute(updates) {
+    if (!Object.keys(updates).length) return ''
+    const next = { ...places, ...updates }
+    if (next.from && next.from.id === next.to?.id) return `${next.from.name} is already your starting point.`
+    updatePlaces(next)
+    if (next.from && next.to) return `Route from ${next.from.name} to ${next.to.name}.`
+    if (next.to) return `Destination set to ${next.to.name}. Say or choose your starting point.`
+    if (next.from) return `Starting point set to ${next.from.name}. Say or choose your destination.`
+    return ''
+  }
+
+  function planVoiceRequest(text, signal) {
+    const readSchedule = isStudent(user.role) ? () => queryClient.fetchQuery({ ...myScheduleQuery, retry: false }) : null
+    return planCampusRequest(text, { locations, readSchedule, interpret: interpretCampusDirections,
+      awaitingOrigin: Boolean(places.to && !places.from), signal })
   }
 
   return (
@@ -313,7 +335,7 @@ export default function CampusDirectionsPage() {
           }} />
           <details className="border-t border-line pt-3">
             <summary className="cursor-pointer text-small font-medium text-ink-muted">Voice or typed request</summary>
-            <VoiceDestination onDestination={selectVoiceDestination} matchDestination={matchCampusRequest} placeholder="Take me to C5.108" />
+            <VoiceDestination onRoute={selectVoiceRoute} planRequest={planVoiceRequest} />
           </details>
         </section>
         <div className="min-w-0">
@@ -331,7 +353,7 @@ export default function CampusDirectionsPage() {
           )}
         </div>
       </div>
-      {editing ? <PlacePicker endpoint={editing} otherPlace={editing==='from' ? places.to : places.from} onClose={closePicker} onSelect={room=>{
+      {editing ? <PlacePicker endpoint={editing} otherPlace={editing==='from' ? places.to : places.from} initialQuery={editing==='to' && !places.to ? destinationQuery : ''} onClose={closePicker} onSelect={room=>{
         setPlace(editing,room)
         closePicker()
       }} /> : null}

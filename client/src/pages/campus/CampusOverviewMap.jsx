@@ -1,12 +1,21 @@
 import { useEffect, useRef } from 'react'
 import { animateRoute } from './campusRouteTrace.js'
 import { campusWing } from './campusFloors.js'
+import { campusLandmarks } from './campusLandmarks.js'
 import { bounds, center, footprints, map } from './campusSite.js'
 import { exteriorColors as colors, fieldMarkings, landSurfaces, pavedAreas, plantings, roofColor, solarArrays, trackRing } from './campusExterior.js'
 import { cn } from '../../utils/cn.js'
 
 const [x0,z0,x1,z1] = bounds(map.boundary)
 const position = ([x,z]) => [(x-x0)/(x1-x0),(z-z0)/(z1-z0)]
+
+function mapLabelPosition(point) {
+  const [x,y] = position(point)
+  return {
+    left: `${x*100}%`, top: `${y*100}%`,
+    translate: `${x < .075 ? '0' : '-50%'} ${y > .95 ? '-100%' : '-50%'}`,
+  }
+}
 
 export default function CampusOverviewMap({ places,route,activeStep,replay }) {
   const canvas = useRef(null)
@@ -129,16 +138,19 @@ export default function CampusOverviewMap({ places,route,activeStep,replay }) {
   return (
     <div className="relative">
       <canvas ref={canvas} role="img" aria-label="Top-down campus exterior map" className="block aspect-[1.078] w-full bg-[#7d7764]" />
+      {campusLandmarks.filter((place) => place.mapLabel).map(({ id, name, mapLabel, position: point }) => (
+        <span key={id} title={name} className="absolute whitespace-nowrap rounded-sm bg-[#273c32] px-1.5 py-0.5 text-caption font-semibold text-white"
+          style={mapLabelPosition(point)}>{mapLabel}</span>
+      ))}
       {Object.entries(places).map(([role,place]) => {
         if (!place || (shared && role === 'to')) return null
         const key = campusWing(place.building)
         const footprint = footprints.get(key)
-        if (!footprint) return null
-        const location = route?.path?.at(role === 'from' ? 0 : -1) ?? map.points[place.id] ?? center(footprint.rings[0])
-        const [x,y] = position(location)
+        const location = route?.path?.at(role === 'from' ? 0 : -1) ?? place.position ?? map.points[place.id] ?? (footprint && center(footprint.rings[0]))
+        if (!location) return null
         return (
-          <span key={role} className={cn('pointer-events-none absolute -translate-1/2 whitespace-nowrap rounded-sm px-1.5 py-0.5 text-caption font-semibold text-white shadow-sm',role === 'to' ? 'bg-ember-600' : 'bg-graphite-900')}
-            style={{ left: `${x*100}%`, top: `${y*100}%` }}>{shared ? 'From · To' : role === 'from' ? 'From' : 'To'}</span>
+          <span key={role} className={cn('pointer-events-none absolute whitespace-nowrap rounded-sm px-1.5 py-0.5 text-caption font-semibold text-white shadow-sm',role === 'to' ? 'bg-ember-600' : 'bg-graphite-900')}
+            style={mapLabelPosition(location)}>{shared ? 'From · To' : role === 'from' ? 'From' : 'To'}</span>
         )
       })}
     </div>

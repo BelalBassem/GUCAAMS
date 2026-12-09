@@ -64,8 +64,8 @@ export function dayLabel(key) {
   return DAYS.find((d) => d.key === key)?.label ?? key
 }
 
-export function slotTimes(slot) {
-  return SLOTS.find((s) => s.slot === slot)
+export function slotTimes(slot, slots = SLOTS) {
+  return slots.find((s) => s.slot === slot)
 }
 
 // ---- Meetings as the server stores them: a day by its full name and a start
@@ -202,22 +202,49 @@ export function countDifferentSessions(sessions = [], mine = []) {
   return sessions.filter((session) => !own.has(signature(session))).length
 }
 
-// Date.getDay() numbers for the teaching week.
 const JS_DAY = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, SAT: 6 }
+const DAY_MS = 86_400_000
+const cairoClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+const cairoParts = (date) => Object.fromEntries(cairoClock.formatToParts(date).map(({ type, value }) => [type, Number(value)]))
+const calendarDay = ({ year, month, day }) => Date.UTC(year, month - 1, day)
 
-// The session in progress or the next one to start, looking up to a week ahead:
-// { session, date, inProgress, following } where `following` is the session
-// after it on the same day. Null when there are no sessions.
-export function nextSession(sessions = [], now = new Date()) {
-  const nowMinutes = now.getHours() * 60 + now.getMinutes()
-  for (let offset = 0; offset <= 7; offset += 1) {
-    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
-    const today = sessions.filter((s) => JS_DAY[s.day] === date.getDay()).sort((a, b) => a.slot - b.slot)
-    const index = offset === 0 ? today.findIndex((s) => minutes(slotTimes(s.slot).end) > nowMinutes) : 0
-    const session = today[index]
-    if (session) {
-      const inProgress = offset === 0 && minutes(slotTimes(session.slot).start) <= nowMinutes
-      return { session, date, inProgress, following: today[index + 1] ?? null }
+function teachingDay(value) {
+  if (!value) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : calendarDay(cairoParts(date))
+}
+
+// Look through a full two-week teaching cycle so alternating classes are included.
+export function nextSession(sessions = [], now = new Date(), { term, slots = SLOTS, includeInProgress = true } = {}) {
+  const clock = cairoParts(now)
+  const today = calendarDay(clock)
+  const nowMinutes = clock.hour * 60 + clock.minute
+  const termStart = teachingDay(term?.teachingStart)
+  const termEnd = teachingDay(term?.teachingEnd)
+  const firstDay = Math.max(today, termStart ?? today)
+  const lastDay = Math.min(firstDay + 14 * DAY_MS, termEnd ?? Infinity)
+  const firstSaturday = termStart == null ? null : termStart - ((new Date(termStart).getUTCDay() + 1) % 7) * DAY_MS
+  const timed = sessions.flatMap((session) => {
+    const times = slotTimes(session.slot, slots)
+    return times ? [{ session, start: minutes(times.start), end: minutes(times.end) }] : []
+  }).sort((a, b) => a.start - b.start)
+
+  for (let day = firstDay; day <= lastDay; day += DAY_MS) {
+    const utc = new Date(day)
+    const week = firstSaturday == null ? null : Math.floor((day - firstSaturday) / (7 * DAY_MS)) + 1
+    const pattern = week % 2 ? WEEK_PATTERNS.ODD_WEEKS : WEEK_PATTERNS.EVEN_WEEKS
+    const daily = timed.filter(({ session }) => JS_DAY[session.day] === utc.getUTCDay() &&
+      (week == null || !isAlternating(session) || session.weekPattern === pattern))
+    const entry = daily.find(({ start, end }) => day !== today || (includeInProgress ? end : start) > nowMinutes)
+    if (!entry) continue
+    return {
+      session: entry.session,
+      date: new Date(utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate()),
+      inProgress: day === today && entry.start <= nowMinutes,
+      following: daily.find(({ start }) => start > entry.start)?.session ?? null,
     }
   }
   return null

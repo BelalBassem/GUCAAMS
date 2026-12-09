@@ -1,4 +1,4 @@
-import { bounds, center, hubRing, map, pointInRing } from './campusSite.js'
+import { bounds, center, hubRing, mainPitch, map, pointInRing } from './campusSite.js'
 
 // Colors sampled from the north-up reference. The geometry does not use an image texture.
 export const exteriorColors = {
@@ -13,7 +13,6 @@ export function roofColor(name,height) {
   return height > 7 ? exteriorColors.roof : exteriorColors.darkRoof
 }
 
-const mainPitch = map.land.find(([kind,ring]) => kind === 'pitch' && center(ring)[0] > 50)?.[1]
 const [nw,ne,,sw] = mainPitch
 const origin = center(mainPitch)
 const shortAxis = [(ne[0]-nw[0])/67,(ne[1]-nw[1])/67]

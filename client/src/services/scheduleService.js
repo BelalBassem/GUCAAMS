@@ -43,7 +43,7 @@ const orNothing = (request) => request.then(({ data }) => data).catch((error) =>
 async function getActiveTerm() {
   const { terms } = await getTerms()
   const term = terms.find((item) => item.active)
-  return term ? { id: term.id, name: term.name } : null
+  return term ? { id: term.id, name: term.name, teachingStart: term.teachingStart, teachingEnd: term.teachingEnd } : null
 }
 
 function toSchedule({ term, view, advising, courses, rooms = [], assignment }) {
@@ -59,7 +59,7 @@ function toSchedule({ term, view, advising, courses, rooms = [], assignment }) {
     processed,
     exportable: view.exportable === true,
     status: advising ? toStatus(view.status) ?? ADVISING_STATUS.NOT_STARTED : NORMAL_STATUS.SCHEDULE_ASSIGNED,
-    term: view.term ?? term,
+    term: term && view.term?.id === term.id ? { ...term, ...view.term } : view.term ?? term,
     group: groupNumber == null ? null : String(groupNumber),
     groupNumber, tutorialNumber,
     slots: view.slots ?? SLOTS,

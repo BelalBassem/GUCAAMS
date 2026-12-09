@@ -73,7 +73,7 @@ export default function CampusFloorPlan({ level,places,route,activeStep,replay,s
       for (const [role,place] of Object.entries(places)) {
         if (place?.level!==level) continue
         const room=plan.spaces.find(space=>space.id===place.spaceId)
-        const point=room ? center(room.polygon) : plan.exits?.find(exit=>exit.id===place.spaceId)?.point
+        const point=room ? (place.floorLanding ? opening(room)?.point : center(room.polygon)) : plan.exits?.find(exit=>exit.id===place.spaceId)?.point
         if (!point) continue
         ctx.beginPath()
         ctx.arc(...project(point),4.5,0,2*Math.PI)

@@ -37,6 +37,7 @@ const LOST_FOUND_ROLES = [...STUDENT_ROLES, STAFF, COORDINATOR]
 // through the campus gate lands here (not in Simple view), and the sidebar's
 // brand leads back to it.
 export const SIGNPOST_PATH = '/campus'
+export const CAMPUS_DIRECTIONS_PATH = '/campus/directions'
 
 export const ROUTES = [
   // ---- Coordinator overview (Sprint 2). The Coordinator landing page (utils/roles.js).
@@ -106,8 +107,8 @@ export const ROUTES = [
   { path: '/teams', load: () => import('../pages/teams/TeamFinderPage.jsx'), roles: STUDENT_ROLES, label: 'Team Finder', group: 'Campus', icon: 'users', reqs: 'Sprint 3: Project Team Finder' },
   { path: '/teams/:courseId', load: () => import('../pages/teams/CourseTeamBoardPage.jsx'), roles: STUDENT_ROLES, label: 'Course Team Board', reqs: 'Sprint 3: Project Team Finder' },
 
-  // ---- Campus wayfinding, normal students only
-  { path: '/campus/directions', load: () => import('../pages/campus/CampusDirectionsPage.jsx'), roles: [NORMAL_STUDENT], label: 'Campus Directions', group: 'Campus', icon: 'flag' },
+  // ---- Campus wayfinding
+  { path: CAMPUS_DIRECTIONS_PATH, load: () => import('../pages/campus/CampusDirectionsPage.jsx'), roles: [...STUDENT_ROLES, STAFF, ADVISOR, COORDINATOR], label: 'Campus Directions', group: 'Campus', icon: 'flag' },
   // ---- Lost & Found Hub (Sprint 3). /lost-found opens the user's first tab.
   { path: '/lost-found', load: () => import('../pages/lostFound/LostFoundHubPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost & Found', group: 'Services', icon: 'inbox', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },
   { path: '/lost-found/:tab', load: () => import('../pages/lostFound/LostFoundHubPage.jsx'), roles: LOST_FOUND_ROLES, label: 'Lost & Found', owner: 'Mariam', reqs: 'Sprint 3: Lost & Found Hub' },

@@ -24,6 +24,8 @@ export function center(points) {
   return [(x0 + x1) / 2, (z0 + z1) / 2]
 }
 
+export const mainPitch = map.land.find(([kind,ring]) => kind === 'pitch' && center(ring)[0] > 50)?.[1]
+
 export function pointInRing(x, z, ring) {
   let inside = false
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {

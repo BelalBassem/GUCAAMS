@@ -1,3 +1,5 @@
+import { campusLandmarks } from './campusLandmarks.js'
+
 // Room catalog snapshot from the GUC General Group Schedules, December 2026.
 const locationsByType = {
   LECTURE: `
@@ -76,24 +78,27 @@ const services = [
   { id: 'admission', name: 'Admission Office', area: 'admission', building: 'admission', level: 0, detail: 'Admissions annex', marker: 'admission' },
   { id: 'clinic', name: 'Health Clinic', area: 'B', building: 'B1', level: 0, detail: 'Building B1 · Ground floor', marker: 'B1' },
   { id: 'library', name: 'Library', area: 'C', building: 'C1', level: -1, detail: 'Building C1 · Level −1', marker: 'C1' },
-  { id: 'student-affairs', name: 'Student Affairs', area: 'B', building: 'B4', level: 0, detail: 'Building B4', marker: 'B4' },
+  { id: 'student-affairs', name: 'Student Affairs', aliases: ['student services', 'building affairs'],
+    area: 'B', building: 'B4', level: 0, detail: 'Building B4', marker: 'B4' },
 ]
 
-export const campusPlaces = [...services, ...rooms, ...['H20', 'H22'].map((code) => toPlace(code, 'LECTURE'))]
-const places = campusPlaces
-const areaLabels = { H: 'Lecture hall complex', admission: 'Admissions annex' }
-export const campusBuildingOptions = [...new Set(places.map((place) => place.area))].sort(codeOrder.compare).map((area) => ({
+export const campusPlaces = [...services, ...campusLandmarks, ...rooms, ...['H20', 'H22'].map((code) => toPlace(code, 'LECTURE'))]
+const areaLabels = { H: 'Lecture hall complex', admission: 'Admissions annex', landmarks: 'Landmarks' }
+export const campusBuildingOptions = [...new Set(campusPlaces.map((place) => place.area))].sort(codeOrder.compare).map((area) => ({
   value: area,
   label: areaLabels[area] ?? `Building ${area}`,
 }))
 
 const searchableCode = (value) => value.toLowerCase().replace(/[^a-z0-9]/g, '')
 
-export function findCampusPlaces(query, area, locations=places) {
+export function findCampusPlaces(query, area, locations=campusPlaces) {
+  const queryCode = searchableCode(query)
+  const exactCode = locations.find((place) => place.code && (!area || place.area === area) && searchableCode(place.code) === queryCode)
+  if (exactCode) return [exactCode]
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean).map((text) => ({ text, code: searchableCode(text) }))
   return locations.filter((place) => {
     if (area && area !== place.area) return false
-    const searchableText = `${place.name} ${place.detail}`.toLowerCase()
+    const searchableText = [place.name, place.detail, ...(place.aliases ?? [])].join(' ').toLowerCase()
     const code = searchableCode(place.name)
     return terms.every((term) => searchableText.includes(term.text) || (term.code && code.includes(term.code)))
   })

@@ -331,7 +331,9 @@ function simplify(path,{walkable,network}) {
 }
 
 function walkStep(entry,exit,passage,text,first,last) {
-  const explicit=[...(first ? [entry.center] : []),entry.door,...passage,exit.door,...(last ? [exit.center] : [])]
+  const start = entry.floorLanding ? [] : first ? [entry.center, entry.door] : [entry.door]
+  const end = exit.floorLanding ? [] : last ? [exit.door, exit.center] : [exit.door]
+  const explicit=[...start,...passage,...end]
   const path=explicit.filter((p,i)=>i===0 || distance(p,explicit[i-1])>.1)
   return { level:entry.level,kind:'walk',text,path }
 }
@@ -365,7 +367,8 @@ function stepsFor(path,origin,destination,transfers) {
     entry=arrival
     nodes=[]
   })
-  walkTo(destination,`Follow the corridor to ${destination.name}.`,entry===origin,true)
+  const arrivedAtLanding = destination.floorLanding && entry !== origin && entry.space === destination.space
+  walkTo(destination,arrivedAtLanding ? `Exit the stairs onto ${destination.name}.` : `Follow the corridor to ${destination.name}.`,entry===origin,true)
   return steps
 }
 
@@ -375,10 +378,12 @@ export function buildingCRoute(from,to) {
   if (from.level===to.level && from.spaceId===to.spaceId) {
     return {steps:[],distance:0,message:'Both numbers share the same mapped room.'}
   }
-  const origin=graphFor(from.level).entrances.get(from.spaceId)
-  const end=graphFor(to.level).entrances.get(to.spaceId)
+  const start=graphFor(from.level).entrances.get(from.spaceId)
+  const finish=graphFor(to.level).entrances.get(to.spaceId)
   const unavailable={ steps:[],distance:0,message:'A connected route is unavailable on the mapped corridors.' }
-  if (!origin || !end) return unavailable
+  if (!start || !finish) return unavailable
+  const origin = from.floorLanding ? { ...start, floorLanding: true } : start
+  const end = to.floorLanding ? { ...finish, floorLanding: true } : finish
   const corridor=origin.level===end.level ? graphFor(origin.level).network.centerlineRoute(origin.approach,end.approach) : null
   let steps
   if (corridor) {

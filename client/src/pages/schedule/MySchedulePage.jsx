@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import EmptyState from '../../components/EmptyState.jsx'
 import JourneyLine from '../../components/JourneyLine.jsx'
 import ErrorState from '../../components/ErrorState.jsx'
@@ -15,6 +15,7 @@ import { useSimpleView } from '../../context/simpleView.js'
 import { useAuth } from '../../hooks/useAuth.js'
 import { useMySchedule } from '../../hooks/useMySchedule.js'
 import { useToast } from '../../hooks/useToast.js'
+import { CAMPUS_DIRECTIONS_PATH } from '../../routes/routeConfig.js'
 import { downloadMySchedulePdf } from '../../services/scheduleService.js'
 import { formatDate, formatDateTime, formatTimeRange, plural } from '../../utils/formatters.js'
 import { ROLES } from '../../utils/roles.js'
@@ -24,11 +25,25 @@ import { SESSION_TYPE_LABELS, nextSession, slotTimes, totalCreditHours, weekSumm
 const BREADCRUMBS = [{ label: 'Schedule' }, { label: 'My Schedule' }]
 const NOT_PROCESSED = 'Available once your advising schedule is processed'
 
-function NextClassCard({ sessions }) {
-  const next = nextSession(sessions)
+function NextClassCard({ sessions, slots, term }) {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const refresh = () => setNow(new Date())
+    const timer = window.setTimeout(refresh, 60_000 - now.getTime() % 60_000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [now])
+
+  const next = nextSession(sessions, now, { slots, term })
   if (!next) return null
   const { session, date, inProgress, following } = next
-  const times = slotTimes(session.slot)
+  const upcoming = inProgress ? nextSession(sessions, now, { slots, term, includeInProgress: false }) : next
+  const times = slotTimes(session.slot, slots)
+  const room = upcoming?.session.room?.trim()
+  const destination = room && room !== 'Location unavailable' ? `${CAMPUS_DIRECTIONS_PATH}?${new URLSearchParams({ destination: room })}` : undefined
   return (
     <Card>
       <Card.Header title={inProgress ? 'In progress' : 'Next class'} actions={<span className="text-caption text-ink-muted">{formatDate(date)}</span>} />
@@ -38,12 +53,22 @@ function NextClassCard({ sessions }) {
           {following ? (
             <>
               Then {SESSION_TYPE_LABELS[following.type]} {following.group ? <span className="font-mono">{following.group} </span> : null}in <span className="font-mono">{following.room}</span> at{' '}
-              <span className="font-mono">{slotTimes(following.slot).start}</span>.
+              <span className="font-mono">{slotTimes(following.slot, slots).start}</span>.
             </>
           ) : (
             'Nothing else that day.'
           )}
         </p>
+        {upcoming ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" icon="flag" to={destination} disabledReason={destination ? undefined : 'Room unavailable'}>
+              Go to next class
+            </Button>
+            {inProgress && !following ? (
+              <span className="text-small text-ink-muted">{upcoming.session.name} · {formatDate(upcoming.date)} at {slotTimes(upcoming.session.slot, slots).start}</span>
+            ) : null}
+          </div>
+        ) : null}
       </Card.Body>
     </Card>
   )
@@ -205,7 +230,7 @@ export default function MySchedulePage() {
               ) : null}
               <WeeklyTimetable sessions={schedule.sessions} slots={schedule.slots} summary={weekFacts(schedule.sessions)} label={`My schedule for ${term}`} />
             </div>
-            <NextClassCard sessions={schedule.sessions} />
+            <NextClassCard sessions={schedule.sessions} slots={schedule.slots} term={schedule.term} />
             <CalendarSyncCard />
             {user.role === ROLES.NORMAL_STUDENT ? (
               <Alert
