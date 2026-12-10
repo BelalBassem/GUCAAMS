@@ -8,8 +8,6 @@ import { ASSISTANT_RUN_STATUS } from '../../utils/statuses.js'
 import { formatDateTime } from '../../utils/formatters.js'
 import AgentTimeline from './AgentTimeline.jsx'
 
-const number = new Intl.NumberFormat('en-GB')
-
 // One assistant section: its title and start button, the live agent steps,
 // the finished result (children) and a line saying which model produced it.
 //
@@ -21,7 +19,7 @@ export default function AssistantRunPanel({ id, title, description, action, onSt
   const done = run?.status === ASSISTANT_RUN_STATUS.SUCCEEDED
   const startError = start.error
   return (
-    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
+    <Card as="section" aria-labelledby={`${id}-title`} className="flex flex-col gap-4 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -49,10 +47,8 @@ export default function AssistantRunPanel({ id, title, description, action, onSt
 
       {done ? (
         <p className="text-caption text-ink-muted">
-          {run.provider?.fallback
-            ? `Scheduling engine only: ${run.provider.fallbackReason ?? 'no language model'}.`
-            : `Model ${run.provider?.model ?? '—'} · ${run.usage?.modelCalls ?? 0} model calls · ${number.format((run.usage?.promptTokens ?? 0) + (run.usage?.completionTokens ?? 0))} tokens`}
-          {' '}· {((run.usage?.ms ?? 0) / 1000).toFixed(1)} s · {formatDateTime(run.finishedAt ?? run.createdAt)}
+          {run.provider?.fallback ? `Engine only (${run.provider.fallbackReason ?? 'no model'})` : run.provider?.model ?? '—'}
+          {' '}· {Math.round((run.usage?.ms ?? 0) / 1000)} s · {formatDateTime(run.finishedAt ?? run.createdAt)}
         </p>
       ) : null}
     </Card>

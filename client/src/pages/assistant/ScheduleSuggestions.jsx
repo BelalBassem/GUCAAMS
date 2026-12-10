@@ -40,31 +40,42 @@ export default function ScheduleSuggestions({ student, interests }) {
   const processed = draft?.status === ADVISING_STATUS.PROCESSED
   const startReason = draftQuery.isPending ? 'Loading the draft…' : noDraft ? 'Create the draft in Schedule Builder first' : processed ? 'The schedule is processed; reopen it in Schedule Builder to change it' : undefined
   const options = state.run?.result?.options ?? []
+  const freeDayRequests = state.run?.result?.freeDayRequests ?? []
+  const letterOf = (optionId) => String.fromCharCode(65 + options.findIndex((option) => option.id === optionId))
+  const lettersOf = (ids) => { const letters = ids.map(letterOf); return letters.length < 2 ? letters.join('') : `${letters.slice(0, -1).join(', ')} and ${letters[letters.length - 1]}` }
   const changed = apply.error?.code === 'SCHEDULE_CHANGED'
 
   return (
     <AssistantRunPanel
       id="assistant-schedules"
       title="Schedule options"
-      description="The agent decides what matters for this student, asks the scheduling engine for schedules that follow every advising rule, and picks three different ones."
+      description="Three valid schedules, chosen by the agent."
       action={{ label: 'Suggest 3 schedules', again: 'Suggest again', variant: 'primary', disabledReason: startReason }}
       onStart={() => state.start.mutate(interests)}
       state={state}
-      emptyText={noDraft ? 'This student has no draft for the active term yet.' : 'No suggestions yet. The agent uses the student\'s preferences, record and the interests above.'}
+      emptyText={noDraft ? 'No draft for the active term yet.' : 'No suggestions yet.'}
     >
       {noDraft ? (
-        <Alert tone="info" title="A draft is needed" action={<Button size="sm" to={`/students/${student.id}/builder`}>Open Schedule Builder</Button>}>
-          Create the student&apos;s draft in Schedule Builder, then come back for suggestions.
-        </Alert>
+        <Alert tone="info" title="Create the draft in Schedule Builder first." action={<Button size="sm" to={`/students/${student.id}/builder`}>Open Schedule Builder</Button>} />
       ) : null}
       {state.run?.result?.outstandingMandatory?.length ? (
-        <Alert tone="warning" title="Mandatory courses beyond this term's allowance">
-          {state.run.result.outstandingMandatory.map((course) => course.code).join(', ')} stay outstanding. Consider extra hours or a term exemption.
+        <Alert tone="warning" title="Over the allowance:">
+          {state.run.result.outstandingMandatory.map((course) => course.code).join(', ')} stay outstanding.
         </Alert>
       ) : null}
+      {options.length > 0 && state.run.result.interests && !state.run.result.interests.matchedCodes.length ? (
+        <Alert tone="info" title={`No elective covers ${state.run.result.interests.terms.join(' ')}.`}>Electives were chosen by grades instead.</Alert>
+      ) : null}
+      {freeDayRequests.filter((request) => !request.possible).map((request) => (
+        <Alert key={request.day} tone="warning" title={`${request.label} can't be kept off.`}>{request.detail}</Alert>
+      ))}
+      {freeDayRequests.filter((request) => request.possible && request.optionIds.length && request.optionIds.length < options.length).map((request) => (
+        <Alert key={request.day} tone="success" title={`${request.label} off: option ${lettersOf(request.optionIds)} only.`} />
+      ))}
       <div className="flex flex-col gap-3">
         {options.map((option, index) => (
           <ScheduleOptionCard key={option.id} option={option} index={index} applied={state.run.applied?.optionId === option.id}
+            requestedFreeDays={freeDayRequests}
             onApply={setChoice} applyDisabledReason={!draft ? 'The draft is not loaded' : processed ? 'The schedule is processed' : undefined} />
         ))}
       </div>
@@ -73,7 +84,7 @@ export default function ScheduleSuggestions({ student, interests }) {
         tone="default"
         icon="check"
         title={choice ? `Apply "${choice.title}" to the draft?` : ''}
-        description="This replaces every course and meeting in the student's draft with this option. The server checks it again before saving, and the draft stays editable in Schedule Builder."
+        description="Replaces the draft's courses and meetings. It stays editable in Schedule Builder."
         confirmLabel={changed ? 'Use the latest draft' : 'Apply option'}
         loading={apply.isPending}
         error={apply.error ? (changed ? 'The draft changed since these options were made. Suggest again to use the latest draft.' : apply.error.message) : null}

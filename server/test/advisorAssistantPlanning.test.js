@@ -63,3 +63,31 @@ test('overflow uses extra hours first and unconfirmed Summer rounds last, and sa
   assert.ok(plan.unconfirmedSummer.length >= 1);
   assert.equal(plan.problems.length, 0);
 });
+
+test('timetable wishes are not counted as interests, and an interest no elective covers is reported', async () => {
+  const { rankElectives, interestCoverage } = await import('../config/electiveRanking.js');
+  const electives = [{ courseId: 'a', code: 'ELCT902', name: 'Machine Learning' }, { courseId: 'b', code: 'ELCT907', name: 'Cybersecurity' }];
+  const profiles = new Map([['a', { topics: ['machine learning'], relatedCourses: [] }], ['b', { topics: ['security'], relatedCourses: [] }]]);
+  const text = 'mobile development and wants saturday and monday off';
+  const ranking = rankElectives({ electives, profiles, interests: text });
+  assert.deepEqual(interestCoverage(ranking, text), { terms: ['mobile', 'development'], matchedCodes: [] });
+  const ml = rankElectives({ electives, profiles, interests: 'machine learning, Thursdays off' });
+  assert.deepEqual(interestCoverage(ml, 'machine learning, Thursdays off').matchedCodes, ['ELCT902']);
+  assert.equal(interestCoverage(ranking, ''), null);
+});
+
+test('each elective gets one short reason from facts only', async () => {
+  const { rankElectives, interestCoverage, electiveWhy } = await import('../config/electiveRanking.js');
+  const catalogue = new Map([['m4', { code: 'MATH401' }], ['m3', { code: 'MATH301' }], ['c6', { code: 'CSEN602' }]]);
+  const records = [{ course: 'm4', status: 'completed', grade: 'A+' }, { course: 'm3', status: 'completed', grade: 'A-' }, { course: 'c6', status: 'completed', grade: 'C' }];
+  const profiles = new Map([['a', { topics: ['machine learning'], skills: ['python', 'statistics'], relatedCourses: ['m4', 'm3'] }],
+    ['b', { topics: ['cloud'], skills: ['linux'], relatedCourses: ['c6'] }]]);
+  const text = 'mobile development and wants saturday and monday off';
+  const ranking = rankElectives({ electives: [{ courseId: 'a', code: 'ELCT902', name: 'Machine Learning' }, { courseId: 'b', code: 'ELCT908', name: 'Cloud Computing' }],
+    profiles, records, catalogue, interests: text });
+  assert.deepEqual(interestCoverage(ranking, text).matchedCodes, []);
+  assert.equal(electiveWhy(ranking[0]), 'Strong in MATH401 (A+), MATH301 (A-); builds python and statistics.');
+  assert.equal(electiveWhy(ranking[1]), 'Passed CSEN602 (C); builds linux.');
+  const matched = rankElectives({ electives: [{ courseId: 'a', code: 'ELCT902', name: 'Machine Learning' }], profiles, records, catalogue, interests: 'machine learning' });
+  assert.match(electiveWhy(matched[0]), /^Matches machine, learning; strong in/);
+});
