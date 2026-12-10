@@ -9,7 +9,9 @@ import { seatOccupants } from './advisingSeats.js';
 import { creditSummary, isMandatory } from './advisingEligibility.js';
 
 export const DAY_KEYS = Object.freeze({ SAT: 'saturday', SUN: 'sunday', MON: 'monday', TUE: 'tuesday', WED: 'wednesday', THU: 'thursday' });
-const DAY_ORDER = Object.values(DAY_KEYS);
+export const DAY_ORDER = Object.freeze(Object.values(DAY_KEYS));
+export const dayLabel = (day) => `${day[0].toUpperCase()}${day.slice(1)}`;
+const listDays = (days) => days.map(dayLabel).join(' and ');
 const BEAM_WIDTH = 40;
 const COMPONENT_CHOICES = 24;
 const BUNDLES_PER_COURSE = 48;
@@ -178,8 +180,12 @@ export function generateSchedules({ context, state, validate, preferences = null
   if (plan.infeasible) return { candidates: [], outstanding: [], infeasible: plan.infeasible };
   const occupancy = seatOccupants(state.seats, { drafts: state.seats.drafts.filter((row) => idOf(row) !== idOf(context.draft)) });
   const offeringById = new Map(state.seats.offerings.map((offering) => [idOf(offering), offering]));
+  // goal.freeDays is a hard rule, not a weight: no meeting on those days may be used, so an option
+  // built for "Thursday free" really has no Thursday class, or the engine says it cannot exist.
+  const freeDays = (goal.freeDays ?? []).filter((day) => DAY_ORDER.includes(day));
   const meetingsFor = (offeringId) => state.seats.meetings.filter((meeting) => idOf(meeting.courseOffering) === offeringId
-    && meeting.publicationStatus === 'published' && (occupancy.get(meeting.slotId)?.size ?? 0) < meeting.capacity);
+    && meeting.publicationStatus === 'published' && (occupancy.get(meeting.slotId)?.size ?? 0) < meeting.capacity
+    && !freeDays.includes(meeting.day));
   const layers = [...plan.required.map((row) => ({ row, optional: false })), ...plan.optional.map((row) => ({ row, optional: true }))];
   const bundleCache = new Map();
   for (const { row } of layers) {
@@ -187,6 +193,11 @@ export function generateSchedules({ context, state, validate, preferences = null
     bundleCache.set(row.offeringId, course ? courseBundles(course, meetingsFor(row.offeringId), preferences) : []);
   }
   const unplaceable = plan.required.filter((row) => !bundleCache.get(row.offeringId).length);
+  if (unplaceable.length && freeDays.length) {
+    const names = unplaceable.map((row) => row.code).join(', ');
+    return { candidates: [], outstanding: plan.outstanding, infeasible: 'FREE_DAY_UNAVAILABLE',
+      detail: `${names} ${unplaceable.length === 1 ? 'is a mandatory course that has' : 'are mandatory courses that have'} no meetings with free seats outside ${listDays(freeDays)}.` };
+  }
   if (unplaceable.length) {
     return { candidates: [], outstanding: plan.outstanding, infeasible: 'MANDATORY_UNPLACEABLE',
       detail: `${unplaceable.map((row) => row.code).join(', ')} has no meeting combination with free seats.` };
@@ -232,6 +243,10 @@ export function generateSchedules({ context, state, validate, preferences = null
         creditHours: row.creditHours, kind: row.kind })),
       metrics: { creditHours: entry.credits, allowed: plan.credits.allowed, ...scheduleMetrics(entry.meetings, preferences) },
       warnings: validation.issues.filter((issue) => issue.severity === 'WARNING').map(({ code, message }) => ({ code, message })) });
+  }
+  if (!candidates.length && freeDays.length) {
+    return { candidates, outstanding: plan.outstanding, infeasible: 'FREE_DAY_UNAVAILABLE',
+      detail: `No schedule that follows every advising rule keeps ${listDays(freeDays)} free.` };
   }
   return { candidates, outstanding: plan.outstanding, ...(candidates.length ? {} : { infeasible: 'NO_VALID_COMBINATION' }) };
 }

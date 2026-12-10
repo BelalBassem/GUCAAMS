@@ -5,7 +5,7 @@ import CourseProfile from '../models/courseProfileModel.js';
 import Draft from '../models/draftScheduleModel.js';
 import { builderFixture, id, idOf, matches } from './advisingBuilderFixture.js';
 import { readBuilderContext, readBuilderState, validateBuilder } from '../controllers/advisingScheduleService.js';
-import { applyScheduleOption, readRun, runScheduleAgent, sanitizeGoal, setAssistantProviderFactory, startRun } from '../controllers/advisorAssistantService.js';
+import { applyScheduleOption, comparisonTradeoffs, factProblem, factSummary, freeDaysIn, readRun, untakenElectives, runScheduleAgent, sanitizeGoal, setAssistantProviderFactory, startRun } from '../controllers/advisorAssistantService.js';
 import { createLlmProvider } from '../config/llmProvider.js';
 
 const DAYS = ['saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday'];
@@ -127,6 +127,7 @@ test('a scripted agent run produces three valid options that can be applied', as
   assert.ok(run.usage.modelCalls >= 5);
   assert.ok(run.steps.some((row) => row.tool === 'generate_schedule'));
   assert.ok(run.result.options.every((option) => !option.selectedMeetings && option.courses.every((course) => course.slots.length)));
+  assert.ok(run.result.options.every((option) => Array.isArray(option.tradeoffs) && !option.tradeoffs.includes('Fewer days')), 'trade-offs come from the engine, not the model');
 
   const applied = await applyScheduleOption({ actor: f.advisor, runId: run.id, optionId: run.result.options[1].id, expectedRevision: 0 });
   assert.equal(applied.validation.valid, true);
@@ -179,4 +180,76 @@ test('a student without a draft is told to create one first', async (t) => {
   const { f } = setup(t);
   f.store.set(Draft, []);
   await assert.rejects(startRun({ actor: f.advisor, studentId: f.student._id, kind: 'SCHEDULE' }), (error) => error.status === 409 && error.code === 'NO_ACTIVE_DRAFT');
+});
+
+test('free days are read from what the Advisor typed, and negations are ignored', () => {
+  assert.deepEqual(freeDaysIn('machine learning, data, wants Thursdays free'), ['thursday']);
+  assert.deepEqual(freeDaysIn('Sat off; no classes on tue or Thurs'), ['saturday', 'tuesday', 'thursday']);
+  assert.deepEqual(freeDaysIn('Thursday is not free'), []);
+  assert.deepEqual(freeDaysIn('likes Monday mornings'), []);
+  assert.deepEqual(sanitizeGoal({ name: 'x', freeDays: ['Thu', 'nope', 'saturday'] }).freeDays, ['saturday', 'thursday']);
+});
+
+test('the agent cannot call an option "Thursday free" when it has Thursday classes, and must include a possible requested free day', async () => {
+  const candidates = new Map([['c1', { metrics: { freeDays: ['saturday', 'tuesday', 'wednesday'] } }],
+    ['c2', { metrics: { freeDays: ['thursday'] } }], ['c3', { metrics: { freeDays: [] } }], ['c4', { metrics: { freeDays: ['sunday'] } }]]);
+  const steps = []; const replies = [
+    [{ candidateId: 'c1', title: 'Thursday Free', summary: 'A schedule with Thursday free.' }, { candidateId: 'c3', title: 'Compact', summary: 'Short.' }, { candidateId: 'c4', title: 'Full', summary: 'Full.' }],
+    [{ candidateId: 'c1', title: 'Compact', summary: 'Three days on campus.' }, { candidateId: 'c3', title: 'Full', summary: 'Full.' }, { candidateId: 'c4', title: 'Light', summary: 'Light.' }],
+    [{ candidateId: 'c2', title: 'Thursday free', summary: 'No class on Thursday.' }, { candidateId: 'c3', title: 'Full', summary: 'Full.' }, { candidateId: 'c4', title: 'Light', summary: 'Light.' }],
+  ];
+  let turn = 0;
+  const chat = async () => ({ content: '', usage: {}, toolCalls: [{ id: `f${turn}`, name: 'finalize_options',
+    arguments: { options: replies[turn++].map((row) => ({ ...row, tradeoffs: [] })) } }] });
+  const picks = await runScheduleAgent({ chat, tools: {}, candidates, step: async (row) => steps.push(row),
+    freeDayChecks: [{ day: 'thursday', possible: true, candidateId: 'c2' }] });
+  const rejected = steps.filter((row) => row.ok === false).map((row) => row.summary);
+  assert.match(rejected[0], /says Thursday is free, but candidate c1 has classes/);
+  assert.match(rejected[1], /asked for Thursday free and candidate c2/);
+  assert.equal(picks[0].candidateId, 'c2');
+});
+
+test('an engine-only run reports whether the requested free day is possible and keeps one option for it', async (t) => {
+  const { f } = setup(t);
+  setAssistantProviderFactory(() => createLlmProvider({ AI_PROVIDER: 'none' })); t.after(() => setAssistantProviderFactory(null));
+  for (const day of DAYS) {
+    const run = await finished((await startRun({ actor: f.advisor, studentId: f.student._id, kind: 'SCHEDULE', interests: `wants ${day}s free` })).id, f.advisor);
+    assert.equal(run.status, 'SUCCEEDED', JSON.stringify(run.error));
+    const [request] = run.result.freeDayRequests;
+    assert.equal(request.day, day);
+    assert.ok(run.steps.some((row) => row.tool === 'check_free_day'));
+    const freeOptions = run.result.options.filter((option) => option.metrics.freeDays.includes(day)).map((option) => option.id);
+    assert.deepEqual(request.optionIds, freeOptions);
+    if (request.possible) assert.ok(freeOptions.length >= 1, `${day} is possible, so an option must keep it free`);
+    else { assert.equal(freeOptions.length, 0); assert.ok(request.detail); }
+  }
+});
+
+const option = (days, freeDays, creditHours, courses, extra = {}) => ({ metrics: { daysOnCampus: days, freeDays, creditHours, allowed: 24,
+  earlyStarts: 1, lateFinishes: 1, gaps: 0, preferenceHits: 0, ...extra }, courses: courses.map(([code, kind]) => ({ code, kind })) });
+
+test('titles and summaries are checked against each schedule\'s facts and the other options', () => {
+  const compact = option(3, ['sunday', 'monday', 'tuesday'], 24, [['AS102', 'MANDATORY'], ['ELCT905', 'ELECTIVE'], ['ELCT903', 'ELECTIVE']]);
+  const freeDays = option(4, ['saturday', 'monday'], 24, [['AS102', 'MANDATORY'], ['ELCT902', 'ELECTIVE']]);
+  const light = option(6, [], 20, [['AS102', 'MANDATORY']], { earlyStarts: 0 });
+  const peers = [compact, freeDays, light];
+  assert.equal(factProblem('Compact Week Schedule', compact, peers), null);
+  assert.equal(factProblem('Saturday and Monday free, 4 days on campus', freeDays, peers), null);
+  assert.match(factProblem('Limited elective options.', compact, peers), /limited electives/);
+  assert.match(factProblem('Compact week', freeDays, peers), /another option has fewer days/);
+  assert.match(factProblem('Includes ELCT902', compact, peers), /ELCT902, which is not in this schedule/);
+  assert.match(factProblem('Top Electives Schedule', light, peers), /has none/);
+  assert.match(factProblem('Only 2 days on campus', compact, peers), /it has 3 days/);
+  assert.match(factProblem('No early starts', compact, peers), /at 8:15/);
+  assert.match(factProblem('Fewest days on campus', compact, [compact, option(3, [], 24, [])]), /every other option also has 3/);
+  assert.equal(factProblem('Compact', compact, [compact, option(3, [], 24, [])]), null);
+  assert.equal(factSummary(compact), '3 days on campus with Sunday, Monday and Tuesday free, 24 of 24 credit hours, electives ELCT905 and ELCT903.');
+  assert.deepEqual(comparisonTradeoffs(compact, peers), ['Fewest days on campus', 'Only one with Sunday and Tuesday off', 'Most electives']);
+  assert.deepEqual(comparisonTradeoffs(light, peers), ['Most days on campus', 'Lighter load', 'No elective']);
+});
+
+test('electives the student has already taken, passed or failed, are never suggested', () => {
+  const state = { academic: { records: [{ course: 'a', grade: 'A', status: 'completed' }, { course: 'b', grade: 'F', status: 'completed' }] },
+    options: { elective: [{ courseId: 'a', code: 'ELCT901' }, { courseId: 'b', code: 'ELCT902' }, { courseId: 'c', code: 'ELCT903' }] } };
+  assert.deepEqual(untakenElectives(state).map((row) => row.code), ['ELCT903']);
 });

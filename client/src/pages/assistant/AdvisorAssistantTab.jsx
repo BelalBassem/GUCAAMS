@@ -37,7 +37,7 @@ export default function AdvisorAssistantTab({ student }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-section font-semibold text-ink-strong">AI Assistant</h2>
-          <p className="text-small text-ink-muted">Suggestions for {student.fullName}&apos;s schedule, electives and graduation plan. Review each one; nothing changes until you apply it.</p>
+          <p className="text-small text-ink-muted">Nothing changes until you apply a suggestion.</p>
         </div>
         {model ? (
           <Badge tone={model.available ? 'outline' : 'warning'}>
@@ -47,11 +47,11 @@ export default function AdvisorAssistantTab({ student }) {
       </div>
       {model && !model.available ? (
         <Alert tone="info" title="The language model is not available">
-          {model.reason ?? 'The model server is not reachable.'} Suggestions still work: the scheduling engine builds them with preset goals and plain explanations.
+          {model.reason ?? 'The model server is not reachable.'}. The scheduling engine still makes suggestions.
         </Alert>
       ) : null}
-      <Card className="flex flex-col gap-2">
-        <Field label="Student interests" help="Optional. Used to rank electives and pick goals, e.g. machine learning, wants Thursdays free. The model never receives the student's name or ID.">
+      <Card className="flex flex-col gap-2 p-5">
+        <Field label="Student interests" help="Optional, e.g. machine learning, Thursdays off.">
           {(props) => (
             <Textarea {...props} rows={2} maxLength={INTERESTS_LIMIT} value={interests}
               placeholder="What the student enjoys or is aiming for" onChange={(event) => setInterests(event.target.value)} />

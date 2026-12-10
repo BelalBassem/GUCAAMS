@@ -1,3 +1,4 @@
+import Alert from '../../components/ui/Alert.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Meter from '../../components/ui/Meter.jsx'
 import useAssistantRun from '../../hooks/useAssistantRun.js'
@@ -17,20 +18,27 @@ export default function ElectiveRecommendations({ student, interests }) {
   const state = useAssistantRun(student.id, ASSISTANT_KINDS.ELECTIVES)
   const result = state.run?.result
   const electives = result?.electives ?? []
+  const noInterestMatch = Boolean(result?.interests && !result.interests.matchedCodes.length && electives.length)
   return (
     <AssistantRunPanel
       id="assistant-electives"
       title="Elective recommendations"
-      description="Ranks the electives this student can take using grades in related courses, the interests above and free seats this term."
+      description="Top 3 by related grades, interests and free seats."
       action={{ label: 'Rank electives', again: 'Rank again' }}
       onStart={() => state.start.mutate(interests)}
       state={state}
-      emptyText="No ranking yet. Add the student's interests above for more specific reasons."
+      emptyText="No ranking yet."
     >
       {result?.scope === 'FUTURE_TERMS' ? (
-        <p className="text-small text-ink-muted">No electives are offered to this student this term, so these are ranked for the graduation plan.</p>
-      ) : result?.allowedSelectionCount ? (
-        <p className="text-small text-ink-muted">The student can take {result.allowedSelectionCount} elective{result.allowedSelectionCount === 1 ? '' : 's'} this term.</p>
+        <p className="text-small text-ink-muted">None offered this term; ranked for the graduation plan.</p>
+      ) : electives.length > 0 ? (
+        <p className="text-small text-ink-muted">
+          {[result.allowedSelectionCount ? `Can take ${result.allowedSelectionCount} this term` : null,
+            result.considered ? `best ${electives.length} of ${result.considered} not yet taken` : null].filter(Boolean).join(' · ')}
+        </p>
+      ) : null}
+      {noInterestMatch ? (
+        <Alert tone="warning" title={`No elective covers ${result.interests.terms.join(' ')}.`}>Ranked by grades instead.</Alert>
       ) : null}
       {electives.length ? (
         <ol className="flex flex-col divide-y divide-line">
@@ -47,16 +55,18 @@ export default function ElectiveRecommendations({ student, interests }) {
                 </span>
               </div>
               {/* Engine-only reasons just restate the factors, so they show once, as the chips. */}
-              {elective.reason && !restatesFactors(elective) ? <p className="text-small text-ink">{elective.reason}</p> : null}
-              <ul className="flex flex-wrap gap-1.5" aria-label={`Factors for ${elective.code}`}>
-                {elective.factors.map((factor) => (
+              {elective.reason && !restatesFactors(elective) ? (
+                <p className="text-small text-ink">{elective.reason}</p>
+              ) : null}
+              {elective.factors.some((factor) => factor.impact === 'negative') ? <ul className="flex flex-wrap gap-1.5" aria-label={`Problems for ${elective.code}`}>
+                {elective.factors.filter((factor) => factor.impact === 'negative').map((factor) => (
                   <li key={factor.factor} className="min-w-0 max-w-full">
                     <Badge tone={IMPACT_TONES[factor.impact]} className="h-auto! max-w-full py-0.5 whitespace-normal!">
                       <span className="sr-only">{FACTOR_LABELS[factor.factor] ?? factor.factor}: </span>{factor.detail}
                     </Badge>
                   </li>
                 ))}
-              </ul>
+              </ul> : null}
             </li>
           ))}
         </ol>

@@ -43,17 +43,17 @@ export default function GraduationPlanProposal({ student, interests }) {
     <AssistantRunPanel
       id="assistant-plan"
       title="Graduation plan proposal"
-      description="Places every remaining course in the four planning terms by season, prerequisites and credit limits, preferring terms that need no extra hours."
+      description="Every remaining course placed over the next four terms."
       action={{ label: 'Propose a plan', again: 'Propose again' }}
       onStart={() => state.start.mutate(interests)}
       state={state}
-      emptyText="No proposal yet. Electives are chosen from the ranking, so the interests above count here too."
+      emptyText="No proposal yet."
     >
       {plan ? (
         <>
           <p className="text-body text-ink">{result.summary}</p>
           {result.risks?.length ? (
-            <Alert tone="warning" title="Check before applying">
+            <Alert tone="warning" title="Check:">
               {result.risks.map((risk) => <span key={risk} className="mt-1 block">{risk}</span>)}
             </Alert>
           ) : null}
@@ -78,10 +78,10 @@ export default function GraduationPlanProposal({ student, interests }) {
             ))}
           </ol>
           {plan.problems?.length ? (
-            <Alert tone="danger" title="The plan editor would refuse this">{plan.problems.map((problem) => problem.message).join(' ')}</Alert>
+            <Alert tone="danger" title="Can't be saved:">{plan.problems.map((problem) => problem.message).join(' ')}</Alert>
           ) : null}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {existing ? <span className="text-small text-ink-muted">{submitted ? 'A plan is already submitted for this student.' : 'Applying replaces the placements of your current draft plan.'}</span> : null}
+            {existing ? <span className="text-small text-ink-muted">{submitted ? 'A plan is already submitted.' : 'Replaces your draft plan.'}</span> : null}
             <Button variant="secondary" to={`/students/${student.id}/graduation-plan`}>Open Graduation Plan</Button>
             <Button variant="dark" icon="check" onClick={() => setConfirming(true)}
               disabledReason={submitted ? 'A submitted plan cannot be changed' : plan.problems?.length ? 'Fix the problems first' : !plan.entries.length ? 'Nothing to place' : undefined}>
@@ -93,7 +93,7 @@ export default function GraduationPlanProposal({ student, interests }) {
             tone="default"
             icon="check"
             title="Save this proposal as the draft graduation plan?"
-            description={existing ? 'Every placement in your current draft is replaced by this proposal. It stays a private draft until you submit it.' : 'A private draft plan is created with these placements. Nothing is sent to the Coordinator until you submit it.'}
+            description={existing ? 'Replaces your draft plan. It stays private until you submit it.' : 'Creates a private draft. Nothing is sent until you submit it.'}
             confirmLabel="Save draft plan"
             loading={save.isPending}
             error={save.error?.message ?? null}

@@ -151,3 +151,21 @@ test('a goal that only wants a compact week still fills the allowance before tri
   assert.ok(tiny.metrics.creditHours >= Math.floor(Math.ceil(tiny.metrics.allowed / 2) * 0.75),
     `a target of 2 h left ${tiny.metrics.creditHours} of ${tiny.metrics.allowed} h, full ${full.metrics.creditHours}, courses ${tiny.courses.map((row) => row.creditHours)}`);
 });
+
+test('a requested free day is a hard rule: no candidate has a class that day, or the engine says why it is impossible', async (t) => {
+  const { f } = await setup(t);
+  let possible = 0;
+  for (const day of DAYS) {
+    const { state, result } = await run(f, { freeDays: [day] });
+    if (!result.candidates.length) { assert.equal(result.infeasible, 'FREE_DAY_UNAVAILABLE'); assert.ok(result.detail); continue; }
+    possible++;
+    for (const candidate of result.candidates) {
+      assert.ok(meetingsOf(state, candidate).every((meeting) => meeting.day !== day));
+      assert.ok(candidate.metrics.freeDays.includes(day));
+    }
+  }
+  assert.ok(possible > 0, 'some single free day should be possible in the fixture');
+  const blocked = (await run(f, { freeDays: DAYS })).result;
+  assert.equal(blocked.infeasible, 'FREE_DAY_UNAVAILABLE');
+  assert.match(blocked.detail, /mandatory course/);
+});
