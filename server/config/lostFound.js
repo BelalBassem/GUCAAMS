@@ -16,7 +16,7 @@ export const isLostFoundBuilding = (value) => LOST_FOUND_BUILDINGS.includes(valu
 // One existing Staff account per building, identified by its unique account email (never by display name).
 // Changing a worker is a deliberate code change; there is no assignment management.
 export const LOST_FOUND_WORKERS = Object.freeze({
-  A: 'hisham.fouad@guc.edu.eg',
+  A: 'magdy.kamel@guc.edu.eg',
   B: 'walid.saber@guc.edu.eg',
   C: 'ashraf.lotfy@guc.edu.eg',
   D: 'sameh.naguib@guc.edu.eg',
