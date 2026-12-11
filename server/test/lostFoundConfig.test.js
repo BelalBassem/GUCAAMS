@@ -108,7 +108,7 @@ test('cairoDay uses the Cairo calendar day at midnight boundaries', () => {
 test('the four fixed workers are identified by account email, one per building', () => {
   assert.equal(LOST_FOUND_STAFF_ROLE, 'staff');
   assert.deepEqual({ ...LOST_FOUND_WORKERS }, {
-    A: 'hisham.fouad@guc.edu.eg',
+    A: 'magdy.kamel@guc.edu.eg',
     B: 'walid.saber@guc.edu.eg',
     C: 'ashraf.lotfy@guc.edu.eg',
     D: 'sameh.naguib@guc.edu.eg',
@@ -153,7 +153,7 @@ test('each active staff worker manages only their own building', () => {
 });
 
 test('worker emails are compared case-insensitively and without surrounding spaces', () => {
-  assert.equal(assignedBuildingOf(worker('A', { email: '  Hisham.Fouad@GUC.edu.eg ' })), 'A');
+  assert.equal(assignedBuildingOf(worker('A', { email: '  Magdy.Kamel@GUC.edu.eg ' })), 'A');
 });
 
 test('a listed email gives no access unless the account role is exactly staff', () => {
@@ -179,7 +179,7 @@ test('a deactivated worker has no access', () => {
 });
 
 test('display names are never used: a namesake with another email gets nothing', () => {
-  const namesake = account('staff', { fullName: 'Hisham Fouad', email: 'hisham.fouad2@guc.edu.eg' });
+  const namesake = account('staff', { fullName: 'Magdy Kamel', email: 'magdy.kamel2@guc.edu.eg' });
   assert.equal(assignedBuildingOf(namesake), null);
   assert.deepEqual(viewableBuildings(namesake), []);
 });
